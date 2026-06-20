@@ -1,0 +1,674 @@
+/* ────────────────────────────────────────────────────────────────
+   STAFF PROFILE PANEL — Full-screen slide-up, analytics-first
+   ──────────────────────────────────────────────────────────────── */
+
+/* ── Overlay ── */
+.sp-overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--overlay-bg);
+  z-index: 500;
+  display: flex;
+  align-items: flex-end;
+  animation: spFadeIn 0.25s ease forwards;
+}
+
+@keyframes spFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* ── Panel ── */
+.sp-panel {
+  width: 100%;
+  max-height: 96dvh;
+  background: var(--bg-primary);
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: spSlideUp 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes spSlideUp {
+  from { transform: translateY(100%); }
+  to   { transform: translateY(0); }
+}
+
+/* ── Drag handle ── */
+.sp-drag-handle {
+  width: 36px;
+  height: 4px;
+  background: var(--border-color);
+  border-radius: var(--radius-full);
+  margin: 0.625rem auto 0;
+  flex-shrink: 0;
+}
+
+/* ── Scrollable body ── */
+.sp-body {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 1.25rem 2rem;
+}
+
+.sp-body::-webkit-scrollbar { width: 0; }
+
+/* ── Hero header ── */
+.sp-hero {
+  padding: 1.25rem 0 1rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.sp-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-primary-fg);
+  font-size: 1.375rem;
+  font-weight: 700;
+  flex-shrink: 0;
+  letter-spacing: -0.02em;
+}
+
+.sp-hero-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.sp-hero-name {
+  font-size: 1.1875rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-hero-role {
+  display: inline-block;
+  margin-top: 0.3rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 0.1875rem 0.625rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.sp-hero-contact {
+  margin-top: 0.375rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.sp-hero-contact span {
+  font-size: 0.8125rem;
+  color: var(--text-tertiary);
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.sp-close-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.2s;
+}
+
+.sp-close-btn:hover { background: var(--bg-secondary); }
+
+/* ── Section label ── */
+.sp-section-label {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  margin-bottom: 0.625rem;
+}
+
+/* ── KPI grid (top stats) ── */
+.sp-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.625rem;
+  margin-bottom: 1.5rem;
+}
+
+.sp-kpi-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 0.875rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  transition: border-color 0.2s;
+}
+
+.sp-kpi-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 0.125rem;
+}
+
+.sp-kpi-icon-green  { background: rgba(34, 197, 94, 0.1);  color: #16a34a; }
+.sp-kpi-icon-blue   { background: rgba(59, 130, 246, 0.1); color: #2563eb; }
+.sp-kpi-icon-amber  { background: rgba(245, 158, 11, 0.1); color: #d97706; }
+.sp-kpi-icon-purple { background: rgba(168, 85, 247, 0.1); color: #9333ea; }
+
+[data-theme="dark"] .sp-kpi-icon-green  { background: rgba(34, 197, 94, 0.15);  color: #4ade80; }
+[data-theme="dark"] .sp-kpi-icon-blue   { background: rgba(59, 130, 246, 0.15); color: #60a5fa; }
+[data-theme="dark"] .sp-kpi-icon-amber  { background: rgba(245, 158, 11, 0.15); color: #fbbf24; }
+[data-theme="dark"] .sp-kpi-icon-purple { background: rgba(168, 85, 247, 0.15); color: #c084fc; }
+
+.sp-kpi-value {
+  font-size: 1.375rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.sp-kpi-label {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+
+/* ── Month selector ── */
+.sp-month-scroll {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 0.25rem;
+  margin-bottom: 1rem;
+  scrollbar-width: none;
+}
+
+.sp-month-scroll::-webkit-scrollbar { display: none; }
+
+.sp-month-btn {
+  flex-shrink: 0;
+  padding: 0.3125rem 0.875rem;
+  border-radius: var(--radius-full);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  border: 1.5px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.2s;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.sp-month-btn.active {
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  border-color: var(--accent-primary);
+}
+
+.sp-month-btn:not(.active):hover {
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+
+/* ── Month KPI strip ── */
+.sp-month-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.sp-strip-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 0.75rem 0.875rem;
+  text-align: center;
+}
+
+.sp-strip-value {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.015em;
+  line-height: 1.1;
+}
+
+.sp-strip-label {
+  font-size: 0.6875rem;
+  color: var(--text-tertiary);
+  margin-top: 0.25rem;
+  font-weight: 500;
+}
+
+/* ── Daily bar chart ── */
+.sp-chart-section {
+  margin-bottom: 1.5rem;
+}
+
+.sp-chart-container {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 1rem;
+}
+
+.sp-chart-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 72px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 0.25rem;
+  scrollbar-width: none;
+}
+
+.sp-chart-bars::-webkit-scrollbar { display: none; }
+
+.sp-chart-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  min-width: 18px;
+}
+
+.sp-bar {
+  width: 14px;
+  border-radius: 3px 3px 0 0;
+  background: var(--accent-primary);
+  opacity: 0.7;
+  transition: opacity 0.2s;
+  min-height: 3px;
+}
+
+.sp-bar.today {
+  opacity: 1;
+  background: var(--accent-primary);
+}
+
+.sp-bar:hover { opacity: 1; }
+
+.sp-bar-day {
+  font-size: 0.5625rem;
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+
+.sp-bar-day.today {
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+/* ── Services list ── */
+.sp-services-section {
+  margin-bottom: 1.5rem;
+}
+
+.sp-service-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6875rem 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.sp-service-row:last-child {
+  border-bottom: none;
+}
+
+.sp-service-rank {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.625rem;
+  font-weight: 700;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.sp-service-rank.rank-1 {
+  background: rgba(245, 158, 11, 0.12);
+  color: #d97706;
+}
+
+[data-theme="dark"] .sp-service-rank.rank-1 {
+  color: #fbbf24;
+}
+
+.sp-service-name {
+  flex: 1;
+  font-size: 0.875rem;
+  color: var(--text-primary);
+  font-weight: 500;
+  padding: 0 0.75rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-service-count {
+  font-size: 0.8125rem;
+  color: var(--text-tertiary);
+  font-weight: 500;
+  margin-right: 0.5rem;
+}
+
+.sp-service-revenue {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+/* ── Loading / Empty ── */
+.sp-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 3rem 0;
+  color: var(--text-tertiary);
+}
+
+.sp-empty {
+  text-align: center;
+  padding: 2.5rem 0;
+  color: var(--text-tertiary);
+  font-size: 0.8125rem;
+}
+
+/* ── Staff list clickable cards ── */
+.staff-card {
+  cursor: pointer;
+  transition: transform 0.15s, box-shadow 0.2s;
+}
+
+.staff-card:active {
+  transform: scale(0.98);
+}
+
+.staff-card:hover {
+  box-shadow: var(--shadow-md);
+  border-color: var(--accent-primary);
+}
+
+.staff-card-arrow {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+/* ── Period tabs ── */
+.sp-period-tabs {
+  display: flex;
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-full);
+  padding: 3px;
+  border: 1px solid var(--border-color);
+  margin-bottom: 1rem;
+}
+
+.sp-period-tab {
+  flex: 1;
+  padding: 0.375rem 0.5rem;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-family: inherit;
+}
+
+.sp-period-tab.active {
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+}
+
+/* ── Info pill (ID etc.) ── */
+.sp-info-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1875rem 0.5rem;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  font-size: 0.6875rem;
+  color: var(--text-tertiary);
+  font-weight: 500;
+  font-family: 'Courier New', monospace;
+  margin-top: 0.25rem;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.sp-info-pill:hover { background: var(--bg-secondary); }
+
+/* ── Filter row ── */
+.sp-filter-row {
+  display: flex;
+  gap: 0.375rem;
+  margin-bottom: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 0.125rem;
+}
+
+.sp-filter-row::-webkit-scrollbar { display: none; }
+
+.sp-filter-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.375rem 0.875rem;
+  border-radius: var(--radius-full);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  border: 1.5px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.2s;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.sp-filter-btn.active {
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  border-color: var(--accent-primary);
+}
+
+.sp-filter-btn:not(.active):hover {
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+
+/* ── Custom date range ── */
+.sp-custom-range {
+  margin-top: 0.75rem;
+  padding: 0.875rem;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  animation: slideUp 0.2s ease forwards;
+}
+
+.sp-custom-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.625rem;
+}
+
+.sp-custom-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.sp-custom-label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.sp-custom-input {
+  width: 100%;
+  padding: 0.5rem 0.625rem;
+  background: var(--bg-primary);
+  border: 1.5px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.sp-custom-input:focus {
+  border-color: var(--accent-primary);
+}
+
+/* ── Divider ── */
+.sp-divider {
+  height: 1px;
+  background: var(--border-color);
+  margin: 1rem 0;
+}
+
+/* ── Served Services (Transaction style) ── */
+.sp-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.sp-history-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.75rem 1rem;
+  background: var(--bg-secondary);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  transition: all 0.2s ease;
+}
+
+.sp-history-item:hover {
+  border-color: var(--accent-primary);
+  background: var(--bg-tertiary);
+}
+
+.sp-history-item-left {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  flex: 1;
+  min-width: 0;
+  margin-right: 1rem;
+}
+
+.sp-history-item-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-history-item-date {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+
+.sp-history-item-right {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.sp-history-item-qty {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+
+.sp-history-more-wrapper {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.5rem;
+}
+
+.sp-view-more-btn {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  padding: 0.5rem 1.25rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--accent-primary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  outline: none;
+  font-family: inherit;
+}
+
+.sp-view-more-btn:hover {
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  border-color: var(--accent-primary);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+}
+
+.sp-view-more-btn:active {
+  transform: scale(0.97);
+}

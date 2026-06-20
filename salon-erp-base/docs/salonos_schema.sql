@@ -1,0 +1,329 @@
+-- ====================================================================================
+-- 🧬 TIER 0: GLOBAL ENUMS (CUSTOM TYPES)
+-- ====================================================================================
+DO $$ BEGIN
+    CREATE TYPE user_role AS ENUM ('OWNER', 'MANAGER', 'STAFF', 'APPRENTICE');
+    CREATE TYPE catalog_type AS ENUM ('SERVICE', 'PRODUCT');
+    CREATE TYPE payment_method AS ENUM ('CASH', 'UPI', 'CARD', 'WALLET');
+    CREATE TYPE invoice_status AS ENUM ('COMPLETED', 'CANCELLED', 'REFUNDED');
+    CREATE TYPE log_type AS ENUM ('IN', 'OUT');
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $$;
+
+-- ====================================================================================
+-- 🏛️ TIER 1: IDENTITY & ACCESS LAYER
+-- ====================================================================================
+
+-- 1. Users (Linked to Supabase Auth)
+CREATE TABLE IF NOT EXISTS users (
+    id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    phone_number TEXT UNIQUE NOT NULL,
+    full_name TEXT NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2. Organizations
+CREATE TABLE IF NOT EXISTS organizations (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    subscription_tier TEXT,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 3. Branches
+CREATE TABLE IF NOT EXISTS branches (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 4. Memberships (Payroll & Org Access)
+CREATE TABLE IF NOT EXISTS memberships (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    role user_role NOT NULL,
+    base_salary DECIMAL(10, 2) DEFAULT 0.00,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(user_id, org_id) -- A user should only have one membership profile per org
+);
+
+-- 5. Staff Branch Assignments (Multi-Branch Support)
+CREATE TABLE IF NOT EXISTS staff_branch_assignments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    branch_id UUID NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(user_id, branch_id)
+);
+
+-- ====================================================================================
+-- 🛍️ TIER 2: BUSINESS OPERATIONS LAYER
+-- ====================================================================================
+
+-- 6. Catalog Items (Services & Products)
+CREATE TABLE IF NOT EXISTS catalog_items (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    type catalog_type NOT NULL,
+    default_price DECIMAL(10, 2) NOT NULL,
+    cost_price DECIMAL(10, 2), -- COGS
+    duration_minutes INTEGER, -- Booking duration
+    default_commission_percent DECIMAL(5, 2) DEFAULT 0.00,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 7. Customers
+CREATE TABLE IF NOT EXISTS customers (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    phone_number TEXT NOT NULL,
+    full_name TEXT,
+    dob DATE,
+    last_visit_date DATE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(org_id, phone_number) -- Prevent duplicate customers in the same org
+);
+
+-- ====================================================================================
+-- 💳 TIER 3: TRANSACTION LAYER (THE MONEY)
+-- ====================================================================================
+
+-- 8. Invoices (The Master Bill)
+CREATE TABLE IF NOT EXISTS invoices (
+    id UUID PRIMARY KEY, -- Generated on Frontend PWA (Offline-first)
+    org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    branch_id UUID NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+    customer_id UUID REFERENCES customers(id) ON DELETE SET NULL,
+    subtotal_amount DECIMAL(10, 2) NOT NULL,
+    discount_amount DECIMAL(10, 2) DEFAULT 0.00,
+    tax_amount DECIMAL(10, 2) DEFAULT 0.00,
+    total_amount DECIMAL(10, 2) NOT NULL,
+    status invoice_status DEFAULT 'COMPLETED',
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 9. Invoice Line Items (What was sold)
+CREATE TABLE IF NOT EXISTS invoice_line_items (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    catalog_item_id UUID REFERENCES catalog_items(id) ON DELETE SET NULL,
+    item_name TEXT NOT NULL, -- Hardcoded snapshot to prevent historical corruption
+    staff_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    quantity INTEGER DEFAULT 1,
+    unit_price DECIMAL(10, 2) NOT NULL,
+    line_discount_amount DECIMAL(10, 2) DEFAULT 0.00,
+    commission_earned DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 10. Invoice Payments (Split Payments)
+CREATE TABLE IF NOT EXISTS invoice_payments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    payment_method payment_method NOT NULL,
+    amount DECIMAL(10, 2) NOT NULL,
+    payment_date TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ====================================================================================
+-- ⏱️ TIER 4: HR & ATTENDANCE LAYER
+-- ====================================================================================
+
+-- 11. Attendance Logs (Append-Only)
+CREATE TABLE IF NOT EXISTS attendance_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    branch_id UUID NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    log_type log_type NOT NULL,
+    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE pending_staff_invites (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    branch_id UUID NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+    phone_number TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    role user_role NOT NULL,
+    invitation_code TEXT NOT NULL, -- The hashed/secure code
+    created_by UUID NOT NULL REFERENCES users(id),
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '1 hour'),
+    is_used BOOLEAN DEFAULT FALSE
+);
+
+ALTER TABLE users
+  ADD COLUMN email TEXT UNIQUE,
+  ALTER COLUMN phone_number DROP NOT NULL,
+  ADD CONSTRAINT check_contact_info CHECK (email IS NOT NULL OR phone_number IS NOT NULL);
+
+ALTER TABLE public.organizations 
+  ADD COLUMN current_period_end TIMESTAMPTZ;
+
+-- 1. Drop the single branch column
+ALTER TABLE public.pending_staff_invites DROP COLUMN branch_id;
+
+-- 2. Add the new array column (branch_ids)
+ALTER TABLE public.pending_staff_invites ADD COLUMN branch_ids UUID[] NOT NULL DEFAULT '{}';
+
+ALTER TABLE customers 
+DROP COLUMN dob,
+ADD COLUMN birth_month SMALLINT CHECK (birth_month >= 1 AND birth_month <= 12),
+ADD COLUMN birth_day SMALLINT CHECK (birth_day >= 1 AND birth_day <= 31),
+ADD COLUMN birth_year SMALLINT; -- Optional, if they ever do want to provide it!
+
+-- 1. Define the Types
+CREATE TYPE salon_type AS ENUM ('MENS', 'WOMENS', 'UNISEX');
+CREATE TYPE customer_gender AS ENUM ('MALE', 'FEMALE', 'OTHER', 'UNKNOWN');
+
+-- 2. Update Organizations Table
+ALTER TABLE public.organizations 
+ADD COLUMN salon_type salon_type DEFAULT 'UNISEX';
+
+-- 3. Update Customers Table
+ALTER TABLE public.customers 
+ADD COLUMN gender customer_gender DEFAULT 'UNKNOWN',
+ADD COLUMN accepts_marketing BOOLEAN DEFAULT TRUE;
+
+-- 1. Define Notification Categories
+CREATE TYPE notification_category AS ENUM ('SYSTEM', 'APPROVAL_REQUEST', 'ALERT', 'MARKETING');
+
+-- 2. Create the Notifications Table
+CREATE TABLE public.app_notifications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    
+    -- If branch_id is NULL, it's an org-wide blast. If set, it's specific to a branch.
+    branch_id UUID REFERENCES branches(id) ON DELETE CASCADE, 
+    
+    -- If user_id is NULL, it broadcasts to everyone. If set, it's a direct message.
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE, 
+    
+    category notification_category DEFAULT 'SYSTEM',
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    
+    -- Stores frontend routing info (e.g., {"route": "/requests/123", "action": "OPEN_MODAL"})
+    action_data JSONB, 
+    
+    is_read BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 1. Define Request Statuses
+CREATE TYPE request_status AS ENUM ('PENDING', 'APPROVED', 'REJECTED');
+
+-- 2. Create the Requests Table
+CREATE TABLE public.invoice_edit_requests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    branch_id UUID NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+    invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    requested_by UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    
+    -- The text reason the staff member types in
+    reason TEXT NOT NULL, 
+    
+    -- The complete proposed state of the invoice and its line items
+    proposed_changes JSONB NOT NULL, 
+    
+    status request_status DEFAULT 'PENDING',
+    reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ==========================================
+-- 1. UPDATE NOTIFICATIONS TABLE
+-- ==========================================
+
+-- WARNING: Before we can make user_id NOT NULL, we must handle existing rows where user_id is NULL.
+-- This deletes old "broadcast" notifications. If you want to keep them, you'd need to assign them a specific user_id instead.
+DELETE FROM public.app_notifications WHERE user_id IS NULL;
+
+-- Now enforce the rule that every notification MUST belong to a specific user
+ALTER TABLE public.app_notifications 
+ALTER COLUMN user_id SET NOT NULL;
+
+
+-- ==========================================
+-- 2. UPDATE INVOICE EDIT REQUESTS TABLE
+-- ==========================================
+
+-- Create the new custom type for Request Types
+CREATE TYPE request_type AS ENUM ('EDIT', 'VOID', 'REFUND'); 
+
+-- Add the new columns to your existing table
+ALTER TABLE public.invoice_edit_requests 
+ADD COLUMN type request_type DEFAULT 'EDIT',
+ADD COLUMN previous_state JSONB;
+
+-- 1. Add tracking columns to the master invoice table
+ALTER TABLE public.invoices
+ADD COLUMN is_edited BOOLEAN DEFAULT FALSE,
+ADD COLUMN last_edited_at TIMESTAMPTZ;
+
+-- ====================================================================
+-- 📊 TIER 6: MARKETING & CAMPAIGNS LAYER
+-- ====================================================================
+
+-- Track every campaign offer successfully dispatched to customers
+CREATE TABLE IF NOT EXISTS campaign_delivery_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    branch_id UUID REFERENCES branches(id) ON DELETE SET NULL,
+    customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    campaign_type VARCHAR(50) NOT NULL,    -- 'BIRTHDAY', 'CALLBACK', 'CUSTOM'
+    offer_details VARCHAR(255) NOT NULL,   -- e.g. '20% Off', 'Flat ₹150'
+    sent_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    
+    -- ✅ FIXED: Explicitly force UTC evaluation to make the expression IMMUTABLE
+    sent_year INT GENERATED ALWAYS AS (EXTRACT(YEAR FROM (sent_at AT TIME ZONE 'UTC'))) STORED
+);
+
+
+DO $$ BEGIN
+    CREATE TYPE billing_workflow_mode AS ENUM ('BILLING_FIRST', 'CUSTOMER_FIRST');
+    CREATE TYPE customer_note_category AS ENUM ('GENERAL', 'HAIR_FORMULA', 'SKIN_SENSITIVITY', 'PREFERENCE');
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $$;
+
+ALTER TABLE public.branches 
+ADD COLUMN salon_type public.salon_type DEFAULT 'UNISEX',
+ADD COLUMN workflow_mode billing_workflow_mode DEFAULT 'BILLING_FIRST',
+ADD COLUMN enable_wallets BOOLEAN DEFAULT FALSE,
+ADD COLUMN enable_whatsapp BOOLEAN DEFAULT FALSE;
+
+ALTER TABLE public.customers
+ADD COLUMN branch_id UUID REFERENCES public.branches(id) ON DELETE CASCADE,
+ADD COLUMN next_callback_date DATE,
+ADD COLUMN tags TEXT[] DEFAULT '{}';
+
+CREATE TABLE IF NOT EXISTS public.customer_notes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    branch_id UUID NOT NULL REFERENCES public.branches(id) ON DELETE CASCADE,
+    customer_id UUID NOT NULL REFERENCES public.customers(id) ON DELETE CASCADE,
+    created_by_user_id UUID REFERENCES public.users(id) ON DELETE SET NULL, -- Stylist ID
+    
+    category customer_note_category DEFAULT 'GENERAL',
+    content TEXT NOT NULL, -- Holds formulas, text notes, etc.
+    
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 1. Add branch_id column to catalog_items table
+ALTER TABLE public.catalog_items 
+ADD COLUMN branch_id UUID REFERENCES public.branches(id) ON DELETE CASCADE;
+
+ALTER TYPE invoice_status ADD VALUE 'DRAFT';
