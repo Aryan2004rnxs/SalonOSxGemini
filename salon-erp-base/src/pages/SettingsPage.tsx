@@ -708,8 +708,8 @@ export default function SettingsPage() {
                 <input
                   type="checkbox"
                   disabled
-                  checked={false}
-                  onChange={() => {}}
+                  checked={enableWalletsState}
+                  onChange={(e) => handleToggleWallets(e.target.checked)}
                   style={{ opacity: 0, width: 0, height: 0 }}
                 />
                 <span className="slider" style={{
