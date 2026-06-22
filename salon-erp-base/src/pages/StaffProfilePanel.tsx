@@ -35,9 +35,6 @@ interface ServedService {
 
 type Filter = 'today' | 'week' | 'month' | 'custom';
 
-const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-const DAYS   = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-
 function getInitials(name: string) {
   return name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
 }
@@ -90,7 +87,6 @@ interface Props {
 export default function StaffProfilePanel({ member, onClose, onStatusChange }: Props) {
   const { workspace } = useAuth();
   const isOwnerOrManager = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
-  const now = new Date();
 
   const [filter, setFilter]           = useState<Filter>('week');
   const [customStart, setCustomStart] = useState('');
@@ -153,7 +149,6 @@ export default function StaffProfilePanel({ member, onClose, onStatusChange }: P
     setPeriodData(null);
 
     const [startISO, endISO] = getDateRange(filter, customStart, customEnd);
-    const rangeStart = new Date(startISO);
 
     // Line items for this staff in range
     const { data: lineItems } = await supabase

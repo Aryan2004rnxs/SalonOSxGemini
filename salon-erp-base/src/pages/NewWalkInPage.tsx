@@ -557,7 +557,7 @@ export default function NewWalkInPage() {
       }
       setIsListening(false);
     } else {
-      const SpeechRecognition = window.SpeechRecognition || (window as any).webkitSpeechRecognition;
+      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
       if (!SpeechRecognition) {
         setError("Your browser does not support voice recognition. Try Google Chrome.");
         return;
