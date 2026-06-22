@@ -430,12 +430,12 @@ export default function NewWalkInPage() {
     setError('');
 
     try {
-      const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-      if (!apiKey) {
-        throw new Error('Gemini API Key is missing. Please add VITE_GEMINI_API_KEY to your .env.local file.');
-      }
+      const geminiKey = import.meta.env.VITE_GEMINI_API_KEY;
+      const groqKey = import.meta.env.VITE_GROQ_API_KEY;
 
-      const ai = new GoogleGenAI({ apiKey });
+      if (!geminiKey && !groqKey) {
+        throw new Error('API Keys are missing. Please add VITE_GEMINI_API_KEY and/or VITE_GROQ_API_KEY to your .env.local file.');
+      }
 
       const catalogContext = catalog.map(c => c.name).join(', ');
       const staffContext = staffMembers.map(s => s.name).join(', ');
@@ -457,34 +457,91 @@ export default function NewWalkInPage() {
         4. Match the staff name to the closest one in "Available Staff" using phonetic similarity.
         5. Extract the payment method if mentioned (CASH, UPI, CARD, WALLET). 'online' or 'gpay' or 'paytm' means UPI. 'card' means CARD.
         6. Extract payment amount if mentioned.
+
+        IMPORTANT: Your output MUST be a valid JSON object matching this exact structure, with no markdown formatting or other text:
+        {
+          "customer_name": string | null,
+          "customer_gender": "MALE" | "FEMALE" | "OTHER" | null,
+          "customer_phone": string | null,
+          "services_detected": string[] | null,
+          "staff_name": string | null,
+          "payment_method": "CASH" | "UPI" | "CARD" | "WALLET" | null,
+          "payment_amount": number | null
+        }
       `;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              customer_name: { type: Type.STRING, nullable: true },
-              customer_gender: { type: Type.STRING, enum: ['MALE', 'FEMALE', 'OTHER'], nullable: true },
-              customer_phone: { type: Type.STRING, nullable: true },
-              services_detected: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                nullable: true
-              },
-              staff_name: { type: Type.STRING, nullable: true },
-              payment_method: { type: Type.STRING, enum: ['CASH', 'UPI', 'CARD', 'WALLET'], nullable: true },
-              payment_amount: { type: Type.NUMBER, nullable: true }
+      let data: any = null;
+
+      if (geminiKey) {
+        try {
+          const ai = new GoogleGenAI({ apiKey: geminiKey });
+          const response = await ai.models.generateContent({
+            model: 'gemini-2.5-flash',
+            contents: prompt,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  customer_name: { type: Type.STRING, nullable: true },
+                  customer_gender: { type: Type.STRING, enum: ['MALE', 'FEMALE', 'OTHER'], nullable: true },
+                  customer_phone: { type: Type.STRING, nullable: true },
+                  services_detected: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                    nullable: true
+                  },
+                  staff_name: { type: Type.STRING, nullable: true },
+                  payment_method: { type: Type.STRING, enum: ['CASH', 'UPI', 'CARD', 'WALLET'], nullable: true },
+                  payment_amount: { type: Type.NUMBER, nullable: true }
+                }
+              }
             }
+          });
+
+          if (response.text) {
+            data = JSON.parse(response.text);
+          }
+        } catch (geminiErr: any) {
+          console.warn('Gemini request failed, falling back to Groq:', geminiErr);
+          if (!groqKey) {
+            throw new Error('Gemini failed and Groq API key is missing for fallback.');
           }
         }
-      });
+      }
 
-      if (response.text) {
-        const data = JSON.parse(response.text);
+      if (!data && groqKey) {
+        try {
+          const groqResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${groqKey}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              model: 'llama-3.3-70b-versatile',
+              messages: [
+                { role: 'system', content: 'You must output strictly in JSON format. Do not include markdown tags like ```json.' },
+                { role: 'user', content: prompt }
+              ],
+              response_format: { type: "json_object" }
+            })
+          });
+
+          if (!groqResponse.ok) {
+            const errText = await groqResponse.text();
+            throw new Error(`Groq API error: ${errText}`);
+          }
+
+          const groqData = await groqResponse.json();
+          data = JSON.parse(groqData.choices[0].message.content);
+        } catch (groqErr: any) {
+          console.error('Groq fallback failed:', groqErr);
+          throw new Error('Both Gemini and Groq fallback failed to process voice input.');
+        }
+      }
+
+      if (data) {
 
         if (data.customer_phone) {
           handlePhoneChange(data.customer_phone);
@@ -580,7 +637,7 @@ export default function NewWalkInPage() {
       recognition.onresult = (event: any) => {
         let interimTranscript = '';
         let finalTrans = '';
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
+        for (let i = 0; i < event.results.length; ++i) {
           if (event.results[i].isFinal) {
             finalTrans += event.results[i][0].transcript;
           } else {
