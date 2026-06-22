@@ -474,3 +474,73 @@ USING (
     )
   )
 );
+
+-- ====================================================================
+-- 🏷️ CAMPAIGNS & OFFERS RLS
+-- ====================================================================
+
+ALTER TABLE active_campaigns ENABLE ROW LEVEL SECURITY;
+ALTER TABLE campaign_offers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE offer_services ENABLE ROW LEVEL SECURITY;
+
+-- 1. ACTIVE CAMPAIGNS
+-- SELECT: Everyone in the org can view active campaigns
+CREATE POLICY "Campaigns_Select" ON active_campaigns FOR SELECT
+USING (org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid);
+
+-- WRITE: Only Owners and Managers can create/edit/delete campaigns
+CREATE POLICY "Campaigns_Write" ON active_campaigns FOR ALL
+USING (
+    org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+    AND (auth.jwt() -> 'app_metadata' ->> 'role') IN ('OWNER', 'MANAGER')
+)
+WITH CHECK (
+    org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+    AND (auth.jwt() -> 'app_metadata' ->> 'role') IN ('OWNER', 'MANAGER')
+);
+
+-- 2. CAMPAIGN OFFERS
+-- SELECT: Everyone in the org can view offers
+CREATE POLICY "Offers_Select" ON campaign_offers FOR SELECT
+USING (campaign_id IN (SELECT id FROM active_campaigns WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid));
+
+-- WRITE: Only Owners and Managers can manage offers
+CREATE POLICY "Offers_Write" ON campaign_offers FOR ALL
+USING (
+    campaign_id IN (SELECT id FROM active_campaigns WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid)
+    AND (auth.jwt() -> 'app_metadata' ->> 'role') IN ('OWNER', 'MANAGER')
+)
+WITH CHECK (
+    campaign_id IN (SELECT id FROM active_campaigns WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid)
+    AND (auth.jwt() -> 'app_metadata' ->> 'role') IN ('OWNER', 'MANAGER')
+);
+
+-- 3. OFFER SERVICES
+-- SELECT: Everyone in the org can view
+CREATE POLICY "Offer_Services_Select" ON offer_services FOR SELECT
+USING (
+    offer_id IN (
+        SELECT id FROM campaign_offers WHERE campaign_id IN (
+            SELECT id FROM active_campaigns WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+        )
+    )
+);
+
+-- WRITE: Only Owners and Managers can modify
+CREATE POLICY "Offer_Services_Write" ON offer_services FOR ALL
+USING (
+    offer_id IN (
+        SELECT id FROM campaign_offers WHERE campaign_id IN (
+            SELECT id FROM active_campaigns WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+        )
+    )
+    AND (auth.jwt() -> 'app_metadata' ->> 'role') IN ('OWNER', 'MANAGER')
+)
+WITH CHECK (
+    offer_id IN (
+        SELECT id FROM campaign_offers WHERE campaign_id IN (
+            SELECT id FROM active_campaigns WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+        )
+    )
+    AND (auth.jwt() -> 'app_metadata' ->> 'role') IN ('OWNER', 'MANAGER')
+);

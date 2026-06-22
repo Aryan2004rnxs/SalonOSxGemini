@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Search, CheckCircle2, User, Plus, X, IndianRupee, Loader2, Gift, CreditCard, Wallet, Banknote, Scissors, Calendar, Tag, FileText, History } from 'lucide-react';
+import { ArrowLeft, Search, CheckCircle2, User, Plus, X, IndianRupee, Loader2, Gift, CreditCard, Wallet, Banknote, Scissors, Calendar, Tag, FileText, History, Mic, MicOff } from 'lucide-react';
+import { GoogleGenAI, Type } from '@google/genai';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import './dashboard.css';
@@ -152,11 +153,66 @@ export default function NewWalkInPage() {
   // Payment State
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'UPI' | 'CARD' | 'WALLET'>('UPI');
 
+  // Active Offers State
+  interface ActiveOffer {
+    id: string;
+    title: string;
+    discount_type: 'PERCENTAGE' | 'FLAT';
+    discount_value: number;
+    applies_to_all_services: boolean;
+    applies_to_all_customers?: boolean;
+    target_customer_ids?: string[];
+  }
+  const [activeOffers, setActiveOffers] = useState<ActiveOffer[]>([]);
+  const [appliedOffer, setAppliedOffer] = useState<ActiveOffer | null>(null);
+  const [removedOfferId, setRemovedOfferId] = useState<string | null>(null);
+
+  useEffect(() => {
+    async function fetchActiveOffers() {
+      if (!workspace?.orgId) return;
+      const today = new Date().toISOString().split('T')[0];
+      const { data, error } = await supabase
+        .from('active_campaigns')
+        .select(`
+          id, applies_to_all_customers, target_customer_ids,
+          campaign_offers ( id, title, discount_type, discount_value, applies_to_all_services )
+        `)
+        .eq('org_id', workspace.orgId)
+        .eq('is_active', true)
+        .lte('start_date', today)
+        .gte('end_date', today);
+      
+      if (!error && data) {
+        let offers: ActiveOffer[] = [];
+        data.forEach((camp: any) => {
+          if (camp.campaign_offers) {
+            camp.campaign_offers.forEach((co: any) => {
+              offers.push({
+                ...co,
+                applies_to_all_customers: camp.applies_to_all_customers,
+                target_customer_ids: camp.target_customer_ids
+              });
+            });
+          }
+        });
+        setActiveOffers(offers);
+      }
+    }
+    fetchActiveOffers();
+  }, [workspace?.orgId]);
+
   // Submission / Success Notification
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [draftGenerated, setDraftGenerated] = useState(false);
+
+  // Voice-to-Invoice State
+  const [isListening, setIsListening] = useState(false);
+  const [voiceText, setVoiceText] = useState('');
+  const [isProcessingVoice, setIsProcessingVoice] = useState(false);
+  const [speechLang, setSpeechLang] = useState('en-IN');
+  const recognitionRef = useRef<any>(null);
 
   // Load Catalog items and Staff members
   useEffect(() => {
@@ -367,6 +423,193 @@ export default function NewWalkInPage() {
     }
   };
 
+  const processVoiceText = async (text: string) => {
+    if (!text.trim() || !workspace?.orgId) return;
+    setIsProcessingVoice(true);
+    setError('');
+
+    try {
+      const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+      if (!apiKey) {
+        throw new Error('Gemini API Key is missing. Please add VITE_GEMINI_API_KEY to your .env.local file.');
+      }
+
+      const ai = new GoogleGenAI({ apiKey });
+
+      const catalogContext = catalog.map(c => c.name).join(', ');
+      const staffContext = staffMembers.map(s => s.name).join(', ');
+
+      const prompt = `
+        You are a smart salon assistant. Analyze the user's spoken text and extract the walk-in details.
+        The text was transcribed by voice recognition, so it may contain phonetic misspellings (e.g., "head cut" instead of "haircut", or "a meet" instead of "Amit"). 
+        The input may be in English, Hindi, Marathi, or a mix (Hinglish/Marathi-English). You are fluent in all of them. Translate and extract the details intelligently.
+        
+        Available Services: ${catalogContext || 'None'}
+        Available Staff: ${staffContext || 'None'}
+
+        Text: "${text}"
+
+        Instructions:
+        1. Extract the customer name. Also extract their mobile/phone number if mentioned. Convert words like "double nine" or "nine eight" into a continuous 10-digit number without any spaces, dashes, or country codes (e.g., "9876543210").
+        2. Infer the customer's gender based on their name or explicit mention (MALE, FEMALE, or OTHER).
+        3. Match the spoken services to the closest ones in the "Available Services" using phonetic similarity.
+        4. Match the staff name to the closest one in "Available Staff" using phonetic similarity.
+        5. Extract the payment method if mentioned (CASH, UPI, CARD, WALLET). 'online' or 'gpay' or 'paytm' means UPI. 'card' means CARD.
+        6. Extract payment amount if mentioned.
+      `;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              customer_name: { type: Type.STRING, nullable: true },
+              customer_gender: { type: Type.STRING, enum: ['MALE', 'FEMALE', 'OTHER'], nullable: true },
+              customer_phone: { type: Type.STRING, nullable: true },
+              services_detected: { 
+                type: Type.ARRAY, 
+                items: { type: Type.STRING },
+                nullable: true
+              },
+              staff_name: { type: Type.STRING, nullable: true },
+              payment_method: { type: Type.STRING, enum: ['CASH', 'UPI', 'CARD', 'WALLET'], nullable: true },
+              payment_amount: { type: Type.NUMBER, nullable: true }
+            }
+          }
+        }
+      });
+
+      if (response.text) {
+        const data = JSON.parse(response.text);
+        
+        if (data.customer_phone) {
+          handlePhoneChange(data.customer_phone);
+        }
+        if (data.customer_name) {
+          setName(data.customer_name);
+        }
+        if (data.customer_gender) {
+          setGender(data.customer_gender);
+        }
+        
+        let matchedStaffId = user?.id || '';
+        if (data.staff_name) {
+          const matchedStaff = staffMembers.find(s => s.name.toLowerCase().includes(data.staff_name!.toLowerCase()));
+          if (matchedStaff) {
+            matchedStaffId = matchedStaff.id;
+          }
+        }
+
+        if (data.services_detected && data.services_detected.length > 0) {
+          data.services_detected.forEach((serviceName: string) => {
+            const matchedCatalogItem = catalog.find(c => c.name.toLowerCase() === serviceName.toLowerCase() || c.name.toLowerCase().includes(serviceName.toLowerCase()));
+            
+            if (matchedCatalogItem) {
+               setSelectedServices(prev => [
+                ...prev,
+                {
+                  id: crypto.randomUUID(),
+                  name: matchedCatalogItem.name,
+                  price: matchedCatalogItem.default_price,
+                  isCustom: false,
+                  catalogItemId: matchedCatalogItem.id,
+                  staffId: matchedStaffId
+                }
+              ]);
+            } else {
+               setSelectedServices(prev => [
+                ...prev,
+                {
+                  id: crypto.randomUUID(),
+                  name: serviceName,
+                  price: 0,
+                  isCustom: true,
+                  catalogItemId: null,
+                  staffId: matchedStaffId
+                }
+              ]);
+            }
+          });
+        }
+
+        if (data.payment_method) {
+          setPaymentMethod(data.payment_method);
+        }
+
+        setVoiceText('');
+      }
+
+    } catch (err) {
+      console.error('Voice processing error:', err);
+      setError((err as Error).message || 'Failed to process voice input.');
+    } finally {
+      setIsProcessingVoice(false);
+    }
+  };
+
+  const toggleListening = () => {
+    if (isListening) {
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+      }
+      setIsListening(false);
+    } else {
+      const SpeechRecognition = window.SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        setError("Your browser does not support voice recognition. Try Google Chrome.");
+        return;
+      }
+
+      const recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = true; // Use interim results for speed
+      recognition.lang = speechLang; // Dynamic language selection
+
+      const transcriptRef = { current: '' };
+
+      recognition.onstart = () => {
+        setIsListening(true);
+        setError('');
+        setVoiceText('');
+      };
+
+      recognition.onresult = (event: any) => {
+        let interimTranscript = '';
+        let finalTrans = '';
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          if (event.results[i].isFinal) {
+            finalTrans += event.results[i][0].transcript;
+          } else {
+            interimTranscript += event.results[i][0].transcript;
+          }
+        }
+        transcriptRef.current = finalTrans + interimTranscript;
+        setVoiceText(transcriptRef.current);
+      };
+
+      recognition.onerror = (event: any) => {
+        console.error("Speech recognition error:", event.error);
+        setIsListening(false);
+        if (event.error !== 'no-speech') {
+          setError('Voice error: ' + event.error);
+        }
+      };
+
+      recognition.onend = () => {
+        setIsListening(false);
+        if (transcriptRef.current.trim()) {
+          processVoiceText(transcriptRef.current);
+        }
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    }
+  };
+
   // Helper to check if a callback date is in the past
   const isCallbackInvalidated = (dateStr: string) => {
     if (!dateStr) return false;
@@ -457,7 +700,45 @@ export default function NewWalkInPage() {
   };
 
   const subtotalAmount = selectedServices.reduce((sum, s) => sum + s.price, 0);
-  const discountAmount = parseFloat(discount) || 0;
+
+  useEffect(() => {
+    if (activeOffers.length > 0 && selectedServices.length > 0) {
+      let bestOffer: ActiveOffer | null = null;
+      let maxDiscount = 0;
+
+      activeOffers.forEach(offer => {
+        if (offer.id === removedOfferId) return;
+
+        const isEligible = offer.applies_to_all_customers !== false || 
+          (offer.target_customer_ids && existingCustomer?.id && offer.target_customer_ids.includes(existingCustomer.id));
+
+        if (!isEligible) return;
+
+        if (offer.applies_to_all_services) {
+          let currentDiscount = offer.discount_type === 'PERCENTAGE' 
+            ? subtotalAmount * (offer.discount_value / 100) 
+            : offer.discount_value;
+            
+          if (currentDiscount > maxDiscount) {
+            maxDiscount = currentDiscount;
+            bestOffer = offer;
+          }
+        }
+      });
+      setAppliedOffer(bestOffer);
+    } else {
+      setAppliedOffer(null);
+    }
+  }, [activeOffers, selectedServices, subtotalAmount, removedOfferId, existingCustomer]);
+
+  const autoDiscountAmount = appliedOffer 
+    ? (appliedOffer.discount_type === 'PERCENTAGE' 
+        ? subtotalAmount * (appliedOffer.discount_value / 100) 
+        : appliedOffer.discount_value)
+    : 0;
+
+  const manualDiscountAmount = parseFloat(discount) || 0;
+  const discountAmount = Math.max(autoDiscountAmount, manualDiscountAmount);
   const totalAmount = Math.max(0, subtotalAmount - discountAmount);
 
   const handleAddCatalogItem = (item: CatalogItem) => {
@@ -709,7 +990,8 @@ export default function NewWalkInPage() {
           discount_amount: discountAmount,
           total_amount: totalAmount,
           created_by_user_id: user.id,
-          status: 'DRAFT'
+          status: 'DRAFT',
+          applied_campaign_offer_id: appliedOffer ? appliedOffer.id : null
         });
 
         if (invoiceError) throw new Error('Failed to create draft invoice: ' + invoiceError.message);
@@ -834,7 +1116,8 @@ export default function NewWalkInPage() {
         subtotal_amount: subtotalAmount,
         discount_amount: discountAmount,
         total_amount: totalAmount,
-        created_by_user_id: user.id
+        created_by_user_id: user.id,
+        applied_campaign_offer_id: appliedOffer ? appliedOffer.id : null
       });
       if (invoiceError) throw new Error('Failed to create invoice.');
 
@@ -1280,6 +1563,88 @@ export default function NewWalkInPage() {
 
           {/* CUSTOMER ZONE (Top 20%) */}
           <section style={{ marginBottom: '1.5rem', marginTop: '0.5rem', position: 'relative', zIndex: 50 }}>
+            {/* AI Voice Assistant Card - Premium Mobile UI */}
+            <div className="glass-panel animate-fade-in" style={{ padding: '1.25rem', marginBottom: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem', border: '1px solid var(--accent-secondary-light)', background: 'linear-gradient(to bottom right, var(--bg-primary), var(--bg-tertiary))' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <div style={{ background: 'var(--accent-secondary-light)', color: 'var(--accent-secondary)', padding: '0.4rem', borderRadius: 'var(--radius-md)' }}>
+                    <Mic size={16} />
+                  </div>
+                  <div style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)' }}>AI Assistant</div>
+                </div>
+                
+                <select 
+                  value={speechLang}
+                  onChange={e => setSpeechLang(e.target.value)}
+                  disabled={isListening || isProcessingVoice}
+                  style={{ 
+                    appearance: 'none',
+                    background: 'var(--bg-primary)', 
+                    border: '1px solid var(--border-color)', 
+                    borderRadius: 'var(--radius-full)', 
+                    fontSize: '0.75rem', 
+                    fontWeight: 600,
+                    padding: '0.4rem 1rem',
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                    boxShadow: 'var(--shadow-sm)'
+                  }}
+                >
+                  <option value="en-IN">🇬🇧 English</option>
+                  <option value="hi-IN">🇮🇳 हिंदी</option>
+                  <option value="mr-IN">🇮🇳 मराठी</option>
+                </select>
+              </div>
+
+              <div style={{ fontSize: '0.8125rem', color: 'var(--text-tertiary)', lineHeight: '1.4' }}>
+                "Rahul got a haircut from Amit for 500 cash"
+              </div>
+
+              <button 
+                onClick={toggleListening}
+                disabled={isProcessingVoice}
+                style={{ 
+                  width: '100%',
+                  background: isListening ? '#ef4444' : isProcessingVoice ? 'var(--bg-tertiary)' : 'var(--accent-secondary)', 
+                  color: isProcessingVoice ? 'var(--text-tertiary)' : 'white',
+                  border: 'none',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '0.875rem',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.5rem',
+                  transition: 'all 0.3s',
+                  boxShadow: isListening ? '0 4px 12px rgba(239, 68, 68, 0.3)' : 'var(--shadow-md)',
+                  cursor: 'pointer'
+                }}
+              >
+                {isProcessingVoice ? (
+                  <><Loader2 size={18} className="auth-spinner" /> Processing...</>
+                ) : isListening ? (
+                  <><MicOff size={18} /> Stop Listening</>
+                ) : (
+                  <><Mic size={18} /> Tap to Speak</>
+                )}
+              </button>
+
+              {(voiceText || isListening) && (
+                <div className="animate-fade-in" style={{ padding: '0.875rem', background: 'var(--bg-primary)', border: '1px dashed var(--border-color)', borderRadius: 'var(--radius-md)', fontSize: '0.8125rem', color: 'var(--text-secondary)', fontStyle: 'italic', marginTop: '-0.25rem' }}>
+                  {isListening && !voiceText ? (
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                       <span className="skeleton-pulse skeleton-text" style={{ width: '150px', height: '14px', display: 'inline-block' }}></span>
+                       Listening...
+                    </span>
+                  ) : (
+                    `"${voiceText}"`
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="glass-panel" style={{ padding: '1.25rem', overflow: 'visible' }}>
               {/* Phone Search Wrapper */}
               <div style={{ position: 'relative' }}>
@@ -1685,6 +2050,23 @@ export default function NewWalkInPage() {
                 </div>
               </div>
             )}
+            
+            {appliedOffer && (
+              <div className="applied-offer-banner animate-slide-up" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--primary-color-10, #eff6ff)', color: 'var(--primary-color)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid #bfdbfe', marginTop: '1rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <Gift size={18} />
+                  <span style={{ fontWeight: 500 }}>{appliedOffer.title} Applied!</span>
+                  <span style={{ fontSize: '0.875rem' }}>(-₹{autoDiscountAmount.toFixed(2)})</span>
+                </div>
+                <button 
+                  onClick={() => { setRemovedOfferId(appliedOffer.id); setAppliedOffer(null); }}
+                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--primary-color)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  title="Remove Offer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            )}
           </section>
         </main>
 
@@ -1842,6 +2224,88 @@ export default function NewWalkInPage() {
         {/* ─── STEP 1: CUSTOMER DETAILS ─── */}
         {step === 'customer' && (
           <section className="animate-slide-up" style={{ marginTop: '0.5rem' }}>
+            {/* AI Voice Assistant Card - Premium Mobile UI */}
+            <div className="glass-panel animate-fade-in" style={{ padding: '1.25rem', marginBottom: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem', border: '1px solid var(--accent-secondary-light)', background: 'linear-gradient(to bottom right, var(--bg-primary), var(--bg-tertiary))' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <div style={{ background: 'var(--accent-secondary-light)', color: 'var(--accent-secondary)', padding: '0.4rem', borderRadius: 'var(--radius-md)' }}>
+                    <Mic size={16} />
+                  </div>
+                  <div style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)' }}>AI Assistant</div>
+                </div>
+                
+                <select 
+                  value={speechLang}
+                  onChange={e => setSpeechLang(e.target.value)}
+                  disabled={isListening || isProcessingVoice}
+                  style={{ 
+                    appearance: 'none',
+                    background: 'var(--bg-primary)', 
+                    border: '1px solid var(--border-color)', 
+                    borderRadius: 'var(--radius-full)', 
+                    fontSize: '0.75rem', 
+                    fontWeight: 600,
+                    padding: '0.4rem 1rem',
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                    boxShadow: 'var(--shadow-sm)'
+                  }}
+                >
+                  <option value="en-IN">🇬🇧 English</option>
+                  <option value="hi-IN">🇮🇳 हिंदी</option>
+                  <option value="mr-IN">🇮🇳 मराठी</option>
+                </select>
+              </div>
+
+              <div style={{ fontSize: '0.8125rem', color: 'var(--text-tertiary)', lineHeight: '1.4' }}>
+                "Rahul got a haircut from Amit for 500 cash"
+              </div>
+
+              <button 
+                onClick={toggleListening}
+                disabled={isProcessingVoice}
+                style={{ 
+                  width: '100%',
+                  background: isListening ? '#ef4444' : isProcessingVoice ? 'var(--bg-tertiary)' : 'var(--accent-secondary)', 
+                  color: isProcessingVoice ? 'var(--text-tertiary)' : 'white',
+                  border: 'none',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '0.875rem',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.5rem',
+                  transition: 'all 0.3s',
+                  boxShadow: isListening ? '0 4px 12px rgba(239, 68, 68, 0.3)' : 'var(--shadow-md)',
+                  cursor: 'pointer'
+                }}
+              >
+                {isProcessingVoice ? (
+                  <><Loader2 size={18} className="auth-spinner" /> Processing...</>
+                ) : isListening ? (
+                  <><MicOff size={18} /> Stop Listening</>
+                ) : (
+                  <><Mic size={18} /> Tap to Speak</>
+                )}
+              </button>
+
+              {(voiceText || isListening) && (
+                <div className="animate-fade-in" style={{ padding: '0.875rem', background: 'var(--bg-primary)', border: '1px dashed var(--border-color)', borderRadius: 'var(--radius-md)', fontSize: '0.8125rem', color: 'var(--text-secondary)', fontStyle: 'italic', marginTop: '-0.25rem' }}>
+                  {isListening && !voiceText ? (
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                       <span className="skeleton-pulse skeleton-text" style={{ width: '150px', height: '14px', display: 'inline-block' }}></span>
+                       Listening...
+                    </span>
+                  ) : (
+                    `"${voiceText}"`
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="glass-panel" style={{ padding: '1.5rem', overflow: 'visible', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                 <h4 style={{ fontSize: '1rem', fontWeight: 700, margin: 0 }}>Client Check-In</h4>
@@ -2403,6 +2867,23 @@ export default function NewWalkInPage() {
                     <input type="number" value={discount} onChange={(e) => setDiscount(e.target.value)} className="auth-input" placeholder="0" style={{ padding: '0.375rem 0.5rem 0.375rem 1.5rem', fontSize: '1rem', width: '100%', textAlign: 'right', border: '1px solid var(--accent-secondary-light)', color: 'var(--accent-secondary)', background: 'var(--accent-secondary-light)', borderRadius: 'var(--radius-sm)' }} />
                   </div>
                 </div>
+              </div>
+            )}
+
+            {appliedOffer && (
+              <div className="applied-offer-banner animate-slide-up" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--primary-color-10, #eff6ff)', color: 'var(--primary-color)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid #bfdbfe', marginTop: '1rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <Gift size={18} />
+                  <span style={{ fontWeight: 500 }}>{appliedOffer.title} Applied!</span>
+                  <span style={{ fontSize: '0.875rem' }}>(-₹{autoDiscountAmount.toFixed(2)})</span>
+                </div>
+                <button 
+                  onClick={() => { setRemovedOfferId(appliedOffer.id); setAppliedOffer(null); }}
+                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--primary-color)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  title="Remove Offer"
+                >
+                  <X size={16} />
+                </button>
               </div>
             )}
           </section>

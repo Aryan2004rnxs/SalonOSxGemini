@@ -1,10 +1,12 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X, Phone, Mail, IndianRupee, Users, Scissors,
   TrendingUp, Copy, Check, Loader2, Hash, Calendar,
+  Power, PowerOff
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
 import './staff-profile.css';
 
 interface StaffMember {
@@ -14,6 +16,7 @@ interface StaffMember {
   full_name: string;
   phone_number: string | null;
   email: string | null;
+  is_active: boolean;
 }
 
 interface PeriodData {
@@ -21,7 +24,6 @@ interface PeriodData {
   customers: number;
   services: number;
   avgPerCustomer: number;
-  bars: { label: string; revenue: number; isNow: boolean }[];
 }
 
 interface ServedService {
@@ -82,9 +84,12 @@ interface Props {
   member: StaffMember;
   orgId: string;
   onClose: () => void;
+  onStatusChange?: () => void;
 }
 
-export default function StaffProfilePanel({ member, onClose }: Props) {
+export default function StaffProfilePanel({ member, onClose, onStatusChange }: Props) {
+  const { workspace } = useAuth();
+  const isOwnerOrManager = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
   const now = new Date();
 
   const [filter, setFilter]           = useState<Filter>('week');
@@ -98,73 +103,40 @@ export default function StaffProfilePanel({ member, onClose }: Props) {
   const [loading, setLoading]         = useState(true);
   const [copied, setCopied]           = useState(false);
 
-  // ── Build bar labels for each filter ──────────────────────────────
-  function buildBars(
-    filter: Filter,
-    lineItems: { created_at: string; unit_price: number; quantity: number }[],
-    rangeStart: Date,
-  ) {
-    if (filter === 'today') {
-      // 24 hourly buckets
-      const buckets: number[] = new Array(24).fill(0);
-      lineItems.forEach(l => {
-        const h = new Date(l.created_at).getHours();
-        buckets[h] += Number(l.unit_price) * Number(l.quantity);
-      });
-      const nowH = now.getHours();
-      return buckets.map((rev, h) => ({
-        label: h % 4 === 0 ? `${h}h` : '',
-        revenue: rev,
-        isNow: h === nowH,
-      }));
+  const [isActive, setIsActive] = useState(member.is_active);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+
+  async function toggleStatus() {
+    if (!isOwnerOrManager) return;
+
+    if (isActive) {
+      const firstConfirm = window.confirm(`Are you sure you want to deactivate ${member.full_name}?`);
+      if (!firstConfirm) return;
+      
+      const secondConfirm = window.confirm(`WARNING: This will lock ${member.full_name} out of the system and they won't be able to log in or process transactions. Are you absolutely sure?`);
+      if (!secondConfirm) return;
     }
 
-    if (filter === 'week') {
-      // 7 day buckets Mon–Sun
-      const buckets: number[] = new Array(7).fill(0);
-      lineItems.forEach(l => {
-        const d = new Date(l.created_at);
-        const diff = Math.floor((d.getTime() - rangeStart.getTime()) / 86400000);
-        if (diff >= 0 && diff < 7) buckets[diff] += Number(l.unit_price) * Number(l.quantity);
-      });
-      const todayDiff = Math.floor((now.getTime() - rangeStart.getTime()) / 86400000);
-      return buckets.map((rev, i) => ({
-        label: DAYS[(rangeStart.getDay() + i) % 7],
-        revenue: rev,
-        isNow: i === todayDiff,
-      }));
+    setUpdatingStatus(true);
+    const newStatus = !isActive;
+    const { error } = await supabase
+      .from('memberships')
+      .update({ is_active: newStatus })
+      .eq('id', member.id);
+    if (!error) {
+      setIsActive(newStatus);
+      if (onStatusChange) onStatusChange();
     }
-
-    if (filter === 'month') {
-      const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-      const buckets: number[] = new Array(daysInMonth).fill(0);
-      lineItems.forEach(l => {
-        const d = new Date(l.created_at).getDate() - 1;
-        if (d >= 0 && d < daysInMonth) buckets[d] += Number(l.unit_price) * Number(l.quantity);
-      });
-      const todayD = now.getDate() - 1;
-      return buckets.map((rev, i) => ({
-        label: (i + 1) % 5 === 0 || i === 0 ? `${i + 1}` : '',
-        revenue: rev,
-        isNow: i === todayD,
-      }));
-    }
-
-    // custom — daily buckets
-    const s = customStart ? new Date(`${customStart}T00:00:00`) : rangeStart;
-    const e = customEnd   ? new Date(`${customEnd}T23:59:59`)   : now;
-    const totalDays = Math.max(1, Math.ceil((e.getTime() - s.getTime()) / 86400000));
-    const buckets: number[] = new Array(Math.min(totalDays, 62)).fill(0);
-    lineItems.forEach(l => {
-      const diff = Math.floor((new Date(l.created_at).getTime() - s.getTime()) / 86400000);
-      if (diff >= 0 && diff < buckets.length) buckets[diff] += Number(l.unit_price) * Number(l.quantity);
-    });
-    return buckets.map((rev, i) => ({
-      label: (i + 1) % 7 === 0 || i === 0 ? `${i + 1}` : '',
-      revenue: rev,
-      isNow: false,
-    }));
+    setUpdatingStatus(false);
   }
+
+  const serviceSummary = useMemo(() => {
+    const counts: Record<string, number> = {};
+    servedServices.forEach(svc => {
+      counts[svc.item_name] = (counts[svc.item_name] || 0) + Number(svc.quantity);
+    });
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  }, [servedServices]);
 
   const fetchServices = useCallback(async () => {
     const { data: lineItems } = await supabase
@@ -193,8 +165,7 @@ export default function StaffProfilePanel({ member, onClose }: Props) {
       .order('created_at', { ascending: false });
 
     if (!lineItems || lineItems.length === 0) {
-      const bars = buildBars(filter, [], rangeStart);
-      setPeriodData({ revenue: 0, customers: 0, services: 0, avgPerCustomer: 0, bars });
+      setPeriodData({ revenue: 0, customers: 0, services: 0, avgPerCustomer: 0 });
       // Still fetch all-time services
       await fetchServices();
       setLoading(false);
@@ -211,9 +182,8 @@ export default function StaffProfilePanel({ member, onClose }: Props) {
     const svcCount      = lineItems.reduce((s, l) => s + Number(l.quantity), 0);
     const uniqueCustomers = new Set((invoices ?? []).map(inv => inv.customer_id ?? inv.id)).size;
     const avgPerCustomer  = uniqueCustomers > 0 ? revenue / uniqueCustomers : 0;
-    const bars = buildBars(filter, lineItems, rangeStart);
 
-    setPeriodData({ revenue, customers: uniqueCustomers, services: svcCount, avgPerCustomer, bars });
+    setPeriodData({ revenue, customers: uniqueCustomers, services: svcCount, avgPerCustomer });
 
     // Services scoped to same period: no grouping, just sort by date
     const sortedItems = [...lineItems].sort(
@@ -247,7 +217,7 @@ export default function StaffProfilePanel({ member, onClose }: Props) {
     setTimeout(() => setCopied(false), 2000);
   }
 
-  const maxBar = Math.max(...(periodData?.bars.map(b => b.revenue) ?? [1]), 1);
+
 
   const FILTER_LABELS: Record<Filter, string> = {
     today: 'Today',
@@ -273,7 +243,12 @@ export default function StaffProfilePanel({ member, onClose }: Props) {
           <div className="sp-hero">
             <div className="sp-avatar">{getInitials(member.full_name)}</div>
             <div className="sp-hero-info">
-              <div className="sp-hero-name">{member.full_name}</div>
+              <div className="sp-hero-name" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                {member.full_name}
+                {!isActive && (
+                  <span style={{ fontSize: '0.625rem', padding: '0.125rem 0.375rem', background: 'var(--bg-tertiary)', color: 'var(--text-secondary)', borderRadius: '4px', border: '1px solid var(--border-color)', fontWeight: 600 }}>INACTIVE</span>
+                )}
+              </div>
               <span className="sp-hero-role">{member.role}</span>
               <div className="sp-hero-contact">
                 {member.phone_number && <span><Phone size={11} /> +91 {member.phone_number}</span>}
@@ -283,7 +258,27 @@ export default function StaffProfilePanel({ member, onClose }: Props) {
                 <Hash size={9} />{shortId}{copied ? <Check size={9} /> : <Copy size={9} />}
               </button>
             </div>
-            <button className="sp-close-btn" onClick={onClose}><X size={16} /></button>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+              {isOwnerOrManager && (
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={toggleStatus}
+                  disabled={updatingStatus}
+                  style={{
+                    padding: '0.375rem 0.625rem',
+                    color: isActive ? 'var(--text-secondary)' : '#16a34a',
+                    borderColor: isActive ? 'var(--border-color)' : '#16a34a',
+                    background: isActive ? 'var(--bg-tertiary)' : 'rgba(22, 163, 74, 0.1)'
+                  }}
+                >
+                  {updatingStatus ? <Loader2 size={14} className="auth-spinner" /> : (isActive ? <PowerOff size={14} /> : <Power size={14} />)}
+                  <span style={{ fontSize: '0.75rem', marginLeft: '0.25rem' }}>
+                    {isActive ? 'Deactivate' : 'Activate'}
+                  </span>
+                </button>
+              )}
+              <button className="sp-close-btn" onClick={onClose}><X size={16} /></button>
+            </div>
           </div>
 
           {/* ── Filter tabs ── */}
@@ -374,34 +369,25 @@ export default function StaffProfilePanel({ member, onClose }: Props) {
                 </div>
               </div>
 
-              {/* ── Bar chart ── */}
-              {(periodData?.bars?.length ?? 0) > 0 && (
-                <div className="sp-chart-section" style={{ marginTop: '1.25rem' }}>
-                  <p className="sp-section-label">
-                    {filter === 'today'  && 'Hourly Revenue'}
-                    {filter === 'week'   && 'Daily Revenue (Mon – Sun)'}
-                    {filter === 'month'  && `Daily Revenue — ${MONTHS[now.getMonth()]}`}
-                    {filter === 'custom' && 'Daily Revenue'}
-                  </p>
-                  <div className="sp-chart-container">
-                    <div className="sp-chart-bars">
-                      {periodData!.bars.map((bar, i) => {
-                        const heightPct = bar.revenue > 0 ? Math.max((bar.revenue / maxBar) * 64, 4) : 3;
-                        return (
-                          <div key={i} className="sp-chart-bar-col">
-                            <div
-                              className={`sp-bar${bar.isNow ? ' today' : ''}`}
-                              style={{ height: `${heightPct}px` }}
-                              title={`${bar.label || i + 1}: ₹${bar.revenue.toFixed(0)}`}
-                            />
-                            <span className={`sp-bar-day${bar.isNow ? ' today' : ''}`}>
-                              {bar.label}
-                            </span>
-                          </div>
-                        );
-                      })}
+              {/* ── Service Summary ── */}
+              <div className="sp-divider" />
+              <div className="sp-section-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Service Summary — {filterLabel()}</span>
+              </div>
+              
+              {serviceSummary.length === 0 ? (
+                <div className="sp-empty">No services in this period</div>
+              ) : (
+                <div className="sp-service-summary-grid">
+                  {serviceSummary.map(([name, qty]) => (
+                    <div key={name} className="sp-service-summary-card">
+                      <div className="sp-ss-icon"><Scissors size={14} /></div>
+                      <div className="sp-ss-info">
+                        <div className="sp-ss-name">{name}</div>
+                        <div className="sp-ss-qty">x{qty}</div>
+                      </div>
                     </div>
-                  </div>
+                  ))}
                 </div>
               )}
 

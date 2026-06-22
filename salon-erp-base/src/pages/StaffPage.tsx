@@ -14,6 +14,7 @@ interface StaffMember {
   full_name: string;
   phone_number: string | null;
   email: string | null;
+  is_active: boolean;
 }
 
 type InviteRole = 'OWNER' | 'MANAGER' | 'STAFF' | 'APPRENTICE';
@@ -64,18 +65,21 @@ export default function StaffPage() {
     setLoadingStaff(true);
     const { data } = await supabase
       .from('memberships')
-      .select('id, user_id, role, users(full_name, phone_number, email)')
-      .eq('org_id', workspace.orgId)
-      .eq('is_active', true);
+      .select('id, user_id, role, is_active, users(full_name, phone_number, email)')
+      .eq('org_id', workspace.orgId);
 
     const mapped: StaffMember[] = (data ?? []).map((m: any) => ({
       id: m.id,
       user_id: m.user_id,
       role: m.role,
+      is_active: m.is_active,
       full_name: m.users?.full_name ?? 'Unknown',
       phone_number: m.users?.phone_number ?? null,
       email: m.users?.email ?? null,
-    }));
+    })).sort((a, b) => {
+      if (a.is_active === b.is_active) return 0;
+      return a.is_active ? -1 : 1;
+    });
     setStaff(mapped);
     setLoadingStaff(false);
   }
@@ -197,9 +201,9 @@ export default function StaffPage() {
           {staff.map(member => (
             <div
               key={member.id}
-              className="glass-panel staff-card"
+              className={`glass-panel staff-card ${!member.is_active ? 'inactive' : ''}`}
               onClick={() => isOwnerOrManager ? setSelectedMember(member) : undefined}
-              style={{ display: 'flex', alignItems: 'center', padding: '0.875rem 1rem', gap: '0.75rem' }}
+              style={{ display: 'flex', alignItems: 'center', padding: '0.875rem 1rem', gap: '0.75rem', opacity: member.is_active ? 1 : 0.6 }}
             >
               {/* Avatar */}
               <div style={{
@@ -224,6 +228,9 @@ export default function StaffPage() {
               </div>
 
               <span className={getRoleBadgeClass(member.role)}>{member.role}</span>
+              {!member.is_active && (
+                <span className="role-badge" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}>Inactive</span>
+              )}
 
               {isOwnerOrManager && (
                 <ChevronRight size={16} className="staff-card-arrow" />
@@ -239,6 +246,7 @@ export default function StaffPage() {
           member={selectedMember}
           orgId={workspace.orgId}
           onClose={() => setSelectedMember(null)}
+          onStatusChange={fetchStaff}
         />
       )}
 

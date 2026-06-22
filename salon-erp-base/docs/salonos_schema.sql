@@ -327,3 +327,59 @@ ALTER TABLE public.catalog_items
 ADD COLUMN branch_id UUID REFERENCES public.branches(id) ON DELETE CASCADE;
 
 ALTER TYPE invoice_status ADD VALUE 'DRAFT';
+
+-- ====================================================================
+-- 🏷️ TIER 7: OFFERS & CAMPAIGNS LAYER
+-- ====================================================================
+
+-- 1. Create the new tables for the campaign system
+CREATE TABLE IF NOT EXISTS public.active_campaigns (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    applies_to_all_customers BOOLEAN DEFAULT TRUE,
+    target_customer_ids UUID[] DEFAULT '{}',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+DO $$ BEGIN
+    CREATE TYPE offer_discount_type AS ENUM ('PERCENTAGE', 'FLAT');
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $$;
+
+CREATE TABLE IF NOT EXISTS public.campaign_offers (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    campaign_id UUID NOT NULL REFERENCES public.active_campaigns(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    discount_type offer_discount_type NOT NULL,
+    discount_value DECIMAL(10, 2) NOT NULL,
+    applies_to_all_services BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.offer_services (
+    offer_id UUID NOT NULL REFERENCES public.campaign_offers(id) ON DELETE CASCADE,
+    catalog_item_id UUID NOT NULL REFERENCES public.catalog_items(id) ON DELETE CASCADE,
+    PRIMARY KEY(offer_id, catalog_item_id)
+);
+
+-- 2. Add the tracking column to invoices
+DO $$ BEGIN
+    ALTER TABLE public.invoices 
+    ADD COLUMN applied_campaign_offer_id UUID REFERENCES public.campaign_offers(id) ON DELETE SET NULL;
+EXCEPTION
+    WHEN duplicate_column THEN null;
+END $$;
+
+-- 3. If active_campaigns already exists but is missing the two new columns, run this:
+DO $$ BEGIN
+    ALTER TABLE public.active_campaigns
+    ADD COLUMN applies_to_all_customers BOOLEAN DEFAULT TRUE,
+    ADD COLUMN target_customer_ids UUID[] DEFAULT '{}';
+EXCEPTION
+    WHEN duplicate_column THEN null;
+END $$;

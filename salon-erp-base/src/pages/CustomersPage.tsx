@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase';
 import { 
   Search, MessageCircle, Clock, IndianRupee, Sparkles, X, UserX, Phone, 
   TrendingUp, Calendar, Zap, Loader2, Star, Repeat, Timer, Megaphone, 
-  Coins, Users, History, CheckSquare, Square, CheckCircle2, ArrowRight
+  Coins, Users, History, CheckSquare, Square, CheckCircle2, ArrowRight, Tag
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import './customers.css';
@@ -57,8 +57,64 @@ export default function CustomersPage() {
   const [aiMessage, setAiMessage] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
 
-  // Tab Navigation: 'DIRECTORY' or 'CAMPAIGNS'
+  // Tab Navigation: 'DIRECTORY' or 'CAMPAIGNS' or 'PROMOTIONS'
   const [activeTab, setActiveTab] = useState<'DIRECTORY' | 'CAMPAIGNS'>('DIRECTORY');
+
+  // Active Promotions State
+  interface Promotion {
+    id: string;
+    name: string;
+    start_date: string;
+    end_date: string;
+    is_active: boolean;
+    campaign_offers: {
+      id: string;
+      title: string;
+      discount_type: 'PERCENTAGE' | 'FLAT';
+      discount_value: number;
+      applies_to_all_services: boolean;
+    }[];
+  }
+  const [promotions, setPromotions] = useState<Promotion[]>([]);
+  const [loadingPromos, setLoadingPromos] = useState(false);
+
+  useEffect(() => {
+    if (activeTab === 'CAMPAIGNS') {
+      fetchPromotions();
+    }
+  }, [activeTab, orgId]);
+
+  async function fetchPromotions() {
+    if (!orgId || orgId === 'default') return;
+    setLoadingPromos(true);
+    const { data, error } = await supabase
+      .from('active_campaigns')
+      .select(`
+        id, name, start_date, end_date, is_active,
+        campaign_offers (
+          id, title, discount_type, discount_value, applies_to_all_services
+        )
+      `)
+      .eq('org_id', orgId)
+      .order('created_at', { ascending: false });
+    
+    if (!error && data) {
+      setPromotions(data as any[]);
+    }
+    setLoadingPromos(false);
+  }
+
+  const handleTogglePromo = async (id: string, currentStatus: boolean) => {
+    await supabase.from('active_campaigns').update({ is_active: !currentStatus }).eq('id', id);
+    fetchPromotions();
+  };
+
+    const [applyToWalkins, setApplyToWalkins] = useState(false);
+  const [promoAudience, setPromoAudience] = useState<'ALL' | 'TARGETED'>('ALL');
+  const [promoStartDate, setPromoStartDate] = useState('');
+  const [promoEndDate, setPromoEndDate] = useState('');
+  const [promoDiscountType, setPromoDiscountType] = useState<'PERCENTAGE' | 'FLAT'>('PERCENTAGE');
+  const [promoDiscountValue, setPromoDiscountValue] = useState('');
 
   // Campaigns & Offers States
   const [campaignStep, setCampaignStep] = useState<1 | 2 | 3 | 4>(1); // 1: Type, 2: Target/Message, 3: Channel/Send, 4: Success
@@ -549,7 +605,7 @@ export default function CustomersPage() {
     }
   };
 
-  const handleStartCampaign = () => {
+  const handleStartCampaign = async () => {
     if (selectedTargetIds.length === 0) return;
 
     const nowStr = new Date().toLocaleDateString('en-GB', {
@@ -611,6 +667,34 @@ export default function CustomersPage() {
       dateLaunched: nowStr,
       completed: false
     };
+
+    
+    if (applyToWalkins && orgId && orgId !== 'default') {
+      const { data: campData, error: campErr } = await supabase
+        .from('active_campaigns')
+        .insert({
+          org_id: orgId,
+          name: campaignTitle,
+          start_date: promoStartDate,
+          end_date: promoEndDate,
+          is_active: true
+        })
+        .select('id')
+        .single();
+
+      if (!campErr && campData) {
+        await supabase
+          .from('campaign_offers')
+          .insert({
+            campaign_id: campData.id,
+            title: customCampaignOffer || 'Campaign Offer',
+            discount_type: promoDiscountType,
+            discount_value: parseFloat(promoDiscountValue),
+            applies_to_all_services: true
+          });
+      }
+      fetchPromotions();
+    }
 
     if (deliveryChannel === 'AUTOMATED') {
       if (credits < campaignTargets.length) {
@@ -746,6 +830,7 @@ export default function CustomersPage() {
             </span>
           )}
         </button>
+        
       </div>
 
       {activeTab === 'DIRECTORY' ? (
@@ -1036,6 +1121,63 @@ export default function CustomersPage() {
                           onChange={(e) => setCustomCampaignOffer(e.target.value)}
                         />
                       </div>
+                      
+                      <hr style={{ borderColor: 'var(--border-color)', margin: '2rem 0' }} />
+                      <div className="glass-panel animate-fade-in" style={{ padding: '1.5rem', border: '1px solid var(--accent-secondary-light)', background: 'linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-tertiary) 100%)', boxShadow: 'var(--shadow-md)', borderRadius: '1rem' }}>
+                        <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: '1rem', marginBottom: applyToWalkins ? '1.5rem' : '0' }}>
+                          <div style={{ position: 'relative', width: '52px', height: '28px', background: applyToWalkins ? 'var(--accent-secondary)' : 'var(--border-color)', borderRadius: '14px', cursor: 'pointer', transition: 'background 0.3s' }} onClick={() => setApplyToWalkins(!applyToWalkins)}>
+                            <div style={{ position: 'absolute', top: '2px', left: applyToWalkins ? '26px' : '2px', width: '24px', height: '24px', background: 'white', borderRadius: '50%', transition: 'left 0.3s', boxShadow: '0 2px 5px rgba(0,0,0,0.2)' }} />
+                          </div>
+                          <div>
+                            <label style={{ marginBottom: '0.125rem', fontWeight: 800, color: 'var(--text-primary)', fontSize: '1.1rem', cursor: 'pointer' }} onClick={() => setApplyToWalkins(!applyToWalkins)}>
+                              Enable Auto-Discount at Checkout
+                            </label>
+                            <div style={{ fontSize: '0.8rem', color: 'var(--text-tertiary)' }}>Automatically apply this campaign's offer to future bills.</div>
+                          </div>
+                        </div>
+                        
+                        {applyToWalkins && (
+                          <div className="animate-slide-up" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                              <label style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                <Users size={16} /> Who can use this offer?
+                              </label>
+                              <select className="input-field" style={{ fontSize: '0.95rem', padding: '0.875rem', fontWeight: 500, width: '100%' }} value={promoAudience} onChange={e => setPromoAudience(e.target.value as 'ALL' | 'TARGETED')}>
+                                <option value="ALL">All Customers (Existing & New Walk-ins)</option>
+                                <option value="TARGETED">Only Targeted Customers (People in this campaign)</option>
+                              </select>
+                              <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', background: 'rgba(255,255,255,0.03)', padding: '0.5rem', borderRadius: '0.5rem' }}>
+                                {promoAudience === 'ALL' ? "Everyone checking out during the validity period will receive this discount." : "Only the specific clients selected in Step 1 will get this discount at checkout."}
+                              </div>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '1rem' }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                                <label style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)' }}>Valid From</label>
+                                <input type="date" className="input-field" style={{ padding: '0.875rem', fontWeight: 500, width: '100%' }} required value={promoStartDate} onChange={e => setPromoStartDate(e.target.value)} />
+                              </div>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                                <label style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)' }}>Valid Until</label>
+                                <input type="date" className="input-field" style={{ padding: '0.875rem', fontWeight: 500, width: '100%' }} required value={promoEndDate} onChange={e => setPromoEndDate(e.target.value)} />
+                              </div>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '1rem' }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                                <label style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)' }}>Discount Type</label>
+                                <select className="input-field" style={{ padding: '0.875rem', fontWeight: 500, width: '100%' }} value={promoDiscountType} onChange={e => setPromoDiscountType(e.target.value as 'PERCENTAGE' | 'FLAT')}>
+                                  <option value="PERCENTAGE">Percentage (%)</option>
+                                  <option value="FLAT">Flat Amount (₹)</option>
+                                </select>
+                              </div>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                                <label style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)' }}>Discount Value</label>
+                                <input type="number" step="0.01" className="input-field" style={{ padding: '0.875rem', fontWeight: 500, width: '100%' }} required value={promoDiscountValue} onChange={e => setPromoDiscountValue(e.target.value)} placeholder={promoDiscountType === 'PERCENTAGE' ? '15' : '100'} />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
                       <div>
                         <div className="campaign-label">Message Template</div>
                         <textarea 
@@ -1193,13 +1335,23 @@ export default function CustomersPage() {
                     <button className="btn-wizard-back" onClick={resetCampaignWizard}>
                       Cancel
                     </button>
-                    <button 
-                      className="btn-wizard-next"
-                      disabled={selectedTargetIds.length === 0 || (selectedOfferType === 'CUSTOM' && (!customCampaignName || !customCampaignMessage))}
-                      onClick={() => setCampaignStep(3)}
-                    >
-                      Continue to Send <ArrowRight size={16} />
-                    </button>
+                    {(() => {
+                      let validationError = '';
+                      if (selectedOfferType === 'CUSTOM' && !customCampaignName) validationError = 'Enter Campaign Name';
+                      else if (selectedOfferType === 'CUSTOM' && !customCampaignMessage) validationError = 'Enter Message Template';
+                      else if (applyToWalkins && (!promoStartDate || !promoEndDate || !promoDiscountValue)) validationError = 'Fill Auto-Discount Details';
+                      else if (selectedTargetIds.length === 0) validationError = 'Select at least 1 Customer';
+
+                      return (
+                        <button 
+                          className="btn-wizard-next"
+                          disabled={!!validationError}
+                          onClick={() => setCampaignStep(3)}
+                        >
+                          {validationError || <>Continue to Send <ArrowRight size={16} /></>}
+                        </button>
+                      );
+                    })()}
                   </div>
                 </div>
               )}
@@ -1444,6 +1596,49 @@ export default function CustomersPage() {
                   </div>
                 </div>
               )}
+
+              
+                  <div className="campaign-history-section" style={{ marginTop: '2rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <h4 className="campaign-history-header" style={{ marginBottom: '1rem' }}>Active Walk-In Promotions</h4>
+                    </div>
+                    {loadingPromos ? (
+                      <div style={{ padding: '1rem', textAlign: 'center' }}><Loader2 className="animate-spin" /></div>
+                    ) : promotions.filter(p => p.is_active).length === 0 ? (
+                      <div className="empty-history-card">
+                        <Tag size={28} style={{ opacity: 0.3 }} />
+                        <div style={{ fontWeight: 700, fontSize: '0.875rem' }}>No active walk-in promotions</div>
+                        <div style={{ fontSize: '0.75rem', maxWidth: '200px' }}>When creating a custom campaign, you can automatically apply its offer to walk-ins.</div>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                        {promotions.filter(p => p.is_active).map(promo => (
+                          <div key={promo.id} className="campaign-history-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div>
+                              <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>{promo.name}</div>
+                              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                                Valid: {promo.start_date} to {promo.end_date}
+                              </div>
+                              {promo.campaign_offers?.map(offer => (
+                                <div key={offer.id} style={{ fontSize: '0.75rem', marginTop: '0.25rem', color: 'var(--primary-color)' }}>
+                                  {offer.title} ({offer.discount_type === 'PERCENTAGE' ? offer.discount_value + '% Off' : '₹' + offer.discount_value + ' Off'})
+                                </div>
+                              ))}
+                            </div>
+                            {(workspace?.role === 'OWNER' || workspace?.role === 'MANAGER') && (
+                              <button 
+                                onClick={() => handleTogglePromo(promo.id, true)}
+                                className="btn-secondary"
+                                style={{ padding: '0.25rem 0.75rem', fontSize: '0.75rem', background: '#ef444410', color: '#ef4444', border: '1px solid #ef444430' }}
+                              >
+                                Stop Offer
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
               {/* CAMPAIGN HISTORY LOG */}
               {campaignStep === 1 && (
