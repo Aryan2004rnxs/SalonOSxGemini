@@ -160,8 +160,9 @@ export default function NewWalkInPage() {
     discount_type: 'PERCENTAGE' | 'FLAT';
     discount_value: number;
     applies_to_all_services: boolean;
-    applies_to_all_customers?: boolean;
-    target_customer_ids?: string[];
+    applies_to_all_customers: boolean;
+    target_customer_ids: string[];
+    offer_services?: { catalog_item_id: string }[];
   }
   const [activeOffers, setActiveOffers] = useState<ActiveOffer[]>([]);
   const [appliedOffer, setAppliedOffer] = useState<ActiveOffer | null>(null);
@@ -175,13 +176,13 @@ export default function NewWalkInPage() {
         .from('active_campaigns')
         .select(`
           id, applies_to_all_customers, target_customer_ids,
-          campaign_offers ( id, title, discount_type, discount_value, applies_to_all_services )
+          campaign_offers ( id, title, discount_type, discount_value, applies_to_all_services, offer_services(catalog_item_id) )
         `)
         .eq('org_id', workspace.orgId)
         .eq('is_active', true)
         .lte('start_date', today)
         .gte('end_date', today);
-      
+
       if (!error && data) {
         let offers: ActiveOffer[] = [];
         data.forEach((camp: any) => {
@@ -229,7 +230,7 @@ export default function NewWalkInPage() {
         .eq('is_active', true)
         .eq('type', 'SERVICE')
         .order('name');
-      
+
       if (data) setCatalog(data);
       setLoadingCatalog(false);
     }
@@ -240,7 +241,7 @@ export default function NewWalkInPage() {
         .select('user_id, users(full_name)')
         .eq('org_id', workspace.orgId)
         .eq('is_active', true);
-      
+
       if (data) {
         setStaffMembers((data as unknown as { user_id: string; users: { full_name: string | null } | null }[]).map(m => ({
           id: m.user_id,
@@ -281,7 +282,7 @@ export default function NewWalkInPage() {
             if (cust.birth_day) setBirthDay(cust.birth_day.toString());
             if (cust.birth_month) setBirthMonth(cust.birth_month.toString());
             if (cust.birth_year) setBirthYear(cust.birth_year.toString());
-             if (cust.next_callback_date) {
+            if (cust.next_callback_date) {
               setNextCallbackDate(cust.next_callback_date);
               setCallbackType('CUSTOM_DATE');
             } else {
@@ -469,8 +470,8 @@ export default function NewWalkInPage() {
               customer_name: { type: Type.STRING, nullable: true },
               customer_gender: { type: Type.STRING, enum: ['MALE', 'FEMALE', 'OTHER'], nullable: true },
               customer_phone: { type: Type.STRING, nullable: true },
-              services_detected: { 
-                type: Type.ARRAY, 
+              services_detected: {
+                type: Type.ARRAY,
                 items: { type: Type.STRING },
                 nullable: true
               },
@@ -484,7 +485,7 @@ export default function NewWalkInPage() {
 
       if (response.text) {
         const data = JSON.parse(response.text);
-        
+
         if (data.customer_phone) {
           handlePhoneChange(data.customer_phone);
         }
@@ -494,7 +495,7 @@ export default function NewWalkInPage() {
         if (data.customer_gender) {
           setGender(data.customer_gender);
         }
-        
+
         let matchedStaffId = user?.id || '';
         if (data.staff_name) {
           const matchedStaff = staffMembers.find(s => s.name.toLowerCase().includes(data.staff_name!.toLowerCase()));
@@ -506,9 +507,9 @@ export default function NewWalkInPage() {
         if (data.services_detected && data.services_detected.length > 0) {
           data.services_detected.forEach((serviceName: string) => {
             const matchedCatalogItem = catalog.find(c => c.name.toLowerCase() === serviceName.toLowerCase() || c.name.toLowerCase().includes(serviceName.toLowerCase()));
-            
+
             if (matchedCatalogItem) {
-               setSelectedServices(prev => [
+              setSelectedServices(prev => [
                 ...prev,
                 {
                   id: crypto.randomUUID(),
@@ -520,7 +521,7 @@ export default function NewWalkInPage() {
                 }
               ]);
             } else {
-               setSelectedServices(prev => [
+              setSelectedServices(prev => [
                 ...prev,
                 {
                   id: crypto.randomUUID(),
@@ -649,7 +650,7 @@ export default function NewWalkInPage() {
     if (customer.birth_day) setBirthDay(customer.birth_day.toString());
     if (customer.birth_month) setBirthMonth(customer.birth_month.toString());
     if (customer.birth_year) setBirthYear(customer.birth_year.toString());
-    
+
     // Set callback date & tags if they exist (Managers/Owners get them directly from table query)
     if (customer.next_callback_date) {
       setNextCallbackDate(customer.next_callback_date);
@@ -690,7 +691,7 @@ export default function NewWalkInPage() {
   };
 
   const handleToggleTag = (tag: string) => {
-    setSelectedTags(prev => 
+    setSelectedTags(prev =>
       prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]
     );
   };
@@ -709,16 +710,36 @@ export default function NewWalkInPage() {
       activeOffers.forEach(offer => {
         if (offer.id === removedOfferId) return;
 
-        const isEligible = offer.applies_to_all_customers !== false || 
+        const isEligible = offer.applies_to_all_customers !== false ||
           (offer.target_customer_ids && existingCustomer?.id && offer.target_customer_ids.includes(existingCustomer.id));
 
         if (!isEligible) return;
 
+        let eligibleSubtotal = 0;
+        let isEligibleService = false;
+
         if (offer.applies_to_all_services) {
-          let currentDiscount = offer.discount_type === 'PERCENTAGE' 
-            ? subtotalAmount * (offer.discount_value / 100) 
-            : offer.discount_value;
-            
+          eligibleSubtotal = subtotalAmount;
+          isEligibleService = true;
+        } else if (offer.offer_services && offer.offer_services.length > 0) {
+          const validCatalogItemIds = offer.offer_services.map(os => os.catalog_item_id);
+          selectedServices.forEach(s => {
+            if (s.catalogItemId && validCatalogItemIds.includes(s.catalogItemId)) {
+              eligibleSubtotal += s.price;
+              isEligibleService = true;
+            }
+          });
+        }
+
+        if (isEligibleService) {
+          let currentDiscount = 0;
+          if (offer.discount_type === 'PERCENTAGE') {
+            currentDiscount = eligibleSubtotal * (offer.discount_value / 100);
+          } else {
+            // Flat discount: cap it at the subtotal so we don't have negative totals
+            currentDiscount = offer.discount_value;
+          }
+
           if (currentDiscount > maxDiscount) {
             maxDiscount = currentDiscount;
             bestOffer = offer;
@@ -731,10 +752,25 @@ export default function NewWalkInPage() {
     }
   }, [activeOffers, selectedServices, subtotalAmount, removedOfferId, existingCustomer]);
 
-  const autoDiscountAmount = appliedOffer 
-    ? (appliedOffer.discount_type === 'PERCENTAGE' 
-        ? subtotalAmount * (appliedOffer.discount_value / 100) 
-        : appliedOffer.discount_value)
+  const autoDiscountAmount = appliedOffer
+    ? (() => {
+      let eligibleSubtotal = 0;
+      if (appliedOffer.applies_to_all_services) {
+        eligibleSubtotal = subtotalAmount;
+      } else if (appliedOffer.offer_services) {
+        const validIds = appliedOffer.offer_services.map(os => os.catalog_item_id);
+        selectedServices.forEach(s => {
+          if (s.catalogItemId && validIds.includes(s.catalogItemId)) {
+            eligibleSubtotal += s.price;
+          }
+        });
+      }
+
+      if (appliedOffer.discount_type === 'PERCENTAGE') {
+        return eligibleSubtotal * (appliedOffer.discount_value / 100);
+      }
+      return appliedOffer.discount_value;
+    })()
     : 0;
 
   const manualDiscountAmount = parseFloat(discount) || 0;
@@ -758,7 +794,7 @@ export default function NewWalkInPage() {
   const handleAddCustom = (e: React.FormEvent) => {
     e.preventDefault();
     if (!customName.trim() || !customPrice) return;
-    
+
     setSelectedServices(prev => [
       ...prev,
       {
@@ -817,7 +853,7 @@ export default function NewWalkInPage() {
   };
 
   // ─── CUSTOMER FIRST Flow: Step 1 Actions ───────────────────────
-  
+
   const handleGenerateDraft = async () => {
     const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
     if (cleanPhone.length !== 10) {
@@ -930,7 +966,7 @@ export default function NewWalkInPage() {
         .single();
 
       if (customerError) throw new Error('Failed to save customer data: ' + customerError.message);
-      
+
       // Save Stylist Note
       await saveCustomerRetentionData(customerData.id);
 
@@ -1071,7 +1107,7 @@ export default function NewWalkInPage() {
     try {
       let customerId = null;
       const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
-      
+
       if (cleanPhone.length === 10) {
         const bd = parseInt(birthDay);
         const bm = parseInt(birthMonth);
@@ -1162,7 +1198,7 @@ export default function NewWalkInPage() {
     return createPortal(
       <div className="modal-overlay animate-fade-in" onClick={e => { if (e.target === e.currentTarget) setShowRetentionModal(false); }} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
         <div className="modal-content animate-slide-up glass-panel" style={{ width: '90%', maxWidth: '480px', padding: '1.5rem', maxHeight: '90dvh', overflowY: 'auto', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '1.25rem', backgroundColor: 'var(--bg-primary)' }}>
-          
+
           {/* Header */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent-secondary)' }}>
@@ -1177,7 +1213,7 @@ export default function NewWalkInPage() {
             <label className="auth-label" style={{ display: 'flex', alignItems: 'center', gap: '4px', margin: 0, fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
               <Tag size={13} style={{ color: 'var(--accent-secondary)' }} /> Client Tags
             </label>
-            
+
             {/* Preset Tags */}
             <div style={{ display: 'flex', gap: '0.375rem', flexWrap: 'wrap' }}>
               {PRESET_TAGS.map(tag => {
@@ -1366,7 +1402,7 @@ export default function NewWalkInPage() {
                 <FileText size={13} style={{ color: 'var(--accent-secondary)' }} /> Stylist Note / Formula
               </label>
             </div>
-            
+
             {/* Category Tab Selector */}
             <div className="selector-tab-group">
               {(['GENERAL', 'HAIR_FORMULA', 'SKIN_SENSITIVITY', 'PREFERENCE'] as const).map(cat => (
@@ -1412,7 +1448,7 @@ export default function NewWalkInPage() {
     return createPortal(
       <div className="modal-overlay animate-fade-in" onClick={e => { if (e.target === e.currentTarget) setShowHistoryModal(false); }} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
         <div className="modal-content animate-slide-up glass-panel" style={{ width: '90%', maxWidth: '480px', padding: '1.5rem', maxHeight: '80dvh', overflowY: 'auto', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '1rem', backgroundColor: 'var(--bg-primary)' }}>
-          
+
           {/* Header */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent-secondary)' }}>
@@ -1572,17 +1608,17 @@ export default function NewWalkInPage() {
                   </div>
                   <div style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)' }}>AI Assistant</div>
                 </div>
-                
-                <select 
+
+                <select
                   value={speechLang}
                   onChange={e => setSpeechLang(e.target.value)}
                   disabled={isListening || isProcessingVoice}
-                  style={{ 
+                  style={{
                     appearance: 'none',
-                    background: 'var(--bg-primary)', 
-                    border: '1px solid var(--border-color)', 
-                    borderRadius: 'var(--radius-full)', 
-                    fontSize: '0.75rem', 
+                    background: 'var(--bg-primary)',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: 'var(--radius-full)',
+                    fontSize: '0.75rem',
                     fontWeight: 600,
                     padding: '0.4rem 1rem',
                     color: 'var(--text-secondary)',
@@ -1601,12 +1637,12 @@ export default function NewWalkInPage() {
                 "Rahul got a haircut from Amit for 500 cash"
               </div>
 
-              <button 
+              <button
                 onClick={toggleListening}
                 disabled={isProcessingVoice}
-                style={{ 
+                style={{
                   width: '100%',
-                  background: isListening ? '#ef4444' : isProcessingVoice ? 'var(--bg-tertiary)' : 'var(--accent-secondary)', 
+                  background: isListening ? '#ef4444' : isProcessingVoice ? 'var(--bg-tertiary)' : 'var(--accent-secondary)',
                   color: isProcessingVoice ? 'var(--text-tertiary)' : 'white',
                   border: 'none',
                   borderRadius: 'var(--radius-md)',
@@ -1635,8 +1671,8 @@ export default function NewWalkInPage() {
                 <div className="animate-fade-in" style={{ padding: '0.875rem', background: 'var(--bg-primary)', border: '1px dashed var(--border-color)', borderRadius: 'var(--radius-md)', fontSize: '0.8125rem', color: 'var(--text-secondary)', fontStyle: 'italic', marginTop: '-0.25rem' }}>
                   {isListening && !voiceText ? (
                     <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                       <span className="skeleton-pulse skeleton-text" style={{ width: '150px', height: '14px', display: 'inline-block' }}></span>
-                       Listening...
+                      <span className="skeleton-pulse skeleton-text" style={{ width: '150px', height: '14px', display: 'inline-block' }}></span>
+                      Listening...
                     </span>
                   ) : (
                     `"${voiceText}"`
@@ -1674,16 +1710,16 @@ export default function NewWalkInPage() {
 
                 {/* Search Results Dropdown */}
                 {searchResults.length > 0 && (
-                  <div className="animate-slide-up" style={{ 
-                    position: 'absolute', top: '100%', left: 0, right: 0, marginTop: '0.5rem', 
+                  <div className="animate-slide-up" style={{
+                    position: 'absolute', top: '100%', left: 0, right: 0, marginTop: '0.5rem',
                     padding: '0.5rem', zIndex: 30, boxShadow: 'var(--shadow-lg)', border: '1px solid var(--border-color)',
                     background: 'var(--bg-primary)', borderRadius: 'var(--radius-md)'
                   }}>
                     {searchResults.map((c, i) => (
-                      <div 
-                        key={c.id} 
+                      <div
+                        key={c.id}
                         onClick={() => selectCustomer(c)}
-                        style={{ 
+                        style={{
                           padding: '0.75rem 1rem', cursor: 'pointer', borderRadius: 'var(--radius-sm)',
                           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                           background: 'transparent', transition: 'background 0.2s',
@@ -1820,7 +1856,7 @@ export default function NewWalkInPage() {
                         <Tag size={14} style={{ color: 'var(--accent-secondary)' }} />
                         {selectedTags.length > 0 || nextCallbackDate || noteText ? 'Edit Recall & Notes' : 'Recall & Notes...'}
                       </button>
-                      
+
                       {existingCustomer?.id && (
                         <button
                           type="button"
@@ -1887,7 +1923,7 @@ export default function NewWalkInPage() {
                 {showCustomService ? <X size={14} /> : <Plus size={14} />} Custom
               </button>
             </div>
-            
+
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: '0.75rem', marginBottom: '1.5rem' }}>
               {loadingCatalog ? (
                 [1, 2, 3, 4, 5, 6].map((n) => (
@@ -1911,66 +1947,67 @@ export default function NewWalkInPage() {
               ) : catalog.map(item => {
                 const selectedCount = selectedServices.filter(s => s.catalogItemId === item.id).length;
                 return (
-                <div
-                  key={item.id}
-                  onClick={() => { if (selectedCount === 0) handleAddCatalogItem(item); }}
-                  className="glass-panel"
-                  style={{
-                    padding: '0.875rem 1rem',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.625rem',
-                    cursor: selectedCount === 0 ? 'pointer' : 'default',
-                    border: `1px solid ${selectedCount > 0 ? 'var(--accent-secondary)' : 'transparent'}`,
-                    background: selectedCount > 0 ? 'var(--bg-tertiary)' : undefined,
-                    transition: 'all 0.2s',
-                    position: 'relative',
-                    overflow: 'hidden'
-                  }}
-                  onMouseOver={(e) => { if (selectedCount === 0) e.currentTarget.style.borderColor = 'var(--accent-secondary)'; }}
-                  onMouseOut={(e) => { e.currentTarget.style.borderColor = selectedCount > 0 ? 'var(--accent-secondary)' : 'transparent'; }}
-                >
-                  <div style={{ position: 'absolute', top: '-10px', right: '-10px', width: '40px', height: '40px', background: 'var(--accent-primary-light)', borderRadius: '50%', opacity: 0.5, pointerEvents: 'none' }} />
+                  <div
+                    key={item.id}
+                    onClick={() => { if (selectedCount === 0) handleAddCatalogItem(item); }}
+                    className="glass-panel"
+                    style={{
+                      padding: '0.875rem 1rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.625rem',
+                      cursor: selectedCount === 0 ? 'pointer' : 'default',
+                      border: `1px solid ${selectedCount > 0 ? 'var(--accent-secondary)' : 'transparent'}`,
+                      background: selectedCount > 0 ? 'var(--bg-tertiary)' : undefined,
+                      transition: 'all 0.2s',
+                      position: 'relative',
+                      overflow: 'hidden'
+                    }}
+                    onMouseOver={(e) => { if (selectedCount === 0) e.currentTarget.style.borderColor = 'var(--accent-secondary)'; }}
+                    onMouseOut={(e) => { e.currentTarget.style.borderColor = selectedCount > 0 ? 'var(--accent-secondary)' : 'transparent'; }}
+                  >
+                    <div style={{ position: 'absolute', top: '-10px', right: '-10px', width: '40px', height: '40px', background: 'var(--accent-primary-light)', borderRadius: '50%', opacity: 0.5, pointerEvents: 'none' }} />
 
-                  <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.3, zIndex: 1, paddingRight: '0.25rem' }}>{item.name}</span>
+                    <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.3, zIndex: 1, paddingRight: '0.25rem' }}>{item.name}</span>
 
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', zIndex: 1 }}>
-                    <span style={{ fontSize: '1rem', color: 'var(--accent-primary)', fontWeight: 700 }}>₹{item.default_price}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', zIndex: 1 }}>
+                      <span style={{ fontSize: '1rem', color: 'var(--accent-primary)', fontWeight: 700 }}>₹{item.default_price}</span>
 
-                    {selectedCount > 0 && (
-                      <div className="animate-slide-up" style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); handleRemoveOneCatalogItem(item.id); }}
-                          style={{
-                            width: '20px', height: '20px', borderRadius: 'var(--radius-full)',
-                            border: '1px solid var(--border-color)', background: 'var(--bg-secondary)',
-                            color: 'var(--text-secondary)', display: 'flex', alignItems: 'center',
-                            justifyContent: 'center', cursor: 'pointer', padding: 0,
-                            fontSize: '13px', lineHeight: 1, flexShrink: 0
-                          }}
-                        >&minus;</button>
-                        <span style={{
-                          minWidth: '14px', textAlign: 'center',
-                          fontSize: '0.75rem', fontWeight: 500,
-                          color: 'var(--text-secondary)', letterSpacing: '0.01em'
-                        }}>{selectedCount}</span>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); handleAddCatalogItem(item); }}
-                          style={{
-                            width: '20px', height: '20px', borderRadius: 'var(--radius-full)',
-                            border: '1px solid var(--border-color)', background: 'var(--bg-secondary)',
-                            color: 'var(--text-secondary)', display: 'flex', alignItems: 'center',
-                            justifyContent: 'center', cursor: 'pointer', padding: 0,
-                            fontSize: '13px', lineHeight: 1, flexShrink: 0
-                          }}
-                        >+</button>
-                      </div>
-                    )}
+                      {selectedCount > 0 && (
+                        <div className="animate-slide-up" style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); handleRemoveOneCatalogItem(item.id); }}
+                            style={{
+                              width: '20px', height: '20px', borderRadius: 'var(--radius-full)',
+                              border: '1px solid var(--border-color)', background: 'var(--bg-secondary)',
+                              color: 'var(--text-secondary)', display: 'flex', alignItems: 'center',
+                              justifyContent: 'center', cursor: 'pointer', padding: 0,
+                              fontSize: '13px', lineHeight: 1, flexShrink: 0
+                            }}
+                          >&minus;</button>
+                          <span style={{
+                            minWidth: '14px', textAlign: 'center',
+                            fontSize: '0.75rem', fontWeight: 500,
+                            color: 'var(--text-secondary)', letterSpacing: '0.01em'
+                          }}>{selectedCount}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); handleAddCatalogItem(item); }}
+                            style={{
+                              width: '20px', height: '20px', borderRadius: 'var(--radius-full)',
+                              border: '1px solid var(--border-color)', background: 'var(--bg-secondary)',
+                              color: 'var(--text-secondary)', display: 'flex', alignItems: 'center',
+                              justifyContent: 'center', cursor: 'pointer', padding: 0,
+                              fontSize: '13px', lineHeight: 1, flexShrink: 0
+                            }}
+                          >+</button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              )})}
+                )
+              })}
             </div>
 
             {/* Custom Service Input */}
@@ -1991,7 +2028,7 @@ export default function NewWalkInPage() {
             {selectedServices.length > 0 && (
               <div className="glass-panel" style={{ padding: '1rem', border: '1px solid var(--border-color)' }}>
                 <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.75rem' }}>Current Bill Items</div>
-                
+
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   {selectedServices.map(service => (
                     <div key={service.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem', padding: '0.75rem 0', borderBottom: '1px dashed var(--border-color)' }}>
@@ -2007,7 +2044,7 @@ export default function NewWalkInPage() {
                           </button>
                         </div>
                       </div>
-                      
+
                       {/* Staff Selector */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', alignSelf: 'flex-start' }}>
                         <div style={{ padding: '0.25rem', borderRadius: 'var(--radius-full)', background: 'var(--accent-primary-light)', color: 'var(--accent-primary)', display: 'flex' }}>
@@ -2042,7 +2079,7 @@ export default function NewWalkInPage() {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '1rem', marginTop: '0.5rem' }}>
-                  <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--accent-secondary)' }}>Apply Discount</span>
+                  <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--accent-secondary)' }}>Apply Discount {activeOffers.length > 0 ? `(${activeOffers.length} offers available)` : '(No offers available)'}</span>
                   <div style={{ position: 'relative', width: '100px' }}>
                     <IndianRupee size={12} style={{ position: 'absolute', left: '0.5rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--accent-secondary)' }} />
                     <input type="number" value={discount} onChange={(e) => setDiscount(e.target.value)} className="auth-input" placeholder="0" style={{ padding: '0.375rem 0.5rem 0.375rem 1.5rem', fontSize: '1rem', width: '100%', textAlign: 'right', border: '1px solid var(--accent-secondary-light)', color: 'var(--accent-secondary)', background: 'var(--accent-secondary-light)', borderRadius: 'var(--radius-sm)' }} />
@@ -2050,7 +2087,7 @@ export default function NewWalkInPage() {
                 </div>
               </div>
             )}
-            
+
             {appliedOffer && (
               <div className="applied-offer-banner animate-slide-up" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--primary-color-10, #eff6ff)', color: 'var(--primary-color)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid #bfdbfe', marginTop: '1rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -2058,7 +2095,7 @@ export default function NewWalkInPage() {
                   <span style={{ fontWeight: 500 }}>{appliedOffer.title} Applied!</span>
                   <span style={{ fontSize: '0.875rem' }}>(-₹{autoDiscountAmount.toFixed(2)})</span>
                 </div>
-                <button 
+                <button
                   onClick={() => { setRemovedOfferId(appliedOffer.id); setAppliedOffer(null); }}
                   style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--primary-color)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                   title="Remove Offer"
@@ -2081,9 +2118,9 @@ export default function NewWalkInPage() {
                 </div>
                 <button className="modal-close" onClick={() => setShowDobModal(false)}><X size={20} /></button>
               </div>
-              
+
               <p className="text-small" style={{ marginBottom: '1.25rem', color: 'var(--text-tertiary)' }}>Keep track of birthdays to offer special discounts and build loyalty.</p>
-              
+
               <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '1.5rem' }}>
                 <div className="auth-field" style={{ flex: 1 }}>
                   <label className="auth-label">Day</label>
@@ -2135,14 +2172,14 @@ export default function NewWalkInPage() {
               const Icon = method.icon;
               const isActive = paymentMethod === method.id;
               return (
-                <button 
+                <button
                   key={method.id}
-                  onClick={() => setPaymentMethod(method.id)} 
-                  style={{ 
-                    flex: 1, padding: '0.625rem', borderRadius: 'var(--radius-full)', 
-                    border: `1.5px solid ${isActive ? 'var(--accent-primary)' : 'var(--border-color)'}`, 
-                    background: isActive ? 'var(--accent-primary)' : 'transparent', 
-                    color: isActive ? 'var(--accent-primary-fg)' : 'var(--text-secondary)', 
+                  onClick={() => setPaymentMethod(method.id)}
+                  style={{
+                    flex: 1, padding: '0.625rem', borderRadius: 'var(--radius-full)',
+                    border: `1.5px solid ${isActive ? 'var(--accent-primary)' : 'var(--border-color)'}`,
+                    background: isActive ? 'var(--accent-primary)' : 'transparent',
+                    color: isActive ? 'var(--accent-primary-fg)' : 'var(--text-secondary)',
                     fontSize: '0.8125rem', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.375rem',
                     transition: 'all 0.2s', boxShadow: isActive ? 'var(--shadow-glow)' : 'none'
                   }}
@@ -2161,12 +2198,12 @@ export default function NewWalkInPage() {
                 <span style={{ fontSize: '2rem', fontWeight: 800, lineHeight: 1, letterSpacing: '-0.03em' }}>{totalAmount.toFixed(2)}</span>
               </div>
             </div>
-            <button 
-              className="btn btn-primary" 
+            <button
+              className="btn btn-primary"
               onClick={handleSaveBillingFirst}
               disabled={isSaving || selectedServices.length === 0}
-              style={{ 
-                flex: 1, padding: '1.125rem', fontSize: '1.25rem', fontWeight: 700, 
+              style={{
+                flex: 1, padding: '1.125rem', fontSize: '1.25rem', fontWeight: 700,
                 justifyContent: 'center', borderRadius: 'var(--radius-full)',
                 boxShadow: isSaving || selectedServices.length === 0 ? 'none' : 'var(--shadow-glow)',
                 transform: isSaving || selectedServices.length === 0 ? 'none' : 'translateY(-2px)',
@@ -2191,8 +2228,8 @@ export default function NewWalkInPage() {
       {/* HEADER */}
       <header className="header" style={{ paddingLeft: '0.75rem', zIndex: 50, borderBottom: 'none' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <button 
-            className="theme-toggle" 
+          <button
+            className="theme-toggle"
             onClick={() => {
               if (step === 'customer' || draftId) {
                 navigate('/');
@@ -2201,7 +2238,7 @@ export default function NewWalkInPage() {
               } else if (step === 'charge') {
                 setStep('services');
               }
-            }} 
+            }}
             style={{ padding: '0.5rem' }}
           >
             <ArrowLeft size={22} />
@@ -2233,17 +2270,17 @@ export default function NewWalkInPage() {
                   </div>
                   <div style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)' }}>AI Assistant</div>
                 </div>
-                
-                <select 
+
+                <select
                   value={speechLang}
                   onChange={e => setSpeechLang(e.target.value)}
                   disabled={isListening || isProcessingVoice}
-                  style={{ 
+                  style={{
                     appearance: 'none',
-                    background: 'var(--bg-primary)', 
-                    border: '1px solid var(--border-color)', 
-                    borderRadius: 'var(--radius-full)', 
-                    fontSize: '0.75rem', 
+                    background: 'var(--bg-primary)',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: 'var(--radius-full)',
+                    fontSize: '0.75rem',
                     fontWeight: 600,
                     padding: '0.4rem 1rem',
                     color: 'var(--text-secondary)',
@@ -2262,12 +2299,12 @@ export default function NewWalkInPage() {
                 "Rahul got a haircut from Amit for 500 cash"
               </div>
 
-              <button 
+              <button
                 onClick={toggleListening}
                 disabled={isProcessingVoice}
-                style={{ 
+                style={{
                   width: '100%',
-                  background: isListening ? '#ef4444' : isProcessingVoice ? 'var(--bg-tertiary)' : 'var(--accent-secondary)', 
+                  background: isListening ? '#ef4444' : isProcessingVoice ? 'var(--bg-tertiary)' : 'var(--accent-secondary)',
                   color: isProcessingVoice ? 'var(--text-tertiary)' : 'white',
                   border: 'none',
                   borderRadius: 'var(--radius-md)',
@@ -2296,8 +2333,8 @@ export default function NewWalkInPage() {
                 <div className="animate-fade-in" style={{ padding: '0.875rem', background: 'var(--bg-primary)', border: '1px dashed var(--border-color)', borderRadius: 'var(--radius-md)', fontSize: '0.8125rem', color: 'var(--text-secondary)', fontStyle: 'italic', marginTop: '-0.25rem' }}>
                   {isListening && !voiceText ? (
                     <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                       <span className="skeleton-pulse skeleton-text" style={{ width: '150px', height: '14px', display: 'inline-block' }}></span>
-                       Listening...
+                      <span className="skeleton-pulse skeleton-text" style={{ width: '150px', height: '14px', display: 'inline-block' }}></span>
+                      Listening...
                     </span>
                   ) : (
                     `"${voiceText}"`
@@ -2340,16 +2377,16 @@ export default function NewWalkInPage() {
 
                 {/* Search Results Dropdown */}
                 {searchResults.length > 0 && (
-                  <div className="animate-slide-up" style={{ 
-                    position: 'absolute', top: '100%', left: 0, right: 0, marginTop: '0.5rem', 
+                  <div className="animate-slide-up" style={{
+                    position: 'absolute', top: '100%', left: 0, right: 0, marginTop: '0.5rem',
                     padding: '0.5rem', zIndex: 30, boxShadow: 'var(--shadow-lg)', border: '1px solid var(--border-color)',
                     background: 'var(--bg-primary)', borderRadius: 'var(--radius-md)'
                   }}>
                     {searchResults.map((c, i) => (
-                      <div 
-                        key={c.id} 
+                      <div
+                        key={c.id}
                         onClick={() => selectCustomer(c)}
-                        style={{ 
+                        style={{
                           padding: '0.75rem 1rem', cursor: 'pointer', borderRadius: 'var(--radius-sm)',
                           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                           background: 'transparent', transition: 'background 0.2s',
@@ -2388,7 +2425,7 @@ export default function NewWalkInPage() {
                   overflow: 'hidden'
                 }}>
                   <div style={{ position: 'absolute', top: '-10px', right: '-10px', width: '60px', height: '60px', borderRadius: '50%', background: 'rgba(var(--accent-primary-rgb), 0.05)', filter: 'blur(8px)' }} />
-                  
+
                   {/* Customer Main Info */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.875rem', zIndex: 1 }}>
                     <div style={{ width: '48px', height: '48px', borderRadius: 'var(--radius-full)', background: 'var(--accent-primary-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent-primary)', flexShrink: 0 }}>
@@ -2464,7 +2501,7 @@ export default function NewWalkInPage() {
                         <Tag size={12} style={{ color: 'var(--accent-secondary)' }} />
                         Edit Recall & Notes
                       </button>
-                      
+
                       <button
                         type="button"
                         onClick={() => {
@@ -2520,7 +2557,7 @@ export default function NewWalkInPage() {
               {/* Input details form (for New Customers or to Edit fields) */}
               {phone.length >= 3 && !searchResults.length && !isSearching && (
                 <div className="animate-slide-up" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                  
+
                   {/* Name and Birthday button (only show inputs if not selected existing customer, or let them update it) */}
                   {!existingCustomer && (
                     <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
@@ -2706,7 +2743,7 @@ export default function NewWalkInPage() {
                 {showCustomService ? <X size={14} /> : <Plus size={14} />} Custom
               </button>
             </div>
-            
+
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: '0.75rem', marginBottom: '1.5rem' }}>
               {loadingCatalog ? (
                 [1, 2, 3, 4, 5, 6].map((n) => (
@@ -2730,66 +2767,67 @@ export default function NewWalkInPage() {
               ) : catalog.map(item => {
                 const selectedCount = selectedServices.filter(s => s.catalogItemId === item.id).length;
                 return (
-                <div
-                  key={item.id}
-                  onClick={() => { if (selectedCount === 0) handleAddCatalogItem(item); }}
-                  className="glass-panel"
-                  style={{
-                    padding: '0.875rem 1rem',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.625rem',
-                    cursor: selectedCount === 0 ? 'pointer' : 'default',
-                    border: `1px solid ${selectedCount > 0 ? 'var(--accent-secondary)' : 'transparent'}`,
-                    background: selectedCount > 0 ? 'var(--bg-tertiary)' : undefined,
-                    transition: 'all 0.2s',
-                    position: 'relative',
-                    overflow: 'hidden'
-                  }}
-                  onMouseOver={(e) => { if (selectedCount === 0) e.currentTarget.style.borderColor = 'var(--accent-secondary)'; }}
-                  onMouseOut={(e) => { e.currentTarget.style.borderColor = selectedCount > 0 ? 'var(--accent-secondary)' : 'transparent'; }}
-                >
-                  <div style={{ position: 'absolute', top: '-10px', right: '-10px', width: '40px', height: '40px', background: 'var(--accent-primary-light)', borderRadius: '50%', opacity: 0.5, pointerEvents: 'none' }} />
+                  <div
+                    key={item.id}
+                    onClick={() => { if (selectedCount === 0) handleAddCatalogItem(item); }}
+                    className="glass-panel"
+                    style={{
+                      padding: '0.875rem 1rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.625rem',
+                      cursor: selectedCount === 0 ? 'pointer' : 'default',
+                      border: `1px solid ${selectedCount > 0 ? 'var(--accent-secondary)' : 'transparent'}`,
+                      background: selectedCount > 0 ? 'var(--bg-tertiary)' : undefined,
+                      transition: 'all 0.2s',
+                      position: 'relative',
+                      overflow: 'hidden'
+                    }}
+                    onMouseOver={(e) => { if (selectedCount === 0) e.currentTarget.style.borderColor = 'var(--accent-secondary)'; }}
+                    onMouseOut={(e) => { e.currentTarget.style.borderColor = selectedCount > 0 ? 'var(--accent-secondary)' : 'transparent'; }}
+                  >
+                    <div style={{ position: 'absolute', top: '-10px', right: '-10px', width: '40px', height: '40px', background: 'var(--accent-primary-light)', borderRadius: '50%', opacity: 0.5, pointerEvents: 'none' }} />
 
-                  <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.3, zIndex: 1, paddingRight: '0.25rem' }}>{item.name}</span>
+                    <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.3, zIndex: 1, paddingRight: '0.25rem' }}>{item.name}</span>
 
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', zIndex: 1 }}>
-                    <span style={{ fontSize: '1rem', color: 'var(--accent-primary)', fontWeight: 700 }}>₹{item.default_price}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', zIndex: 1 }}>
+                      <span style={{ fontSize: '1rem', color: 'var(--accent-primary)', fontWeight: 700 }}>₹{item.default_price}</span>
 
-                    {selectedCount > 0 && (
-                      <div className="animate-slide-up" style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); handleRemoveOneCatalogItem(item.id); }}
-                          style={{
-                            width: '20px', height: '20px', borderRadius: 'var(--radius-full)',
-                            border: '1px solid var(--border-color)', background: 'var(--bg-secondary)',
-                            color: 'var(--text-secondary)', display: 'flex', alignItems: 'center',
-                            justifyContent: 'center', cursor: 'pointer', padding: 0,
-                            fontSize: '13px', lineHeight: 1, flexShrink: 0
-                          }}
-                        >&minus;</button>
-                        <span style={{
-                          minWidth: '14px', textAlign: 'center',
-                          fontSize: '0.75rem', fontWeight: 500,
-                          color: 'var(--text-secondary)', letterSpacing: '0.01em'
-                        }}>{selectedCount}</span>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); handleAddCatalogItem(item); }}
-                          style={{
-                            width: '20px', height: '20px', borderRadius: 'var(--radius-full)',
-                            border: '1px solid var(--border-color)', background: 'var(--bg-secondary)',
-                            color: 'var(--text-secondary)', display: 'flex', alignItems: 'center',
-                            justifyContent: 'center', cursor: 'pointer', padding: 0,
-                            fontSize: '13px', lineHeight: 1, flexShrink: 0
-                          }}
-                        >+</button>
-                      </div>
-                    )}
+                      {selectedCount > 0 && (
+                        <div className="animate-slide-up" style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); handleRemoveOneCatalogItem(item.id); }}
+                            style={{
+                              width: '20px', height: '20px', borderRadius: 'var(--radius-full)',
+                              border: '1px solid var(--border-color)', background: 'var(--bg-secondary)',
+                              color: 'var(--text-secondary)', display: 'flex', alignItems: 'center',
+                              justifyContent: 'center', cursor: 'pointer', padding: 0,
+                              fontSize: '13px', lineHeight: 1, flexShrink: 0
+                            }}
+                          >&minus;</button>
+                          <span style={{
+                            minWidth: '14px', textAlign: 'center',
+                            fontSize: '0.75rem', fontWeight: 500,
+                            color: 'var(--text-secondary)', letterSpacing: '0.01em'
+                          }}>{selectedCount}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); handleAddCatalogItem(item); }}
+                            style={{
+                              width: '20px', height: '20px', borderRadius: 'var(--radius-full)',
+                              border: '1px solid var(--border-color)', background: 'var(--bg-secondary)',
+                              color: 'var(--text-secondary)', display: 'flex', alignItems: 'center',
+                              justifyContent: 'center', cursor: 'pointer', padding: 0,
+                              fontSize: '13px', lineHeight: 1, flexShrink: 0
+                            }}
+                          >+</button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              )})}
+                )
+              })}
             </div>
 
             {/* Custom Service Input */}
@@ -2810,7 +2848,7 @@ export default function NewWalkInPage() {
             {selectedServices.length > 0 && (
               <div className="glass-panel" style={{ padding: '1rem', border: '1px solid var(--border-color)', marginBottom: '2rem' }}>
                 <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.75rem' }}>Current Bill Items</div>
-                
+
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   {selectedServices.map(service => (
                     <div key={service.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem', padding: '0.75rem 0', borderBottom: '1px dashed var(--border-color)' }}>
@@ -2826,7 +2864,7 @@ export default function NewWalkInPage() {
                           </button>
                         </div>
                       </div>
-                      
+
                       {/* Staff Selector */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', alignSelf: 'flex-start' }}>
                         <div style={{ padding: '0.25rem', borderRadius: 'var(--radius-full)', background: 'var(--accent-primary-light)', color: 'var(--accent-primary)', display: 'flex' }}>
@@ -2861,7 +2899,7 @@ export default function NewWalkInPage() {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '1rem', marginTop: '0.5rem' }}>
-                  <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--accent-secondary)' }}>Apply Discount</span>
+                  <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--accent-secondary)' }}>Apply Discount {activeOffers.length > 0 ? `(${activeOffers.length} offers available)` : '(No offers available)'}</span>
                   <div style={{ position: 'relative', width: '100px' }}>
                     <IndianRupee size={12} style={{ position: 'absolute', left: '0.5rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--accent-secondary)' }} />
                     <input type="number" value={discount} onChange={(e) => setDiscount(e.target.value)} className="auth-input" placeholder="0" style={{ padding: '0.375rem 0.5rem 0.375rem 1.5rem', fontSize: '1rem', width: '100%', textAlign: 'right', border: '1px solid var(--accent-secondary-light)', color: 'var(--accent-secondary)', background: 'var(--accent-secondary-light)', borderRadius: 'var(--radius-sm)' }} />
@@ -2877,7 +2915,7 @@ export default function NewWalkInPage() {
                   <span style={{ fontWeight: 500 }}>{appliedOffer.title} Applied!</span>
                   <span style={{ fontSize: '0.875rem' }}>(-₹{autoDiscountAmount.toFixed(2)})</span>
                 </div>
-                <button 
+                <button
                   onClick={() => { setRemovedOfferId(appliedOffer.id); setAppliedOffer(null); }}
                   style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--primary-color)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                   title="Remove Offer"
@@ -2940,9 +2978,9 @@ export default function NewWalkInPage() {
               </div>
               <button className="modal-close" onClick={() => setShowDobModal(false)}><X size={20} /></button>
             </div>
-            
+
             <p className="text-small" style={{ marginBottom: '1.25rem', color: 'var(--text-tertiary)' }}>Keep track of birthdays to offer special discounts and build loyalty.</p>
-            
+
             <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '1.5rem' }}>
               <div className="auth-field" style={{ flex: 1 }}>
                 <label className="auth-label">Day</label>
@@ -2996,14 +3034,14 @@ export default function NewWalkInPage() {
                 const Icon = method.icon;
                 const isActive = paymentMethod === method.id;
                 return (
-                  <button 
+                  <button
                     key={method.id}
-                    onClick={() => setPaymentMethod(method.id)} 
-                    style={{ 
-                      flex: 1, padding: '0.625rem', borderRadius: 'var(--radius-full)', 
-                      border: `1.5px solid ${isActive ? 'var(--accent-primary)' : 'var(--border-color)'}`, 
-                      background: isActive ? 'var(--accent-primary)' : 'transparent', 
-                      color: isActive ? 'var(--accent-primary-fg)' : 'var(--text-secondary)', 
+                    onClick={() => setPaymentMethod(method.id)}
+                    style={{
+                      flex: 1, padding: '0.625rem', borderRadius: 'var(--radius-full)',
+                      border: `1.5px solid ${isActive ? 'var(--accent-primary)' : 'var(--border-color)'}`,
+                      background: isActive ? 'var(--accent-primary)' : 'transparent',
+                      color: isActive ? 'var(--accent-primary-fg)' : 'var(--text-secondary)',
                       fontSize: '0.8125rem', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.375rem',
                       transition: 'all 0.2s', boxShadow: isActive ? 'var(--shadow-glow)' : 'none'
                     }}
@@ -3024,12 +3062,12 @@ export default function NewWalkInPage() {
               </div>
             </div>
             {step === 'services' ? (
-              <button 
-                className="btn btn-primary" 
+              <button
+                className="btn btn-primary"
                 onClick={handleSaveServices}
                 disabled={isSaving || selectedServices.length === 0}
-                style={{ 
-                  flex: 1, padding: '1.125rem', fontSize: '1.25rem', fontWeight: 700, 
+                style={{
+                  flex: 1, padding: '1.125rem', fontSize: '1.25rem', fontWeight: 700,
                   justifyContent: 'center', borderRadius: 'var(--radius-full)',
                   boxShadow: isSaving || selectedServices.length === 0 ? 'none' : 'var(--shadow-glow)',
                   transform: isSaving || selectedServices.length === 0 ? 'none' : 'translateY(-2px)',
@@ -3039,12 +3077,12 @@ export default function NewWalkInPage() {
                 {isSaving ? <Loader2 size={24} className="auth-spinner" /> : `PROCEED`}
               </button>
             ) : (
-              <button 
-                className="btn btn-primary" 
+              <button
+                className="btn btn-primary"
                 onClick={handleFinalCharge}
                 disabled={isSaving}
-                style={{ 
-                  flex: 1, padding: '1.125rem', fontSize: '1.25rem', fontWeight: 700, 
+                style={{
+                  flex: 1, padding: '1.125rem', fontSize: '1.25rem', fontWeight: 700,
                   justifyContent: 'center', borderRadius: 'var(--radius-full)',
                   boxShadow: isSaving ? 'none' : 'var(--shadow-glow)',
                   transform: isSaving ? 'none' : 'translateY(-2px)',

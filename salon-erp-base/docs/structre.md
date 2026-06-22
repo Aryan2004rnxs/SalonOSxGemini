@@ -259,3 +259,7 @@ category,details
 --- FUNCTIONS ---,Name: create_new_salon() | Returns: void
 --- FUNCTIONS ---,Name: auto_apply_approved_invoice_edit() | Returns: trigger
 --- FUNCTIONS ---,Name: search_walkin_customer() | Returns: record
+
+ALTER TABLE active_campaigns ENABLE ROW LEVEL SECURITY;
+ALTER TABLE campaign_offers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE offer_services ENABLE ROW LEVEL SECURITY;

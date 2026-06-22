@@ -336,6 +336,7 @@ ALTER TYPE invoice_status ADD VALUE 'DRAFT';
 CREATE TABLE IF NOT EXISTS public.active_campaigns (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    branch_id UUID NOT NULL REFERENCES public.branches(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     start_date DATE NOT NULL,
     end_date DATE NOT NULL,
@@ -378,8 +379,18 @@ END $$;
 -- 3. If active_campaigns already exists but is missing the two new columns, run this:
 DO $$ BEGIN
     ALTER TABLE public.active_campaigns
+    ADD COLUMN branch_id UUID REFERENCES public.branches(id) ON DELETE CASCADE,
     ADD COLUMN applies_to_all_customers BOOLEAN DEFAULT TRUE,
     ADD COLUMN target_customer_ids UUID[] DEFAULT '{}';
 EXCEPTION
     WHEN duplicate_column THEN null;
 END $$;
+
+-- 4. If campaign_offers already exists but is missing the new column, run this:
+DO $$ BEGIN
+    ALTER TABLE public.campaign_offers
+    ADD COLUMN applies_to_all_services BOOLEAN DEFAULT TRUE;
+EXCEPTION
+    WHEN duplicate_column THEN null;
+END $$;
+

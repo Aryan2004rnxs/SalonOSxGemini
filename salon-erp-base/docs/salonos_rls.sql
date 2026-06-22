@@ -483,64 +483,144 @@ ALTER TABLE active_campaigns ENABLE ROW LEVEL SECURITY;
 ALTER TABLE campaign_offers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE offer_services ENABLE ROW LEVEL SECURITY;
 
--- 1. ACTIVE CAMPAIGNS
--- SELECT: Everyone in the org can view active campaigns
-CREATE POLICY "Campaigns_Select" ON active_campaigns FOR SELECT
-USING (org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid);
+DROP POLICY IF EXISTS "Campaigns_Select" ON active_campaigns;
+DROP POLICY IF EXISTS "Campaigns_Write" ON active_campaigns;
+DROP POLICY IF EXISTS "Offers_Select" ON campaign_offers;
+DROP POLICY IF EXISTS "Offers_Write" ON campaign_offers;
+DROP POLICY IF EXISTS "Offer_Services_Select" ON offer_services;
+DROP POLICY IF EXISTS "Offer_Services_Write" ON offer_services;
 
--- WRITE: Only Owners and Managers can create/edit/delete campaigns
+-- 1. ACTIVE CAMPAIGNS
+-- SELECT: Everyone in their active branch can view active campaigns
+CREATE POLICY "Campaigns_Select" ON active_campaigns FOR SELECT
+USING (
+    org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid 
+    AND (
+        (auth.jwt() -> 'app_metadata' ->> 'role' = 'OWNER')
+        OR
+        branch_id = (auth.jwt() -> 'app_metadata' ->> 'branch_id')::uuid
+    )
+);
+
+-- WRITE: Only Owners and Managers can create/edit/delete campaigns in their branch
 CREATE POLICY "Campaigns_Write" ON active_campaigns FOR ALL
 USING (
     org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
-    AND (auth.jwt() -> 'app_metadata' ->> 'role') IN ('OWNER', 'MANAGER')
+    AND (
+        (auth.jwt() -> 'app_metadata' ->> 'role' = 'OWNER')
+        OR 
+        (
+            (auth.jwt() -> 'app_metadata' ->> 'role' = 'MANAGER')
+            AND branch_id = (auth.jwt() -> 'app_metadata' ->> 'branch_id')::uuid
+        )
+    )
 )
 WITH CHECK (
     org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
-    AND (auth.jwt() -> 'app_metadata' ->> 'role') IN ('OWNER', 'MANAGER')
+    AND (
+        (auth.jwt() -> 'app_metadata' ->> 'role' = 'OWNER')
+        OR 
+        (
+            (auth.jwt() -> 'app_metadata' ->> 'role' = 'MANAGER')
+            AND branch_id = (auth.jwt() -> 'app_metadata' ->> 'branch_id')::uuid
+        )
+    )
 );
 
 -- 2. CAMPAIGN OFFERS
--- SELECT: Everyone in the org can view offers
+-- SELECT: Everyone in their active branch can view offers
 CREATE POLICY "Offers_Select" ON campaign_offers FOR SELECT
-USING (campaign_id IN (SELECT id FROM active_campaigns WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid));
+USING (
+    campaign_id IN (
+        SELECT id FROM active_campaigns 
+        WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+        AND (
+            (auth.jwt() -> 'app_metadata' ->> 'role' = 'OWNER')
+            OR
+            branch_id = (auth.jwt() -> 'app_metadata' ->> 'branch_id')::uuid
+        )
+    )
+);
 
--- WRITE: Only Owners and Managers can manage offers
+-- WRITE: Only Owners and Managers can manage offers in their branch
 CREATE POLICY "Offers_Write" ON campaign_offers FOR ALL
 USING (
-    campaign_id IN (SELECT id FROM active_campaigns WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid)
-    AND (auth.jwt() -> 'app_metadata' ->> 'role') IN ('OWNER', 'MANAGER')
+    campaign_id IN (
+        SELECT id FROM active_campaigns 
+        WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+        AND (
+            (auth.jwt() -> 'app_metadata' ->> 'role' = 'OWNER')
+            OR 
+            (
+                (auth.jwt() -> 'app_metadata' ->> 'role' = 'MANAGER')
+                AND branch_id = (auth.jwt() -> 'app_metadata' ->> 'branch_id')::uuid
+            )
+        )
+    )
 )
 WITH CHECK (
-    campaign_id IN (SELECT id FROM active_campaigns WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid)
-    AND (auth.jwt() -> 'app_metadata' ->> 'role') IN ('OWNER', 'MANAGER')
+    campaign_id IN (
+        SELECT id FROM active_campaigns 
+        WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+        AND (
+            (auth.jwt() -> 'app_metadata' ->> 'role' = 'OWNER')
+            OR 
+            (
+                (auth.jwt() -> 'app_metadata' ->> 'role' = 'MANAGER')
+                AND branch_id = (auth.jwt() -> 'app_metadata' ->> 'branch_id')::uuid
+            )
+        )
+    )
 );
 
 -- 3. OFFER SERVICES
--- SELECT: Everyone in the org can view
+-- SELECT: Everyone in their active branch can view
 CREATE POLICY "Offer_Services_Select" ON offer_services FOR SELECT
 USING (
     offer_id IN (
         SELECT id FROM campaign_offers WHERE campaign_id IN (
-            SELECT id FROM active_campaigns WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+            SELECT id FROM active_campaigns 
+            WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+            AND (
+                (auth.jwt() -> 'app_metadata' ->> 'role' = 'OWNER')
+                OR
+                branch_id = (auth.jwt() -> 'app_metadata' ->> 'branch_id')::uuid
+            )
         )
     )
 );
 
--- WRITE: Only Owners and Managers can modify
+-- WRITE: Only Owners and Managers can modify in their branch
 CREATE POLICY "Offer_Services_Write" ON offer_services FOR ALL
 USING (
     offer_id IN (
         SELECT id FROM campaign_offers WHERE campaign_id IN (
-            SELECT id FROM active_campaigns WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+            SELECT id FROM active_campaigns 
+            WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+            AND (
+                (auth.jwt() -> 'app_metadata' ->> 'role' = 'OWNER')
+                OR 
+                (
+                    (auth.jwt() -> 'app_metadata' ->> 'role' = 'MANAGER')
+                    AND branch_id = (auth.jwt() -> 'app_metadata' ->> 'branch_id')::uuid
+                )
+            )
         )
     )
-    AND (auth.jwt() -> 'app_metadata' ->> 'role') IN ('OWNER', 'MANAGER')
 )
 WITH CHECK (
     offer_id IN (
         SELECT id FROM campaign_offers WHERE campaign_id IN (
-            SELECT id FROM active_campaigns WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+            SELECT id FROM active_campaigns 
+            WHERE org_id = (auth.jwt() -> 'app_metadata' ->> 'org_id')::uuid
+            AND (
+                (auth.jwt() -> 'app_metadata' ->> 'role' = 'OWNER')
+                OR 
+                (
+                    (auth.jwt() -> 'app_metadata' ->> 'role' = 'MANAGER')
+                    AND branch_id = (auth.jwt() -> 'app_metadata' ->> 'branch_id')::uuid
+                )
+            )
         )
     )
-    AND (auth.jwt() -> 'app_metadata' ->> 'role') IN ('OWNER', 'MANAGER')
 );

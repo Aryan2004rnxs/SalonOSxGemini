@@ -73,16 +73,25 @@ export default function CustomersPage() {
       discount_type: 'PERCENTAGE' | 'FLAT';
       discount_value: number;
       applies_to_all_services: boolean;
+      invoices: { count: number }[];
     }[];
   }
   const [promotions, setPromotions] = useState<Promotion[]>([]);
   const [loadingPromos, setLoadingPromos] = useState(false);
+  const [catalogItems, setCatalogItems] = useState<{id: string, name: string}[]>([]);
 
   useEffect(() => {
     if (activeTab === 'CAMPAIGNS') {
       fetchPromotions();
+      fetchCatalogItems();
     }
   }, [activeTab, orgId]);
+
+  async function fetchCatalogItems() {
+    if (!orgId || orgId === 'default') return;
+    const { data } = await supabase.from('catalog_items').select('id, name').eq('org_id', orgId);
+    if (data) setCatalogItems(data);
+  }
 
   async function fetchPromotions() {
     if (!orgId || orgId === 'default') return;
@@ -92,7 +101,8 @@ export default function CustomersPage() {
       .select(`
         id, name, start_date, end_date, is_active,
         campaign_offers (
-          id, title, discount_type, discount_value, applies_to_all_services
+          id, title, discount_type, discount_value, applies_to_all_services,
+          invoices:invoices(count)
         )
       `)
       .eq('org_id', orgId)
@@ -115,6 +125,8 @@ export default function CustomersPage() {
   const [promoEndDate, setPromoEndDate] = useState('');
   const [promoDiscountType, setPromoDiscountType] = useState<'PERCENTAGE' | 'FLAT'>('PERCENTAGE');
   const [promoDiscountValue, setPromoDiscountValue] = useState('');
+  const [promoAppliesToAllServices, setPromoAppliesToAllServices] = useState(true);
+  const [promoSelectedServiceIds, setPromoSelectedServiceIds] = useState<string[]>([]);
 
   // Campaigns & Offers States
   const [campaignStep, setCampaignStep] = useState<1 | 2 | 3 | 4>(1); // 1: Type, 2: Target/Message, 3: Channel/Send, 4: Success
@@ -674,6 +686,7 @@ export default function CustomersPage() {
         .from('active_campaigns')
         .insert({
           org_id: orgId,
+          branch_id: workspace?.branchId || null,
           name: campaignTitle,
           start_date: promoStartDate,
           end_date: promoEndDate,
@@ -683,15 +696,25 @@ export default function CustomersPage() {
         .single();
 
       if (!campErr && campData) {
-        await supabase
+        const { data: offerData, error: offerErr } = await supabase
           .from('campaign_offers')
           .insert({
             campaign_id: campData.id,
             title: customCampaignOffer || 'Campaign Offer',
             discount_type: promoDiscountType,
             discount_value: parseFloat(promoDiscountValue),
-            applies_to_all_services: true
-          });
+            applies_to_all_services: promoAppliesToAllServices
+          })
+          .select('id')
+          .single();
+          
+        if (!offerErr && offerData && !promoAppliesToAllServices && promoSelectedServiceIds.length > 0) {
+          const offerServices = promoSelectedServiceIds.map(sid => ({
+            offer_id: offerData.id,
+            catalog_item_id: sid
+          }));
+          await supabase.from('offer_services').insert(offerServices);
+        }
       }
       fetchPromotions();
     }
@@ -1174,6 +1197,41 @@ export default function CustomersPage() {
                                 <input type="number" step="0.01" className="input-field" style={{ padding: '0.875rem', fontWeight: 500, width: '100%' }} required value={promoDiscountValue} onChange={e => setPromoDiscountValue(e.target.value)} placeholder={promoDiscountType === 'PERCENTAGE' ? '15' : '100'} />
                               </div>
                             </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '1rem' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                <input 
+                                  type="checkbox" 
+                                  id="allServicesToggle"
+                                  checked={promoAppliesToAllServices} 
+                                  onChange={e => setPromoAppliesToAllServices(e.target.checked)} 
+                                  style={{ width: '16px', height: '16px', accentColor: 'var(--brand-primary)' }}
+                                />
+                                <label htmlFor="allServicesToggle" style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', cursor: 'pointer' }}>
+                                  Applies to All Services
+                                </label>
+                              </div>
+                              {!promoAppliesToAllServices && (
+                                <div style={{ marginTop: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '150px', overflowY: 'auto', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.5rem' }}>
+                                  {catalogItems.map(item => (
+                                    <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                      <input 
+                                        type="checkbox"
+                                        id={`service-${item.id}`}
+                                        checked={promoSelectedServiceIds.includes(item.id)}
+                                        onChange={e => {
+                                          if (e.target.checked) {
+                                            setPromoSelectedServiceIds(prev => [...prev, item.id]);
+                                          } else {
+                                            setPromoSelectedServiceIds(prev => prev.filter(id => id !== item.id));
+                                          }
+                                        }}
+                                      />
+                                      <label htmlFor={`service-${item.id}`} style={{ fontSize: '0.875rem' }}>{item.name}</label>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1619,11 +1677,17 @@ export default function CustomersPage() {
                               <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
                                 Valid: {promo.start_date} to {promo.end_date}
                               </div>
-                              {promo.campaign_offers?.map(offer => (
-                                <div key={offer.id} style={{ fontSize: '0.75rem', marginTop: '0.25rem', color: 'var(--primary-color)' }}>
-                                  {offer.title} ({offer.discount_type === 'PERCENTAGE' ? offer.discount_value + '% Off' : '₹' + offer.discount_value + ' Off'})
-                                </div>
-                              ))}
+                              {promo.campaign_offers?.map(offer => {
+                                const usageCount = offer.invoices?.[0]?.count || 0;
+                                return (
+                                  <div key={offer.id} style={{ fontSize: '0.75rem', marginTop: '0.25rem', color: 'var(--primary-color)' }}>
+                                    {offer.title} ({offer.discount_type === 'PERCENTAGE' ? offer.discount_value + '% Off' : '₹' + offer.discount_value + ' Off'})
+                                    <span style={{ marginLeft: '0.5rem', background: 'var(--bg-secondary)', padding: '2px 6px', borderRadius: '4px', color: 'var(--text-secondary)' }}>
+                                      {usageCount} times used
+                                    </span>
+                                  </div>
+                                );
+                              })}
                             </div>
                             {(workspace?.role === 'OWNER' || workspace?.role === 'MANAGER') && (
                               <button 
