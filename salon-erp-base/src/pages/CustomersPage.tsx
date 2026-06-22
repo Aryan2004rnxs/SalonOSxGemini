@@ -3,7 +3,8 @@ import { supabase } from '../lib/supabase';
 import { 
   Search, MessageCircle, Clock, IndianRupee, Sparkles, X, UserX, Phone, 
   TrendingUp, Calendar, Zap, Loader2, Star, Repeat, Timer, Megaphone, 
-  Coins, Users, History, CheckSquare, Square, CheckCircle2, ArrowRight, Tag
+  Coins, Users, History, CheckSquare, Square, CheckCircle2, ArrowRight, Tag,
+  Store
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import './customers.css';
@@ -1656,47 +1657,196 @@ export default function CustomersPage() {
               )}
 
               
-                  <div className="campaign-history-section" style={{ marginTop: '2rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <h4 className="campaign-history-header" style={{ marginBottom: '1rem' }}>Active Walk-In Promotions</h4>
+                  <div className="campaign-history-section" style={{ 
+                    marginTop: '2rem', 
+                    background: '#ffffff', 
+                    borderRadius: '1.25rem', 
+                    padding: '1.5rem', 
+                    border: '1px solid rgba(0,0,0,0.05)',
+                    boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.02), 0 2px 4px -1px rgba(0, 0, 0, 0.02)'
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                        <div style={{ 
+                          background: 'linear-gradient(135deg, var(--primary-color) 0%, #ec4899 100%)', 
+                          padding: '0.625rem', 
+                          borderRadius: '0.75rem', 
+                          color: '#fff', 
+                          display: 'flex',
+                          boxShadow: '0 4px 12px rgba(236, 72, 153, 0.2)'
+                        }}>
+                          <Store size={22} strokeWidth={2} />
+                        </div>
+                        <div>
+                          <h4 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>
+                            Active Walk-In Promotions
+                          </h4>
+                          <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: '0.125rem' }}>
+                            Live offers automatically applying to walk-in clients
+                          </p>
+                        </div>
+                      </div>
                     </div>
+
                     {loadingPromos ? (
-                      <div style={{ padding: '1rem', textAlign: 'center' }}><Loader2 className="animate-spin" /></div>
+                      <div style={{ padding: '2rem', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+                        <Loader2 className="animate-spin" size={24} style={{ color: 'var(--primary-color)' }} />
+                      </div>
                     ) : promotions.filter(p => p.is_active).length === 0 ? (
-                      <div className="empty-history-card">
-                        <Tag size={28} style={{ opacity: 0.3 }} />
-                        <div style={{ fontWeight: 700, fontSize: '0.875rem' }}>No active walk-in promotions</div>
-                        <div style={{ fontSize: '0.75rem', maxWidth: '200px' }}>When creating a custom campaign, you can automatically apply its offer to walk-ins.</div>
+                      <div className="empty-history-card" style={{ 
+                        background: '#f8fafc', 
+                        border: '1px dashed #cbd5e1', 
+                        padding: '2rem 1.5rem',
+                        borderRadius: '1rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        textAlign: 'center'
+                      }}>
+                        <div style={{ 
+                          background: '#fff', 
+                          padding: '1rem', 
+                          borderRadius: '50%', 
+                          boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+                          marginBottom: '1rem'
+                        }}>
+                          <Tag size={28} style={{ color: '#94a3b8' }} strokeWidth={1.5} />
+                        </div>
+                        <div style={{ fontWeight: 700, fontSize: '1rem', color: '#334155', marginBottom: '0.375rem' }}>No active promotions</div>
+                        <div style={{ fontSize: '0.875rem', color: '#64748b', maxWidth: '280px', lineHeight: 1.5 }}>
+                          When creating a custom campaign, you can automatically apply its offer to walk-ins.
+                        </div>
                       </div>
                     ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '1rem' }}>
                         {promotions.filter(p => p.is_active).map(promo => (
-                          <div key={promo.id} className="campaign-history-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <div>
-                              <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>{promo.name}</div>
-                              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                                Valid: {promo.start_date} to {promo.end_date}
-                              </div>
-                              {promo.campaign_offers?.map(offer => {
-                                const usageCount = offer.invoices?.[0]?.count || 0;
-                                return (
-                                  <div key={offer.id} style={{ fontSize: '0.75rem', marginTop: '0.25rem', color: 'var(--primary-color)' }}>
-                                    {offer.title} ({offer.discount_type === 'PERCENTAGE' ? offer.discount_value + '% Off' : '₹' + offer.discount_value + ' Off'})
-                                    <span style={{ marginLeft: '0.5rem', background: 'var(--bg-secondary)', padding: '2px 6px', borderRadius: '4px', color: 'var(--text-secondary)' }}>
-                                      {usageCount} times used
-                                    </span>
+                          <div 
+                            key={promo.id} 
+                            style={{ 
+                              display: 'flex', 
+                              flexDirection: 'column',
+                              justifyContent: 'space-between',
+                              background: 'linear-gradient(180deg, #ffffff 0%, #fcfdfd 100%)',
+                              border: '1px solid #e2e8f0',
+                              borderRadius: '1rem',
+                              padding: '1.25rem',
+                              boxShadow: '0 2px 4px rgba(0, 0, 0, 0.02)',
+                              position: 'relative',
+                              overflow: 'hidden',
+                              transition: 'transform 0.2s ease, box-shadow 0.2s ease',
+                              cursor: 'default'
+                            }}
+                            onMouseOver={(e) => {
+                              e.currentTarget.style.transform = 'translateY(-2px)';
+                              e.currentTarget.style.boxShadow = '0 8px 16px rgba(0, 0, 0, 0.04)';
+                            }}
+                            onMouseOut={(e) => {
+                              e.currentTarget.style.transform = 'translateY(0)';
+                              e.currentTarget.style.boxShadow = '0 2px 4px rgba(0, 0, 0, 0.02)';
+                            }}
+                          >
+                            <div style={{ 
+                              position: 'absolute', 
+                              top: 0, 
+                              left: 0, 
+                              width: '4px', 
+                              height: '100%', 
+                              background: 'linear-gradient(to bottom, var(--primary-color), #ec4899)' 
+                            }} />
+                            
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+                                  <div style={{ 
+                                    background: 'rgba(var(--primary-color-rgb), 0.1)', 
+                                    color: 'var(--primary-color)', 
+                                    padding: '0.625rem', 
+                                    borderRadius: '0.625rem',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center'
+                                  }}>
+                                    <Tag size={20} strokeWidth={2} />
                                   </div>
-                                );
-                              })}
+                                  <div>
+                                    <h5 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#1e293b' }}>{promo.name}</h5>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.75rem', color: '#64748b', marginTop: '0.125rem' }}>
+                                      <Calendar size={12} />
+                                      <span>Valid till {new Date(promo.end_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
+                                    </div>
+                                  </div>
+                                </div>
+                                
+                                <span style={{ 
+                                  display: 'inline-flex', 
+                                  alignItems: 'center', 
+                                  gap: '0.375rem', 
+                                  fontSize: '0.6875rem', 
+                                  fontWeight: 700, 
+                                  color: '#10b981', 
+                                  background: '#d1fae5', 
+                                  padding: '0.25rem 0.5rem', 
+                                  borderRadius: '999px',
+                                  textTransform: 'uppercase',
+                                  letterSpacing: '0.05em'
+                                }}>
+                                  <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#10b981', animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite' }} />
+                                  Live
+                                </span>
+                              </div>
+
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginLeft: '0.25rem' }}>
+                                {promo.campaign_offers?.map(offer => {
+                                  const usageCount = offer.invoices?.[0]?.count || 0;
+                                  return (
+                                    <div key={offer.id} style={{ 
+                                      display: 'flex', 
+                                      justifyContent: 'space-between',
+                                      alignItems: 'center', 
+                                      background: '#f8fafc', 
+                                      padding: '0.5rem 0.75rem', 
+                                      borderRadius: '0.5rem', 
+                                      border: '1px solid #f1f5f9' 
+                                    }}>
+                                      <span style={{ fontWeight: 600, color: '#334155', fontSize: '0.8125rem', display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
+                                        <Sparkles size={14} style={{ color: 'var(--primary-color)' }} />
+                                        {offer.title} ({offer.discount_type === 'PERCENTAGE' ? offer.discount_value + '% Off' : '₹' + offer.discount_value + ' Off'})
+                                      </span>
+                                      <span style={{ color: '#64748b', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.25rem', fontWeight: 500 }}>
+                                        <TrendingUp size={12} /> {usageCount} used
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             </div>
+
                             {(workspace?.role === 'OWNER' || workspace?.role === 'MANAGER') && (
-                              <button 
-                                onClick={() => handleTogglePromo(promo.id, true)}
-                                className="btn-secondary"
-                                style={{ padding: '0.25rem 0.75rem', fontSize: '0.75rem', background: '#ef444410', color: '#ef4444', border: '1px solid #ef444430' }}
-                              >
-                                Stop Offer
-                              </button>
+                              <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end' }}>
+                                <button 
+                                  onClick={() => handleTogglePromo(promo.id, true)}
+                                  style={{ 
+                                    display: 'flex', 
+                                    alignItems: 'center', 
+                                    gap: '0.375rem', 
+                                    padding: '0.375rem 0.75rem', 
+                                    fontSize: '0.75rem', 
+                                    fontWeight: 600, 
+                                    background: '#fff', 
+                                    color: '#ef4444', 
+                                    border: '1px solid #fecaca', 
+                                    borderRadius: '0.375rem',
+                                    cursor: 'pointer',
+                                    boxShadow: '0 1px 2px rgba(0,0,0,0.02)',
+                                    transition: 'all 0.2s ease'
+                                  }}
+                                  onMouseOver={(e) => { e.currentTarget.style.background = '#fef2f2'; }}
+                                  onMouseOut={(e) => { e.currentTarget.style.background = '#fff'; }}
+                                >
+                                  <X size={12} strokeWidth={2.5} /> Stop Offer
+                                </button>
+                              </div>
                             )}
                           </div>
                         ))}
