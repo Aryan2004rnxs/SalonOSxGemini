@@ -1,31 +1,23 @@
 import { useState, useRef, useEffect } from 'react';
-import { Scissors, ArrowRight, ArrowLeft, Loader2, ShieldCheck, Mail, UserPlus, LogIn } from 'lucide-react';
-import { supabase } from '../../lib/supabase';
+import { Scissors, ArrowRight, ArrowLeft, Loader2, ShieldCheck, Phone, Smartphone } from 'lucide-react';
+import { sendOtp, verifyOtpAndLogin } from '../../lib/phoneAuth';
 import './auth.css';
 
-type AuthMode = 'login' | 'signup';
-type Step = 'form' | 'otp';
-
-interface SignupData {
-  fullName: string;
-  phone: string;
-  email: string;
-}
+type Step = 'phone' | 'otp' | 'name';
 
 const PHONE_REGEX = /^[6-9]\d{9}$/;
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const OTP_LENGTH = 6;
 
 export default function LoginPage() {
-  const [mode, setMode] = useState<AuthMode>('login');
-  const [step, setStep] = useState<Step>('form');
-  const [signupData, setSignupData] = useState<SignupData>({ fullName: '', phone: '', email: '' });
-  const [loginEmail, setLoginEmail] = useState('');
+  const [step, setStep] = useState<Step>('phone');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [fullName, setFullName] = useState('');
   const [otp, setOtp] = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [isNewUser, setIsNewUser] = useState(false);
 
   const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
   const cooldownRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -50,94 +42,38 @@ export default function LoginPage() {
     }, 1000);
   }
 
-  function getActiveEmail(): string {
-    return mode === 'login'
-      ? loginEmail.trim().toLowerCase()
-      : signupData.email.trim().toLowerCase();
-  }
-
-  function validateLoginForm(): boolean {
-    const email = loginEmail.trim().toLowerCase();
-    if (!email) {
-      setErrors({ email: 'Email is required' });
-      return false;
-    }
-    if (!EMAIL_REGEX.test(email)) {
-      setErrors({ email: 'Enter a valid email address' });
-      return false;
-    }
-    setErrors({});
-    return true;
-  }
-
-  function validateSignupForm(): boolean {
-    const newErrors: Record<string, string> = {};
-
-    const name = signupData.fullName.trim();
-    if (!name) {
-      newErrors.fullName = 'Name is required';
-    } else if (name.length < 2) {
-      newErrors.fullName = 'Name must be at least 2 characters';
-    } else if (name.length > 100) {
-      newErrors.fullName = 'Name is too long';
-    }
-
-    const phone = signupData.phone.replace(/\s/g, '');
-    if (!phone) {
-      newErrors.phone = 'Phone number is required';
-    } else if (!PHONE_REGEX.test(phone)) {
-      newErrors.phone = 'Enter a valid 10-digit Indian mobile number';
-    }
-
-    const email = signupData.email.trim().toLowerCase();
-    if (!email) {
-      newErrors.email = 'Email is required';
-    } else if (!EMAIL_REGEX.test(email)) {
-      newErrors.email = 'Enter a valid email address';
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  }
-
   async function handleSendOtp() {
-    const valid = mode === 'login' ? validateLoginForm() : validateSignupForm();
-    if (!valid) return;
-
-    setLoading(true);
-    setApiError('');
-
-    const email = getActiveEmail();
-
-    const options: any = {
-      shouldCreateUser: mode === 'signup',
-    };
-
-    if (mode === 'signup') {
-      options.data = {
-        full_name: signupData.fullName.trim(),
-        phone_number: signupData.phone.replace(/\s/g, ''),
-      };
+    const digits = phoneNumber.replace(/\D/g, '');
+    if (!digits) {
+      setErrors({ phone: 'Phone number is required' });
+      return;
     }
-
-    const { error } = await supabase.auth.signInWithOtp({ email, options });
-
-    setLoading(false);
-
-    if (error) {
-      if (mode === 'login' && error.message.toLowerCase().includes('not found')) {
-        setApiError('No account found with this email. Please sign up first.');
-      } else if (mode === 'signup' && error.message.toLowerCase().includes('already')) {
-        setApiError('An account with this email already exists. Please log in instead.');
-      } else {
-        setApiError(error.message);
-      }
+    if (!PHONE_REGEX.test(digits)) {
+      setErrors({ phone: 'Enter a valid 10-digit Indian mobile number' });
       return;
     }
 
-    setStep('otp');
-    startCooldown();
-    setTimeout(() => otpRefs.current[0]?.focus(), 100);
+    setLoading(true);
+    setApiError('');
+    setErrors({});
+
+    try {
+      await sendOtp(digits, 'recaptcha-container');
+      setStep('otp');
+      startCooldown();
+      setTimeout(() => otpRefs.current[0]?.focus(), 100);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Failed to send OTP';
+      if (msg.includes('too-many-requests')) {
+        setApiError('Too many attempts. Please wait a few minutes.');
+      } else if (msg.includes('invalid-phone-number')) {
+        setApiError('Invalid phone number. Please check and try again.');
+      } else {
+        setApiError(msg);
+      }
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function handleVerifyOtp(codeToVerify?: string) {
@@ -150,20 +86,64 @@ export default function LoginPage() {
     setLoading(true);
     setApiError('');
 
-    const { error } = await supabase.auth.verifyOtp({
-      email: getActiveEmail(),
-      token: code,
-      type: 'email',
-    });
+    try {
+      const result = await verifyOtpAndLogin(code);
 
-    setLoading(false);
-
-    if (error) {
-      setApiError(error.message);
+      if (result.isNewUser) {
+        setIsNewUser(true);
+        setStep('name');
+      }
+      // If existing user, AuthContext's onAuthStateChange handles navigation
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Verification failed';
+      if (msg.includes('invalid-verification-code') || msg.includes('code-expired')) {
+        setApiError('Invalid or expired code. Please try again.');
+      } else {
+        setApiError(msg);
+      }
       setOtp(Array(OTP_LENGTH).fill(''));
       otpRefs.current[0]?.focus();
+    } finally {
+      setLoading(false);
     }
-    // On success, the AuthContext listener handles navigation
+  }
+
+  async function handleNameSubmit() {
+    const name = fullName.trim();
+    if (!name) {
+      setErrors({ fullName: 'Name is required' });
+      return;
+    }
+    if (name.length < 2) {
+      setErrors({ fullName: 'Name must be at least 2 characters' });
+      return;
+    }
+
+    setLoading(true);
+    setApiError('');
+
+    try {
+      // Import supabase here to update the user's name
+      const { supabase } = await import('../../lib/supabase');
+      const { error } = await supabase
+        .from('users')
+        .update({ full_name: name })
+        .eq('id', (await supabase.auth.getUser()).data.user?.id);
+
+      if (error) throw error;
+
+      // Also update user_metadata so it's available in the session
+      await supabase.auth.updateUser({ data: { full_name: name } });
+
+      // AuthContext will pick up the session and navigate
+      // Force a re-render by triggering auth state
+      window.location.reload();
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Failed to save name';
+      setApiError(msg);
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function handleResendOtp() {
@@ -171,22 +151,15 @@ export default function LoginPage() {
     setLoading(true);
     setApiError('');
 
-    const email = getActiveEmail();
-    const options: any = { shouldCreateUser: mode === 'signup' };
-    if (mode === 'signup') {
-      options.data = {
-        full_name: signupData.fullName.trim(),
-        phone_number: signupData.phone.replace(/\s/g, ''),
-      };
-    }
-
-    const { error } = await supabase.auth.signInWithOtp({ email, options });
-
-    setLoading(false);
-    if (error) {
-      setApiError(error.message);
-    } else {
+    try {
+      const digits = phoneNumber.replace(/\D/g, '');
+      await sendOtp(digits, 'recaptcha-container');
       startCooldown();
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Failed to resend';
+      setApiError(msg);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -227,23 +200,10 @@ export default function LoginPage() {
     }
   }
 
-  function switchMode(newMode: AuthMode) {
-    setMode(newMode);
-    setStep('form');
-    setErrors({});
-    setApiError('');
-    setOtp(Array(OTP_LENGTH).fill(''));
-  }
-
-  function handleSignupChange(field: keyof SignupData, value: string) {
-    setSignupData(prev => ({ ...prev, [field]: value }));
-    if (errors[field]) setErrors(prev => { const n = { ...prev }; delete n[field]; return n; });
-    setApiError('');
-  }
-
   return (
     <div className="auth-container">
       <div className="auth-bg-gradient" />
+      <div id="recaptcha-container" />
 
       <div className="auth-content animate-slide-up">
         {/* Logo */}
@@ -253,35 +213,11 @@ export default function LoginPage() {
           </div>
           <h1 className="auth-title">SalonOS</h1>
           <p className="auth-subtitle">
-            {step === 'otp'
-              ? 'Verify your email'
-              : mode === 'login'
-                ? 'Welcome back'
-                : 'Create your account'}
+            {step === 'phone' && 'Sign in with your phone number'}
+            {step === 'otp' && 'Enter the code we sent you'}
+            {step === 'name' && 'Almost done! Tell us your name'}
           </p>
         </div>
-
-        {/* Mode toggle */}
-        {step === 'form' && (
-          <div className="auth-mode-toggle">
-            <button
-              type="button"
-              className={`auth-mode-btn ${mode === 'login' ? 'active' : ''}`}
-              onClick={() => switchMode('login')}
-            >
-              <LogIn size={15} />
-              Log In
-            </button>
-            <button
-              type="button"
-              className={`auth-mode-btn ${mode === 'signup' ? 'active' : ''}`}
-              onClick={() => switchMode('signup')}
-            >
-              <UserPlus size={15} />
-              Sign Up
-            </button>
-          </div>
-        )}
 
         {/* Error banner */}
         {apiError && (
@@ -290,71 +226,13 @@ export default function LoginPage() {
           </div>
         )}
 
-        {/* LOGIN FORM */}
-        {step === 'form' && mode === 'login' && (
+        {/* PHONE INPUT STEP */}
+        {step === 'phone' && (
           <form
             className="auth-form"
             onSubmit={e => { e.preventDefault(); handleSendOtp(); }}
             noValidate
           >
-            <div className="auth-field">
-              <label htmlFor="loginEmail" className="auth-label">Email Address</label>
-              <input
-                id="loginEmail"
-                type="email"
-                className={`auth-input ${errors.email ? 'auth-input-error' : ''}`}
-                placeholder="amit@salon.com"
-                value={loginEmail}
-                onChange={e => { setLoginEmail(e.target.value); setErrors({}); setApiError(''); }}
-                autoComplete="email"
-                inputMode="email"
-                autoFocus
-                disabled={loading}
-              />
-              {errors.email && <span className="auth-field-error">{errors.email}</span>}
-            </div>
-
-            <button type="submit" className="btn btn-primary auth-btn" disabled={loading}>
-              {loading ? (
-                <Loader2 size={20} className="auth-spinner" />
-              ) : (
-                <>
-                  Send Login Code
-                  <ArrowRight size={18} />
-                </>
-              )}
-            </button>
-
-            <p className="auth-footer-text">
-              <ShieldCheck size={14} />
-              We'll send a one-time code to your email
-            </p>
-          </form>
-        )}
-
-        {/* SIGNUP FORM */}
-        {step === 'form' && mode === 'signup' && (
-          <form
-            className="auth-form"
-            onSubmit={e => { e.preventDefault(); handleSendOtp(); }}
-            noValidate
-          >
-            <div className="auth-field">
-              <label htmlFor="fullName" className="auth-label">Full Name</label>
-              <input
-                id="fullName"
-                type="text"
-                className={`auth-input ${errors.fullName ? 'auth-input-error' : ''}`}
-                placeholder="Amit Sharma"
-                value={signupData.fullName}
-                onChange={e => handleSignupChange('fullName', e.target.value)}
-                autoComplete="name"
-                autoFocus
-                disabled={loading}
-              />
-              {errors.fullName && <span className="auth-field-error">{errors.fullName}</span>}
-            </div>
-
             <div className="auth-field">
               <label htmlFor="phone" className="auth-label">Phone Number</label>
               <div className="auth-phone-wrapper">
@@ -364,31 +242,20 @@ export default function LoginPage() {
                   type="tel"
                   className={`auth-input auth-input-phone ${errors.phone ? 'auth-input-error' : ''}`}
                   placeholder="9876543210"
-                  value={signupData.phone}
-                  onChange={e => handleSignupChange('phone', e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  value={phoneNumber}
+                  onChange={e => {
+                    setPhoneNumber(e.target.value.replace(/\D/g, '').slice(0, 10));
+                    setErrors({});
+                    setApiError('');
+                  }}
                   autoComplete="tel-national"
                   inputMode="numeric"
                   maxLength={10}
+                  autoFocus
                   disabled={loading}
                 />
               </div>
               {errors.phone && <span className="auth-field-error">{errors.phone}</span>}
-            </div>
-
-            <div className="auth-field">
-              <label htmlFor="signupEmail" className="auth-label">Email Address</label>
-              <input
-                id="signupEmail"
-                type="email"
-                className={`auth-input ${errors.email ? 'auth-input-error' : ''}`}
-                placeholder="amit@salon.com"
-                value={signupData.email}
-                onChange={e => handleSignupChange('email', e.target.value)}
-                autoComplete="email"
-                inputMode="email"
-                disabled={loading}
-              />
-              {errors.email && <span className="auth-field-error">{errors.email}</span>}
             </div>
 
             <button type="submit" className="btn btn-primary auth-btn" disabled={loading}>
@@ -396,7 +263,7 @@ export default function LoginPage() {
                 <Loader2 size={20} className="auth-spinner" />
               ) : (
                 <>
-                  Continue
+                  Get OTP
                   <ArrowRight size={18} />
                 </>
               )}
@@ -404,17 +271,17 @@ export default function LoginPage() {
 
             <p className="auth-footer-text">
               <ShieldCheck size={14} />
-              We'll verify your email with a one-time code
+              We'll send a one-time code to your phone
             </p>
           </form>
         )}
 
-        {/* OTP VERIFICATION */}
+        {/* OTP VERIFICATION STEP */}
         {step === 'otp' && (
           <div className="auth-form">
             <div className="auth-otp-info">
-              <Mail size={20} className="text-secondary" />
-              <span>Code sent to <strong>{getActiveEmail()}</strong></span>
+              <Smartphone size={20} className="text-secondary" />
+              <span>Code sent to <strong>+91 {phoneNumber}</strong></span>
             </div>
 
             <div className="auth-otp-grid" onPaste={handleOtpPaste}>
@@ -454,11 +321,11 @@ export default function LoginPage() {
               <button
                 type="button"
                 className="auth-link-btn"
-                onClick={() => { setStep('form'); setOtp(Array(OTP_LENGTH).fill('')); setApiError(''); }}
+                onClick={() => { setStep('phone'); setOtp(Array(OTP_LENGTH).fill('')); setApiError(''); }}
                 disabled={loading}
               >
                 <ArrowLeft size={14} />
-                Change email
+                Change number
               </button>
               <button
                 type="button"
@@ -470,6 +337,42 @@ export default function LoginPage() {
               </button>
             </div>
           </div>
+        )}
+
+        {/* NAME COLLECTION STEP (new users only) */}
+        {step === 'name' && isNewUser && (
+          <form
+            className="auth-form"
+            onSubmit={e => { e.preventDefault(); handleNameSubmit(); }}
+            noValidate
+          >
+            <div className="auth-field">
+              <label htmlFor="fullName" className="auth-label">Your Name</label>
+              <input
+                id="fullName"
+                type="text"
+                className={`auth-input ${errors.fullName ? 'auth-input-error' : ''}`}
+                placeholder="Amit Sharma"
+                value={fullName}
+                onChange={e => { setFullName(e.target.value); setErrors({}); setApiError(''); }}
+                autoComplete="name"
+                autoFocus
+                disabled={loading}
+              />
+              {errors.fullName && <span className="auth-field-error">{errors.fullName}</span>}
+            </div>
+
+            <button type="submit" className="btn btn-primary auth-btn" disabled={loading}>
+              {loading ? (
+                <Loader2 size={20} className="auth-spinner" />
+              ) : (
+                <>
+                  <Phone size={18} />
+                  Start Using SalonOS
+                </>
+              )}
+            </button>
+          </form>
         )}
       </div>
     </div>

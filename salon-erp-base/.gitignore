@@ -24,6 +24,9 @@ scratch/
 *.sw?
 .env
 .env.local
-.env.prod   
+.env.prod
 .docs/functions.md
 supabase
+.firebase
+.firebaserc
+.env*.local

@@ -6,6 +6,7 @@ import OrgSetupPage from './pages/auth/OrgSetupPage';
 import WorkspaceSelectorPage from './pages/auth/WorkspaceSelectorPage';
 import Dashboard from './pages/Dashboard';
 import NewWalkInPage from './pages/NewWalkInPage';
+import AIPage from './pages/AIPage';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
 import './App.css';
 
@@ -53,6 +54,7 @@ export default function App() {
         {workspaceState === 'ready' && (
           <>
             <Route path="/walk-in" element={<NewWalkInPage />} />
+            <Route path="/ai" element={<AIPage />} />
             <Route path="/*" element={<Dashboard />} />
             <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="/setup" element={<Navigate to="/" replace />} />

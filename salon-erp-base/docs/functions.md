@@ -564,3 +564,32 @@ BEGIN
     LIMIT 10;
 END;
 $$;
+
+CREATE OR REPLACE FUNCTION public.sync_user_to_public()
+  RETURNS trigger AS $$
+  BEGIN
+    INSERT INTO public.users (id, email, full_name, phone_number)
+    VALUES (
+      NEW.id,
+      NEW.email,
+      COALESCE(NEW.raw_user_meta_data->>'full_name', 'Unknown User'),
+      COALESCE(NEW.phone, NEW.raw_user_meta_data->>'phone_number')
+    );
+    RETURN NEW;
+  END;
+  $$ LANGUAGE plpgsql SECURITY DEFINER;
+
+  CREATE OR REPLACE FUNCTION public.sync_user_to_public()
+  RETURNS trigger AS $$
+  BEGIN
+    INSERT INTO public.users (id, email, full_name, phone_number)
+    VALUES (
+      NEW.id,
+      NEW.email,
+      COALESCE(NEW.raw_user_meta_data->>'full_name', 'New User'),
+      COALESCE(NEW.phone, NEW.raw_user_meta_data->>'phone_number')
+    )
+    ON CONFLICT (id) DO NOTHING;
+    RETURN NEW;
+  END;
+  $$ LANGUAGE plpgsql SECURITY DEFINER;

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Scissors, Users, IndianRupee, ChevronRight, Settings, Plus, Building2, User, BarChart2, Bell } from 'lucide-react';
+import { Scissors, Users, IndianRupee, ChevronRight, Settings, Plus, Building2, User, BarChart2, Bell, Sparkles } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import StaffPage from './StaffPage';
@@ -162,6 +162,14 @@ export default function Dashboard() {
         </div>
         <div className="header-actions">
           <button
+            className="theme-toggle ai-header-btn"
+            onClick={() => navigate('/ai')}
+            aria-label="SalonOS AI"
+            style={{ position: 'relative' }}
+          >
+            <Sparkles size={18} />
+          </button>
+          <button
             className="theme-toggle"
             onClick={() => setShowNotifications(true)}
             aria-label="Notifications"
@@ -248,7 +256,7 @@ export default function Dashboard() {
 
             <div className="quick-actions">
               <h3 className="h3" style={{ marginBottom: '0.25rem' }}>Quick Actions</h3>
-              <div className="glass-panel action-card" onClick={() => navigate('/walk-in')} style={{ cursor: 'pointer' }}>
+              <div className="glass-panel action-card" onClick={() => navigate('/walk-in')} style={{ cursor: 'pointer', marginBottom: '0.5rem' }}>
                 <div className="action-icon">
                   <Plus size={20} />
                 </div>
@@ -257,6 +265,25 @@ export default function Dashboard() {
                   <p className="text-small">Add a customer and service</p>
                 </div>
                 <ChevronRight size={18} style={{ color: 'var(--text-tertiary)' }} />
+              </div>
+
+              <div 
+                className="glass-panel action-card ai-home-action-card" 
+                onClick={() => navigate('/ai')} 
+                style={{ cursor: 'pointer' }}
+              >
+                <div className="action-icon" style={{ background: 'var(--ai-primary-glow)', color: '#fff' }}>
+                  <Sparkles size={20} />
+                </div>
+                <div className="action-content" style={{ flex: 1 }}>
+                  <h3 className="h3" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    Ask AI Copilot
+                    <span className="ai-badge-beta">BETA</span>
+                  </h3>
+                  <p className="text-small">Draft campaigns & analyze metrics</p>
+                </div>
+                <ChevronRight size={18} style={{ color: 'var(--text-tertiary)' }} />
+                <Sparkles className="ai-home-action-card-sparkles" size={60} />
               </div>
             </div>
 

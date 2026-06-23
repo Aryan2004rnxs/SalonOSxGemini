@@ -1,0 +1,35 @@
+steps:
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: 'deploy-auth-bridge'
+    args:
+      - gcloud
+      - functions
+      - deploy
+      - handlePhoneAuthBridge
+      - --runtime=nodejs20
+      - --trigger-http
+      - --allow-unauthenticated
+      - --region=asia-south1
+      - --source=./services/auth-bridge
+      - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest
+      - --memory=256MB
+      - --timeout=30s
+
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: 'deploy-token-refresh'
+    args:
+      - gcloud
+      - functions
+      - deploy
+      - handleTokenRefresh
+      - --runtime=nodejs20
+      - --trigger-http
+      - --allow-unauthenticated
+      - --region=asia-south1
+      - --source=./services/auth-bridge
+      - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest
+      - --memory=256MB
+      - --timeout=30s
+
+options:
+  logging: CLOUD_LOGGING_ONLY

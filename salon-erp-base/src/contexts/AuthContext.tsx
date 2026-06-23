@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, useCallback } from 'rea
 import type { ReactNode } from 'react';
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { logout as firebaseLogout, initTokenRefresh, refreshSupabaseToken } from '../lib/phoneAuth';
 
 type WorkspaceState =
   | 'loading'
@@ -143,7 +144,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               }
             }
             if (activeBranchId) {
-              await supabase.auth.refreshSession();
+              await refreshSupabaseToken();
             }
           }
         }
@@ -195,7 +196,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }));
 
       if (mapped.length === 1) {
-        // Set the org_id context first
         const { error: rpcErr } = await supabase.rpc('set_user_context', {
           target_org_id: mapped[0].org_id,
           target_branch_id: null,
@@ -207,15 +207,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         try {
-          const { data: { session: newSession }, error: refreshError } = await supabase.auth.refreshSession();
-          const activeSession = (!refreshError && newSession) ? newSession : session;
+          await refreshSupabaseToken();
+          const { data: { session: newSession } } = await supabase.auth.getSession();
+          const activeSession = newSession || session;
           const activeUser = activeSession.user;
 
           const newOrgId = activeUser.app_metadata?.org_id ?? mapped[0].org_id;
           let newBranchId = activeUser.app_metadata?.branch_id ?? null;
           const newRole = activeUser.app_metadata?.role ?? mapped[0].role;
 
-          // Now find the branch
           if (!newBranchId) {
             const { data: branches } = await supabase.from('branches').select('id').eq('org_id', newOrgId).eq('is_active', true).order('created_at');
             if (branches && branches.length > 0) {
@@ -227,7 +227,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 }
               }
               if (newBranchId) {
-                await supabase.auth.refreshSession();
+                await refreshSupabaseToken();
               }
             }
           }
@@ -281,7 +281,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!mounted) return;
       setState(prev => {
         if (prev.workspaceState === 'loading' || prev.workspaceState === 'resolving') {
-          console.warn("[Auth] Failsafe triggered: Auth took too long. Forcing logout.");
           return { ...prev, workspaceState: 'no_session' };
         }
         return prev;
@@ -290,26 +289,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     async function initializeAuth() {
       try {
-        console.log("[Auth] Booting up... requesting getSession()");
-
-        // This requests the internal Supabase lock
         const { data, error } = await supabase.auth.getSession();
 
-        // Release the shield immediately after getSession finishes
         isBooting = false;
 
         if (!mounted) return;
         if (error) throw error;
 
         if (data.session) {
-          console.log("[Auth] Boot session found! Resolving workspace...");
+          initTokenRefresh();
           await resolveWorkspace(data.session);
         } else {
-          console.log("[Auth] No session found. Going to login.");
           setState(prev => ({ ...prev, workspaceState: 'no_session' }));
         }
-      } catch (e) {
-        console.error("[Auth] Fatal error reading session:", e);
+      } catch {
         isBooting = false;
         if (mounted) {
           setState(prev => ({ ...prev, workspaceState: 'no_session' }));
@@ -319,25 +312,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     initializeAuth();
 
-    // Listen for ongoing events
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       async (event, session) => {
-        console.log("[Auth] Auth Event Triggered:", event);
         if (!mounted) return;
 
         if (event === 'INITIAL_SESSION') return;
 
-        // 🛑 CRITICAL DEADLOCK FIX 🛑
-        // If the background listener fires SIGNED_IN while getSession() is 
-        // still holding the lock, we IGNORE IT. getSession() will handle 
-        // the session resolution on its own when it safely finishes.
         if (isBooting && event === 'SIGNED_IN') {
-          console.warn("[Auth] Shield Active: Ignoring SIGNED_IN to prevent lock deadlock.");
           return;
         }
 
         if (event === 'SIGNED_IN') {
-          resolveWorkspace(session!).catch(err => console.error("[Auth] resolveWorkspace error:", err));
+          resolveWorkspace(session!).catch(() => {});
           return;
         }
 
@@ -365,35 +351,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [resolveWorkspace]);
 
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
+    await firebaseLogout();
     setState({ user: null, session: null, workspaceState: 'no_session', memberships: [], workspace: null });
   }, []);
 
   const refreshSession = useCallback(async () => {
-    const { data: { session } } = await supabase.auth.refreshSession();
-    if (session) {
-      await resolveWorkspace(session);
-    } else {
-      setState({ user: null, session: null, workspaceState: 'no_session', memberships: [], workspace: null });
+    const success = await refreshSupabaseToken();
+    if (success) {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session) {
+        await resolveWorkspace(session);
+        return;
+      }
     }
+    setState({ user: null, session: null, workspaceState: 'no_session', memberships: [], workspace: null });
   }, [resolveWorkspace]);
 
   const selectWorkspace = useCallback(async (orgId: string, branchId?: string): Promise<{ error?: string }> => {
-    // 1. Set context to Org ONLY to bypass RLS and get org-scoped access
+    // 1. Set context to Org ONLY to get org-scoped access
     const { error: initError } = await supabase.rpc('set_user_context', {
       target_org_id: orgId,
       target_branch_id: null,
     });
     if (initError) return { error: initError.message };
 
-    // 2. Refresh session to apply the org_id to the JWT
-    const { data: { session: tempSession } } = await supabase.auth.refreshSession();
-    if (!tempSession) return { error: 'Failed to refresh session.' };
+    // 2. Refresh JWT via Firebase bridge to get updated app_metadata
+    const refreshed = await refreshSupabaseToken();
+    if (!refreshed) return { error: 'Failed to refresh session.' };
+
+    const { data: { session: tempSession } } = await supabase.auth.getSession();
+    if (!tempSession) return { error: 'No session after refresh.' };
 
     let targetBranchId = branchId ?? null;
     const finalRole = tempSession.user.app_metadata?.role ?? '';
 
-    // 3. If branchId wasn't provided, now we can safely query the branches
+    // 3. If branchId wasn't provided, query branches and set context
     if (!targetBranchId) {
       const { data: branches } = await supabase.from('branches').select('id').eq('org_id', orgId).eq('is_active', true).order('created_at');
       if (branches && branches.length > 0) {
@@ -408,25 +400,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         }
         if (targetBranchId) {
-          await supabase.auth.refreshSession();
+          await refreshSupabaseToken();
         }
       }
     } else {
-      // If branch was provided, apply it now
       const { error: finalError } = await supabase.rpc('set_user_context', {
         target_org_id: orgId,
         target_branch_id: targetBranchId,
       });
       if (finalError) return { error: finalError.message };
-      await supabase.auth.refreshSession();
+      await refreshSupabaseToken();
     }
 
-    const { data: { session: refreshed } } = await supabase.auth.getSession();
-    if (refreshed) {
-      const finalBranchId = refreshed.user.app_metadata?.branch_id ?? null;
-      const details = await fetchWorkspaceDetails(orgId, finalBranchId, refreshed.user.id, refreshed.user.app_metadata);
+    const { data: { session: finalSession } } = await supabase.auth.getSession();
+    if (finalSession) {
+      const finalBranchId = finalSession.user.app_metadata?.branch_id ?? null;
+      const details = await fetchWorkspaceDetails(orgId, finalBranchId, finalSession.user.id, finalSession.user.app_metadata);
       setState({
-        user: refreshed.user, session: refreshed, workspaceState: 'ready', memberships: [],
+        user: finalSession.user, session: finalSession, workspaceState: 'ready', memberships: [],
         workspace: {
           orgId,
           branchId: finalBranchId,
