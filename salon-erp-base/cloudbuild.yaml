@@ -20,10 +20,10 @@ steps:
       - VITE_AUTH_BRIDGE_URL
       - VITE_AUTH_REFRESH_URL
 
-  # Deploy to Firebase Hosting
-  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
-    entrypoint: firebase
-    args: ['deploy', '--only', 'hosting', '--project', 'salonos-500214']
+  # Deploy to Firebase Hosting (FIXED: Using node + npx)
+  - name: 'node:22'
+    entrypoint: npx
+    args: ['firebase-tools', 'deploy', '--only', 'hosting', '--project', 'salonos-500214']
 
 availableSecrets:
   secretManager:
