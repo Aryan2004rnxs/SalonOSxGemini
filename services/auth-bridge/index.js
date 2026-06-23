@@ -9,7 +9,9 @@ admin.initializeApp();
 const ALLOWED_ORIGINS = [
   'http://localhost:5173',
   'http://localhost:4173',
-  'https://salonos.alterget.com'
+  'https://salonos.alterget.com',
+  'https://salonos-500214.web.app',
+  'https://salonos-500214.firebaseapp.com'
 ];
 
 // Core Environment Configurations
