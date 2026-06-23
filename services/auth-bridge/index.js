@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 
+// Initialize Firebase Admin SDK
 admin.initializeApp();
 
 const ALLOWED_ORIGINS = [
@@ -11,11 +12,20 @@ const ALLOWED_ORIGINS = [
   'https://salonos.alterget.com'
 ];
 
+// Core Environment Configurations
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const SUPABASE_JWT_SECRET = process.env.SUPABASE_JWT_SECRET;
 
-// ─── Rate Limiter (per-instance; use Redis/Firestore for multi-instance) ───
+// Securely parse and initialize the Asymmetric Private Key
+let privateSigningKey;
+try {
+  const jwkObject = JSON.parse(process.env.SUPABASE_JWK);
+  privateSigningKey = crypto.createPrivateKey({ key: jwkObject, format: 'jwk' });
+} catch (err) {
+  console.error('CRITICAL: Failed to initialize Supabase Asymmetric Private Key:', err.message);
+}
+
+// ─── Rate Limiter (Per-instance memory shield) ───
 const rateLimits = new Map();
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX = 5;
@@ -32,6 +42,7 @@ function isRateLimited(key) {
   return false;
 }
 
+// Memory clean up loop for rate limiter
 setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of rateLimits) {
@@ -45,8 +56,7 @@ function setCors(req, res) {
   if (ALLOWED_ORIGINS.includes(origin)) {
     res.set('Access-Control-Allow-Origin', origin);
   } else if (!origin) {
-    // Allow requests with no origin (e.g., mobile apps, Postman for dev)
-    // Still protected by Firebase token validation
+    // Allows server-to-server testing or secure desktop agents
   } else {
     return false;
   }
@@ -57,15 +67,19 @@ function setCors(req, res) {
   return true;
 }
 
-// ─── Get Supabase admin client (stateless per invocation) ───
+// ─── Get Supabase admin client ───
 function getSupabaseAdmin() {
   return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     auth: { autoRefreshToken: false, persistSession: false }
   });
 }
 
-// ─── Mint a Supabase-compatible JWT ───
+// ─── Mint an Asymmetric Supabase-compatible JWT (ES256) ───
 function mintSupabaseJwt(supabaseUid, phoneNumber, appMetadata) {
+  if (!privateSigningKey) {
+    throw new Error('Signing identity is uninitialized');
+  }
+
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     aud: 'authenticated',
@@ -85,8 +99,10 @@ function mintSupabaseJwt(supabaseUid, phoneNumber, appMetadata) {
     },
     session_id: crypto.randomUUID()
   };
+
   return {
-    token: jwt.sign(payload, SUPABASE_JWT_SECRET, { algorithm: 'HS256' }),
+    // UPDATED: Now signs with high-security ES256 and the private key object
+    token: jwt.sign(payload, privateSigningKey, { algorithm: 'ES256' }),
     expires_at: now + 3600
   };
 }
@@ -117,7 +133,6 @@ async function validateFirebaseToken(authHeader) {
 
 // ════════════════════════════════════════════════════════════════
 // ENDPOINT 1: handlePhoneAuthBridge
-// Called after Firebase phone OTP verification to get Supabase JWT
 // ════════════════════════════════════════════════════════════════
 exports.handlePhoneAuthBridge = async (req, res) => {
   if (!setCors(req, res)) return res.status(403).json({ error: 'Forbidden' });
@@ -133,9 +148,8 @@ exports.handlePhoneAuthBridge = async (req, res) => {
     }
 
     const supabase = getSupabaseAdmin();
-
-    // Look up user in public.users by phone (stored without +91 prefix)
     const phoneDigits = phoneNumber.replace('+91', '');
+
     const { data: existingUser } = await supabase
       .from('users')
       .select('id')
@@ -147,7 +161,6 @@ exports.handlePhoneAuthBridge = async (req, res) => {
     let isNewUser = false;
 
     if (!existingUser) {
-      // Create new Supabase auth user → triggers sync_user_to_public()
       const { data: newUser, error: createError } = await supabase.auth.admin.createUser({
         phone: phoneNumber,
         phone_confirm: true,
@@ -158,7 +171,6 @@ exports.handlePhoneAuthBridge = async (req, res) => {
       });
 
       if (createError) {
-        // Race condition: user was created between SELECT and INSERT
         if (createError.message?.includes('already been registered')) {
           const { data: retry } = await supabase
             .from('users')
@@ -211,8 +223,6 @@ exports.handlePhoneAuthBridge = async (req, res) => {
 
 // ════════════════════════════════════════════════════════════════
 // ENDPOINT 2: handleTokenRefresh
-// Called by the frontend when the Supabase JWT is about to expire.
-// Uses the still-valid Firebase session to mint a fresh Supabase JWT.
 // ════════════════════════════════════════════════════════════════
 exports.handleTokenRefresh = async (req, res) => {
   if (!setCors(req, res)) return res.status(403).json({ error: 'Forbidden' });
@@ -230,7 +240,6 @@ exports.handleTokenRefresh = async (req, res) => {
     const supabase = getSupabaseAdmin();
     const phoneDigits = phoneNumber.replace('+91', '');
 
-    // User MUST exist for refresh (they logged in before)
     const { data: existingUser } = await supabase
       .from('users')
       .select('id')
@@ -241,7 +250,6 @@ exports.handleTokenRefresh = async (req, res) => {
       return res.status(404).json({ error: 'User not found' });
     }
 
-    // Fetch latest app_metadata (may have changed via set_user_context)
     const { data: authUser } = await supabase.auth.admin.getUserById(existingUser.id);
     const appMetadata = authUser?.user?.app_metadata || {};
 

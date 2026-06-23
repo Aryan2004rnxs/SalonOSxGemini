@@ -6,12 +6,13 @@ steps:
       - functions
       - deploy
       - handlePhoneAuthBridge
-      - --runtime=nodejs20
+      - --runtime=nodejs22
       - --trigger-http
       - --allow-unauthenticated
       - --region=asia-south1
       - --source=./services/auth-bridge
-      - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest
+      - --service-account=cloud-build-function-deployer@salonos-500214.iam.gserviceaccount.com
+      - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWK=SUPABASE_JWK:latest
       - --memory=256MB
       - --timeout=30s
 
@@ -22,12 +23,13 @@ steps:
       - functions
       - deploy
       - handleTokenRefresh
-      - --runtime=nodejs20
+      - --runtime=nodejs22
       - --trigger-http
       - --allow-unauthenticated
       - --region=asia-south1
       - --source=./services/auth-bridge
-      - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest
+      - --service-account=cloud-build-function-deployer@salonos-500214.iam.gserviceaccount.com
+      - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWK=SUPABASE_JWK:latest
       - --memory=256MB
       - --timeout=30s
 
