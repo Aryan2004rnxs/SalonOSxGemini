@@ -1,11 +1,11 @@
 steps:
-  # Install dependencies
+  # Step 0: Install frontend dependencies
   - name: 'node:22'
     dir: 'salon-erp-base'
     entrypoint: npm
     args: ['ci']
 
-  # Build the Vite app with production env vars from Secret Manager
+  # Step 1: Build the Vite PWA application with production secrets
   - name: 'node:22'
     dir: 'salon-erp-base'
     entrypoint: npm
@@ -20,10 +20,10 @@ steps:
       - VITE_AUTH_BRIDGE_URL
       - VITE_AUTH_REFRESH_URL
 
-  # Deploy to Firebase Hosting (FIXED: Using node + npx)
-  - name: 'node:22'
-    entrypoint: npx
-    args: ['firebase-tools', 'deploy', '--only', 'hosting', '--project', 'salonos-500214']
+  # Step 2: Deploy to Firebase Hosting (NO TOKEN REQUIRED)
+  # This official image automatically inherits your service account permissions!
+  - name: 'us-docker.pkg.dev/firebase-cli/us/firebase'
+    args: ['deploy', '--only', 'hosting', '--project', 'salonos-500214']
 
 availableSecrets:
   secretManager:
