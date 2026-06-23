@@ -1,0 +1,48 @@
+steps:
+  # Install dependencies
+  - name: 'node:22'
+    dir: 'salon-erp-base'
+    entrypoint: npm
+    args: ['ci']
+
+  # Build the Vite app with production env vars from Secret Manager
+  - name: 'node:22'
+    dir: 'salon-erp-base'
+    entrypoint: npm
+    args: ['run', 'build']
+    secretEnv:
+      - VITE_SUPABASE_URL
+      - VITE_SUPABASE_ANON_KEY
+      - VITE_FIREBASE_API_KEY
+      - VITE_FIREBASE_AUTH_DOMAIN
+      - VITE_FIREBASE_PROJECT_ID
+      - VITE_FIREBASE_APP_ID
+      - VITE_AUTH_BRIDGE_URL
+      - VITE_AUTH_REFRESH_URL
+
+  # Deploy to Firebase Hosting
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: firebase
+    args: ['deploy', '--only', 'hosting', '--project', 'salonos-500214']
+
+availableSecrets:
+  secretManager:
+    - versionName: projects/salonos-500214/secrets/VITE_SUPABASE_URL/versions/latest
+      env: VITE_SUPABASE_URL
+    - versionName: projects/salonos-500214/secrets/VITE_SUPABASE_ANON_KEY/versions/latest
+      env: VITE_SUPABASE_ANON_KEY
+    - versionName: projects/salonos-500214/secrets/VITE_FIREBASE_API_KEY/versions/latest
+      env: VITE_FIREBASE_API_KEY
+    - versionName: projects/salonos-500214/secrets/VITE_FIREBASE_AUTH_DOMAIN/versions/latest
+      env: VITE_FIREBASE_AUTH_DOMAIN
+    - versionName: projects/salonos-500214/secrets/VITE_FIREBASE_PROJECT_ID/versions/latest
+      env: VITE_FIREBASE_PROJECT_ID
+    - versionName: projects/salonos-500214/secrets/VITE_FIREBASE_APP_ID/versions/latest
+      env: VITE_FIREBASE_APP_ID
+    - versionName: projects/salonos-500214/secrets/VITE_AUTH_BRIDGE_URL/versions/latest
+      env: VITE_AUTH_BRIDGE_URL
+    - versionName: projects/salonos-500214/secrets/VITE_AUTH_REFRESH_URL/versions/latest
+      env: VITE_AUTH_REFRESH_URL
+
+options:
+  logging: CLOUD_LOGGING_ONLY
