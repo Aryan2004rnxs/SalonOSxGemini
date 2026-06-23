@@ -1,0 +1,6 @@
+.git/
+.gcloudignore
+node_modules/
+**/node_modules/
+salon-erp-base/node_modules/
+salon-erp-base/dist/
