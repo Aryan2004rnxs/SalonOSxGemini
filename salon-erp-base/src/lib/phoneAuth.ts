@@ -24,7 +24,7 @@ export async function sendOtp(phoneNumber: string, recaptchaContainerId: string)
 
   recaptchaVerifier = new RecaptchaVerifier(getFirebaseAuth(), recaptchaContainerId, {
     size: 'invisible',
-    callback: () => {},
+    callback: () => { },
     'expired-callback': () => {
       recaptchaVerifier?.clear();
       recaptchaVerifier = null;
@@ -83,9 +83,7 @@ export async function verifyOtpAndLogin(otpCode: string): Promise<{
 }
 
 /**
- * Silently refresh the Supabase JWT using Firebase's still-valid session.
- * Firebase ID tokens last 1 hour and auto-refresh via the SDK.
- * We use the fresh Firebase token to get a new Supabase JWT from our bridge.
+ * Silently refresh the Supabase JWT using Firebase's session context.
  */
 export async function refreshSupabaseToken(): Promise<boolean> {
   let firebaseUser;
@@ -122,9 +120,6 @@ export async function refreshSupabaseToken(): Promise<boolean> {
   }
 }
 
-/**
- * Schedule automatic token refresh 5 minutes before expiry
- */
 function scheduleTokenRefresh(expiresAt: number) {
   if (refreshTimer) clearTimeout(refreshTimer);
 
@@ -141,9 +136,6 @@ function scheduleTokenRefresh(expiresAt: number) {
   }, msUntilRefresh);
 }
 
-/**
- * Restore refresh timer on app restart (if session exists)
- */
 export function initTokenRefresh() {
   const expiresAt = parseInt(localStorage.getItem(TOKEN_EXPIRY_KEY) || '0');
   if (expiresAt > 0) {
@@ -154,9 +146,6 @@ export function initTokenRefresh() {
   }
 }
 
-/**
- * Full logout — clears Firebase + Supabase + local state
- */
 export async function logout(): Promise<void> {
   if (refreshTimer) {
     clearTimeout(refreshTimer);
@@ -165,7 +154,7 @@ export async function logout(): Promise<void> {
   try {
     await getFirebaseAuth().signOut();
   } catch {
-    // Firebase not initialized — that's fine during logout
+    // No-op
   }
   await supabase.auth.signOut();
   localStorage.removeItem(TOKEN_EXPIRY_KEY);
