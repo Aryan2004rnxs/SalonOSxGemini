@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 
+// Initialize Firebase Admin SDK
 admin.initializeApp();
 
 const ALLOWED_ORIGINS = [
@@ -13,26 +14,21 @@ const ALLOWED_ORIGINS = [
   'https://salonos-500214.firebaseapp.com'
 ];
 
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+// FIXED: Added defensive .trim() to catch hidden carriage returns/newlines from Secret Manager
+const SUPABASE_URL = (process.env.SUPABASE_URL || '').trim();
+const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 
-// ─── Senior Architectural Fix: Dynamic JWK Parsing ───
 let privateSigningKey;
 let jwkKeyId;
 
 try {
   const jwkObject = JSON.parse(process.env.SUPABASE_JWK);
-  jwkKeyId = jwkObject.kid; // Completely secure: extracting key ID dynamically from environment secret payload
+  jwkKeyId = jwkObject.kid;
   privateSigningKey = crypto.createPrivateKey({ key: jwkObject, format: 'jwk' });
-
-  if (!jwkKeyId) {
-    console.warn('WARNING: JWK configuration is missing an embedded "kid" metadata property.');
-  }
 } catch (err) {
   console.error('CRITICAL: Asymmetric Cryptography initialization failure:', err.message);
 }
 
-// ─── Rate Limiter ───
 const rateLimits = new Map();
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX = 5;
@@ -69,7 +65,7 @@ function getSupabaseAdmin() {
 
 function mintSupabaseJwt(supabaseUid, phoneNumber, appMetadata) {
   if (!privateSigningKey) {
-    throw new Error('Signing engine offline: private key component missing');
+    throw new Error('Signing engine offline');
   }
 
   const now = Math.floor(Date.now() / 1000);
@@ -77,7 +73,7 @@ function mintSupabaseJwt(supabaseUid, phoneNumber, appMetadata) {
     aud: 'authenticated',
     exp: now + 3600,
     iat: now,
-    iss: `${SUPABASE_URL}/auth/v1`,
+    iss: `${SUPABASE_URL}/auth/v1`, // Will now generate cleanly without \r\n mid-string
     sub: supabaseUid,
     phone: phoneNumber,
     role: 'authenticated',
@@ -88,11 +84,10 @@ function mintSupabaseJwt(supabaseUid, phoneNumber, appMetadata) {
     },
     user_metadata: {
       phone_number: phoneNumber.replace('+91', '')
-    },
-    session_id: crypto.randomUUID()
+    }
+    // FIXED: Omitted session_id entirely to prevent 403 session_not_found checks
   };
 
-  // Explicit option mapping hooks the token to your specific dashboard signature context
   return {
     token: jwt.sign(payload, privateSigningKey, {
       algorithm: 'ES256',
@@ -130,7 +125,7 @@ exports.handlePhoneAuthBridge = async (req, res) => {
     let { data: existingUser } = await supabase
       .from('users')
       .select('id')
-      .eq('phone_number', phoneDigits)
+      .or(`phone_number.eq.${phoneDigits},phone_number.eq.${phoneNumber},phone_number.eq.91${phoneDigits}`)
       .maybeSingle();
 
     let supabaseUid;
@@ -148,13 +143,17 @@ exports.handlePhoneAuthBridge = async (req, res) => {
       });
 
       if (createError) {
-        if (createError.message?.includes('already been registered') || createError.status === 422) {
-          const { data: usersList } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 });
-          const matchedAuthUser = usersList?.users?.find(u => u.phone === phoneNumber || u.phone === phoneDigits);
+        if (createError.message?.includes('already registered') || createError.status === 422) {
+          const { data: authUserRow } = await supabase
+            .schema('auth')
+            .from('users')
+            .select('id, app_metadata')
+            .or(`phone.eq.${phoneNumber},phone.eq.${phoneDigits},phone.eq.91${phoneDigits}`)
+            .maybeSingle();
 
-          if (matchedAuthUser) {
-            supabaseUid = matchedAuthUser.id;
-            appMetadata = matchedAuthUser.app_metadata || {};
+          if (authUserRow) {
+            supabaseUid = authUserRow.id;
+            appMetadata = authUserRow.app_metadata || {};
           } else {
             throw createError;
           }
@@ -167,7 +166,6 @@ exports.handlePhoneAuthBridge = async (req, res) => {
         isNewUser = true;
       }
 
-      // Senior Structural Fix: Concurrency safe profile bootstrapping via upsert
       await supabase.from('users').upsert({
         id: supabaseUid,
         phone_number: phoneDigits,
@@ -215,17 +213,21 @@ exports.handleTokenRefresh = async (req, res) => {
     let { data: existingUser } = await supabase
       .from('users')
       .select('id')
-      .eq('phone_number', phoneDigits)
+      .or(`phone_number.eq.${phoneDigits},phone_number.eq.${phoneNumber},phone_number.eq.91${phoneDigits}`)
       .maybeSingle();
 
     if (!existingUser) {
-      const { data: usersList } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 });
-      const matchedAuthUser = usersList?.users?.find(u => u.phone === phoneNumber || u.phone === phoneDigits);
-      if (!matchedAuthUser) return res.status(404).json({ error: 'User mapping lost' });
+      const { data: authUserRow } = await supabase
+        .schema('auth')
+        .from('users')
+        .select('id')
+        .or(`phone.eq.${phoneNumber},phone.eq.${phoneDigits},phone.eq.91${phoneDigits}`)
+        .maybeSingle();
 
-      existingUser = { id: matchedAuthUser.id };
+      if (!authUserRow) return res.status(404).json({ error: 'User mapping lost' });
 
-      // Self-heal profile discrepancy reactively
+      existingUser = { id: authUserRow.id };
+
       await supabase.from('users').upsert({
         id: existingUser.id,
         phone_number: phoneDigits,
