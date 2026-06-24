@@ -11,7 +11,7 @@ export const supabase = createClient(supabaseUrl, supabaseKey, {
   auth: {
     persistSession: true,
     storageKey: 'salonos-auth',
-    autoRefreshToken: true,
+    autoRefreshToken: false, // FIX: Let your custom Firebase interval handle token refreshing
     detectSessionInUrl: true,
   },
 });

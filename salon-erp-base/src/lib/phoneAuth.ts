@@ -63,9 +63,10 @@ export async function verifyOtpAndLogin(otpCode: string): Promise<{
 
   const { token, user_id, is_new_user, expires_at } = await response.json();
 
+  // FIX: Provide the token value to satisfy the SDK presence check
   const { error: sessionError } = await supabase.auth.setSession({
     access_token: token,
-    refresh_token: ''
+    refresh_token: token
   });
 
   if (sessionError) {
@@ -107,9 +108,10 @@ export async function refreshSupabaseToken(): Promise<boolean> {
 
     const { token, expires_at } = await response.json();
 
+    // FIX: Provide the token value to satisfy the SDK presence check
     await supabase.auth.setSession({
       access_token: token,
-      refresh_token: ''
+      refresh_token: token
     });
 
     localStorage.setItem(TOKEN_EXPIRY_KEY, expires_at.toString());
