@@ -69,7 +69,8 @@ export async function verifyOtpAndLogin(otpCode: string): Promise<{
   });
 
   if (sessionError) {
-    throw new Error('Failed to establish session');
+    console.error('Failed to establish Supabase session:', sessionError);
+    throw new Error(`Failed to establish session: ${sessionError.message}`);
   }
 
   localStorage.setItem(TOKEN_EXPIRY_KEY, expires_at.toString());
