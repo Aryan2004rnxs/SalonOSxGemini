@@ -21,7 +21,7 @@ export const SuccessStep: React.FC<SuccessStepProps> = ({ salonName }) => {
           <span style={{ fontSize: '0.75rem', fontWeight: 700 }}>STAFF TIP</span>
         </div>
         <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-          You can add and manage your stylists or staff members from the **Staff** page or **Settings** later.
+          You can add and manage your stylists or staff members from the <strong style={{ color: 'var(--text-primary)' }}>Staff</strong> page or <strong style={{ color: 'var(--text-primary)' }}>Settings</strong> later.
         </p>
       </div>
 

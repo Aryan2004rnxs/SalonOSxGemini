@@ -648,7 +648,10 @@ export default function SettingsPage() {
     setProfileLoading(false);
     if (error) { setProfileError(error.message); return; }
     setProfileSuccess('Profile updated');
-    setTimeout(() => setProfileSuccess(''), 2000);
+    setTimeout(() => {
+      setShowProfile(false);
+      setProfileSuccess('');
+    }, 1000);
   }
 
   async function handleOpenSalonDetails() {

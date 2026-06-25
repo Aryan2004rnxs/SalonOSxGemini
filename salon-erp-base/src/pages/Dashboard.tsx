@@ -58,11 +58,40 @@ export default function Dashboard() {
   const [loadingStats, setLoadingStats] = useState(true);
   const [drafts, setDrafts] = useState<DraftInvoice[]>([]);
   const [loadingDrafts, setLoadingDrafts] = useState(true);
+  const [showNamePrompt, setShowNamePrompt] = useState(false);
+  const [nameInput, setNameInput] = useState('');
+  const [nameSaving, setNameSaving] = useState(false);
   const { user, workspace } = useAuth();
 
   const isOwnerOrManager = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
-  const displayName = user?.user_metadata?.full_name || 'there';
+  const [displayName, setDisplayName] = useState('there');
   const greeting = useMemo(() => getDynamicGreeting(), []);
+
+  useEffect(() => {
+    if (!user) return;
+    supabase
+      .from('users')
+      .select('full_name')
+      .eq('id', user.id)
+      .single()
+      .then(({ data }) => {
+        if (data?.full_name && data.full_name !== 'New User') {
+          setDisplayName(data.full_name.split(' ')[0]);
+        } else {
+          setShowNamePrompt(true);
+        }
+      });
+  }, [user]);
+
+  async function handleSaveName() {
+    const name = nameInput.trim();
+    if (!name || name.length < 2 || !user) return;
+    setNameSaving(true);
+    await supabase.from('users').update({ full_name: name }).eq('id', user.id);
+    setDisplayName(name.split(' ')[0]);
+    setShowNamePrompt(false);
+    setNameSaving(false);
+  }
 
   const [showNotifications, setShowNotifications] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -161,14 +190,16 @@ export default function Dashboard() {
           <h1 className="h2 text-gradient" style={{ margin: 0 }}>SalonOS</h1>
         </div>
         <div className="header-actions">
-          <button
-            className="theme-toggle ai-header-btn"
-            onClick={() => navigate('/ai')}
-            aria-label="SalonOS AI"
-            style={{ position: 'relative' }}
-          >
-            <Sparkles size={18} />
-          </button>
+          {isOwnerOrManager && (
+            <button
+              className="theme-toggle ai-header-btn"
+              onClick={() => navigate('/ai')}
+              aria-label="SalonOS AI"
+              style={{ position: 'relative' }}
+            >
+              <Sparkles size={18} />
+            </button>
+          )}
           <button
             className="theme-toggle"
             onClick={() => setShowNotifications(true)}
@@ -224,6 +255,31 @@ export default function Dashboard() {
               </button>
             </div>
 
+            {showNamePrompt && (
+              <div className="glass-panel" style={{ padding: '1rem 1.25rem', marginBottom: '1.25rem', border: '1px solid var(--accent-primary)', borderRadius: 'var(--radius-md)', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>What should we call you?</span>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <input
+                    type="text"
+                    placeholder="Your name"
+                    value={nameInput}
+                    onChange={e => setNameInput(e.target.value)}
+                    style={{ flex: 1, padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)', background: 'var(--bg-tertiary)', color: 'var(--text-primary)', fontSize: '0.875rem' }}
+                    disabled={nameSaving}
+                    onKeyDown={e => { if (e.key === 'Enter') handleSaveName(); }}
+                  />
+                  <button
+                    onClick={handleSaveName}
+                    disabled={nameSaving || nameInput.trim().length < 2}
+                    className="btn btn-primary"
+                    style={{ padding: '0.5rem 1rem', borderRadius: 'var(--radius-sm)', fontSize: '0.8125rem' }}
+                  >
+                    {nameSaving ? '...' : 'Save'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {loadingStats ? (
               <div className="skeleton-metrics-grid">
                 <div className="skeleton-metric-card">
@@ -267,24 +323,26 @@ export default function Dashboard() {
                 <ChevronRight size={18} style={{ color: 'var(--text-tertiary)' }} />
               </div>
 
-              <div 
-                className="glass-panel action-card ai-home-action-card" 
-                onClick={() => navigate('/ai')} 
-                style={{ cursor: 'pointer' }}
-              >
-                <div className="action-icon" style={{ background: 'var(--ai-primary-glow)', color: '#fff' }}>
-                  <Sparkles size={20} />
+              {isOwnerOrManager && (
+                <div
+                  className="glass-panel action-card ai-home-action-card"
+                  onClick={() => navigate('/ai')}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <div className="action-icon" style={{ background: 'var(--ai-primary-glow)', color: '#fff' }}>
+                    <Sparkles size={20} />
+                  </div>
+                  <div className="action-content" style={{ flex: 1 }}>
+                    <h3 className="h3" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      Ask AI Copilot
+                      <span className="ai-badge-beta">BETA</span>
+                    </h3>
+                    <p className="text-small">Draft campaigns & analyze metrics</p>
+                  </div>
+                  <ChevronRight size={18} style={{ color: 'var(--text-tertiary)' }} />
+                  <Sparkles className="ai-home-action-card-sparkles" size={60} />
                 </div>
-                <div className="action-content" style={{ flex: 1 }}>
-                  <h3 className="h3" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    Ask AI Copilot
-                    <span className="ai-badge-beta">BETA</span>
-                  </h3>
-                  <p className="text-small">Draft campaigns & analyze metrics</p>
-                </div>
-                <ChevronRight size={18} style={{ color: 'var(--text-tertiary)' }} />
-                <Sparkles className="ai-home-action-card-sparkles" size={60} />
-              </div>
+              )}
             </div>
 
             {/* Active Drafts Queue */}
