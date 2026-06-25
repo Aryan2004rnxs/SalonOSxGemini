@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { Scissors } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
 import LoginPage from './pages/auth/LoginPage';
@@ -8,8 +8,15 @@ import WorkspaceSelectorPage from './pages/auth/WorkspaceSelectorPage';
 import Dashboard from './pages/Dashboard';
 import NewWalkInPage from './pages/NewWalkInPage';
 import AIPage from './pages/AIPage';
+import PricingPage from './pages/public/PricingPage';
+import TermsPage from './pages/public/TermsPage';
+import PrivacyPage from './pages/public/PrivacyPage';
+import RefundsPage from './pages/public/RefundsPage';
+import ContactPage from './pages/public/ContactPage';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
 import './App.css';
+
+const PUBLIC_PATHS = ['/pricing', '/terms', '/privacy', '/refunds', '/contact'];
 
 function LoadingScreen() {
   return (
@@ -23,14 +30,24 @@ function LoadingScreen() {
 
 export default function App() {
   const { workspaceState } = useAuth();
+  const location = useLocation();
 
-  if (workspaceState === 'loading' || workspaceState === 'resolving') {
+  const isPublicPath = PUBLIC_PATHS.includes(location.pathname);
+
+  if (!isPublicPath && (workspaceState === 'loading' || workspaceState === 'resolving')) {
     return <LoadingScreen />;
   }
 
   return (
     <>
       <Routes>
+        {/* Public pages — accessible without authentication */}
+        <Route path="/pricing" element={<PricingPage />} />
+        <Route path="/terms" element={<TermsPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/refunds" element={<RefundsPage />} />
+        <Route path="/contact" element={<ContactPage />} />
+
         {workspaceState === 'no_session' && (
           <>
             <Route path="/login" element={<LoginPage />} />

@@ -394,3 +394,7 @@ EXCEPTION
     WHEN duplicate_column THEN null;
 END $$;
 
+ALTER TABLE public.organizations 
+    ADD COLUMN IF NOT EXISTS razorpay_subscription_id TEXT,
+    ADD COLUMN IF NOT EXISTS razorpay_customer_id TEXT,          
+    ADD COLUMN IF NOT EXISTS subscription_status TEXT DEFAULT 'trialing';
