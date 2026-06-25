@@ -8,6 +8,7 @@ type WorkspaceState =
   | 'loading'
   | 'no_session'
   | 'resolving'
+  | 'needs_name'
   | 'no_membership'
   | 'select_workspace'
   | 'ready';
@@ -44,6 +45,7 @@ interface AuthContextType extends AuthState {
   signOut: () => Promise<void>;
   refreshSession: () => Promise<void>;
   selectWorkspace: (orgId: string, branchId?: string) => Promise<{ error?: string }>;
+  completeProfile: (fullName: string) => Promise<{ error?: string }>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -123,6 +125,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const resolveWorkspace = useCallback(async (session: Session): Promise<void> => {
     try {
       const user = session.user;
+
+      // Check if this user still needs to set their name (new user whose name was never collected).
+      // user_metadata is always readable from the JWT — no RLS dependency.
+      const metaName = user.user_metadata?.full_name as string | undefined;
+      const { data: profile } = await supabase
+        .from('users')
+        .select('full_name')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      const displayName = profile?.full_name || metaName;
+      if (!displayName || displayName === 'New User') {
+        setState({ user, session, workspaceState: 'needs_name', memberships: [], workspace: null });
+        return;
+      }
+
       const orgId: string | undefined = user.app_metadata?.org_id;
       const branchId: string | null = user.app_metadata?.branch_id ?? null;
       const role: string = user.app_metadata?.role ?? '';
@@ -285,7 +303,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         return prev;
       });
-    }, 5000);
+    }, 8000);
 
     async function initializeAuth() {
       try {
@@ -297,6 +315,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) throw error;
 
         if (data.session) {
+          // Check if the token is expired — if so, attempt a refresh before resolving
+          const exp = data.session.expires_at;
+          const now = Math.floor(Date.now() / 1000);
+          if (exp && exp < now) {
+            const refreshed = await refreshSupabaseToken();
+            if (!mounted) return;
+            if (refreshed) {
+              const { data: { session: freshSession } } = await supabase.auth.getSession();
+              if (freshSession) {
+                initTokenRefresh();
+                await resolveWorkspace(freshSession);
+                return;
+              }
+            }
+            // Refresh failed — Firebase session likely gone, force re-login
+            setState(prev => ({ ...prev, workspaceState: 'no_session' }));
+            return;
+          }
+
           initTokenRefresh();
           await resolveWorkspace(data.session);
         } else {
@@ -434,8 +471,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return {};
   }, []);
 
+  const completeProfile = useCallback(async (fullName: string): Promise<{ error?: string }> => {
+    const userId = state.user?.id;
+    if (!userId) return { error: 'No user session' };
+
+    const { error: updateError } = await supabase
+      .from('users')
+      .update({ full_name: fullName })
+      .eq('id', userId);
+
+    if (updateError) return { error: updateError.message };
+
+    // Continue workspace resolution — name check will now pass
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session) {
+      await resolveWorkspace(session);
+    }
+    return {};
+  }, [state.user, resolveWorkspace]);
+
   return (
-    <AuthContext.Provider value={{ ...state, signOut, refreshSession, selectWorkspace }}>
+    <AuthContext.Provider value={{ ...state, signOut, refreshSession, selectWorkspace, completeProfile }}>
       {children}
     </AuthContext.Provider>
   );

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   LogOut, Building2, MapPin, Plus, Ticket, ChevronRight, Loader2,
   X, RefreshCw, PlusCircle, Sun, Moon, ArrowRight, CheckCircle2,
-  Sliders, Edit
+  Sliders, Edit, User, Lock, Store
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -78,6 +78,21 @@ export default function SettingsPage() {
   const [switchLoading, setSwitchLoading] = useState<string | null>(null);
 
   const [showSalonSetup, setShowSalonSetup] = useState(false);
+
+  // Profile modal
+  const [showProfile, setShowProfile] = useState(false);
+  const [profileName, setProfileName] = useState('');
+  const [profileEmail, setProfileEmail] = useState('');
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileSuccess, setProfileSuccess] = useState('');
+
+  // Salon details modal (Owner only)
+  const [showSalonDetails, setShowSalonDetails] = useState(false);
+  const [salonName, setSalonName] = useState('');
+  const [salonDetailsLoading, setSalonDetailsLoading] = useState(false);
+  const [salonDetailsError, setSalonDetailsError] = useState('');
+  const [salonDetailsSuccess, setSalonDetailsSuccess] = useState('');
 
   const isOwnerOrManager = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
 
@@ -590,12 +605,100 @@ export default function SettingsPage() {
     setShowSwitcher(false);
   }
 
+  async function handleOpenProfile() {
+    setShowProfile(true);
+    setProfileError('');
+    setProfileSuccess('');
+    setProfileLoading(true);
+    const { data } = await supabase
+      .from('users')
+      .select('full_name, email, phone_number')
+      .eq('id', user!.id)
+      .single();
+    if (data) {
+      setProfileName(data.full_name || '');
+      setProfileEmail(data.email || '');
+    }
+    setProfileLoading(false);
+  }
+
+  async function handleSaveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    const name = profileName.trim();
+    if (!name || name.length < 2) { setProfileError('Name must be at least 2 characters'); return; }
+
+    setProfileLoading(true);
+    setProfileError('');
+    setProfileSuccess('');
+
+    const updates: Record<string, string> = { full_name: name };
+    const emailVal = profileEmail.trim();
+    if (emailVal && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
+      setProfileError('Please enter a valid email address');
+      setProfileLoading(false);
+      return;
+    }
+    if (emailVal) updates.email = emailVal;
+
+    const { error } = await supabase
+      .from('users')
+      .update(updates)
+      .eq('id', user!.id);
+
+    setProfileLoading(false);
+    if (error) { setProfileError(error.message); return; }
+    setProfileSuccess('Profile updated');
+    setTimeout(() => setProfileSuccess(''), 2000);
+  }
+
+  async function handleOpenSalonDetails() {
+    setShowSalonDetails(true);
+    setSalonDetailsError('');
+    setSalonDetailsSuccess('');
+    setSalonName(workspace?.orgName || '');
+  }
+
+  async function handleSaveSalonDetails(e: React.FormEvent) {
+    e.preventDefault();
+    const name = salonName.trim();
+    if (!name || name.length < 2) { setSalonDetailsError('Salon name must be at least 2 characters'); return; }
+
+    setSalonDetailsLoading(true);
+    setSalonDetailsError('');
+    setSalonDetailsSuccess('');
+
+    const { error } = await supabase
+      .from('organizations')
+      .update({ name })
+      .eq('id', workspace!.orgId);
+
+    setSalonDetailsLoading(false);
+    if (error) { setSalonDetailsError(error.message); return; }
+    setSalonDetailsSuccess('Salon details updated');
+    await refreshSession();
+    setTimeout(() => setSalonDetailsSuccess(''), 2000);
+  }
+
   return (
     <div className="animate-slide-up">
       <h2 className="h2">Settings</h2>
       <p className="text-body" style={{ marginTop: '0.25rem', marginBottom: '1.5rem' }}>
         Manage your salon workspace
       </p>
+
+      {/* Profile */}
+      <div className="settings-section">
+        <h3 className="settings-section-title">Profile</h3>
+        <button
+          className="settings-action-btn"
+          onClick={handleOpenProfile}
+          style={{ width: '100%' }}
+        >
+          <User size={18} />
+          <span>My Profile</span>
+          <ChevronRight size={16} className="text-tertiary" />
+        </button>
+      </div>
 
       {/* Workspace Info */}
       <div className="settings-section">
@@ -614,6 +717,17 @@ export default function SettingsPage() {
             <span className="settings-role-badge">{workspace?.role}</span>
           </div>
         </div>
+        {workspace?.role === 'OWNER' && (
+          <button
+            className="settings-action-btn"
+            onClick={handleOpenSalonDetails}
+            style={{ width: '100%', marginTop: '0.75rem' }}
+          >
+            <Store size={18} />
+            <span>Salon Details</span>
+            <ChevronRight size={16} className="text-tertiary" />
+          </button>
+        )}
       </div>
 
       {/* Appearance */}
@@ -1064,6 +1178,137 @@ export default function SettingsPage() {
       )}
       {renderServiceListModal()}
       {renderAddEditServiceModal()}
+
+      {/* Profile Modal */}
+      {showProfile && createPortal(
+        <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setShowProfile(false); }}>
+          <div className="modal-content animate-slide-up">
+            <div className="modal-header">
+              <h3 className="h3">My Profile</h3>
+              <button className="modal-close" onClick={() => setShowProfile(false)}><X size={20} /></button>
+            </div>
+
+            {profileLoading && !profileName ? (
+              <div className="page-loader"><Loader2 size={24} className="auth-spinner" /></div>
+            ) : (
+              <form className="modal-form" onSubmit={handleSaveProfile} noValidate>
+                {profileError && <div className="auth-error"><span>{profileError}</span></div>}
+                {profileSuccess && <div style={{ padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-sm)', background: 'var(--accent-secondary-light)', color: 'var(--accent-secondary)', fontSize: '0.8125rem', fontWeight: 600 }}>{profileSuccess}</div>}
+
+                <div className="auth-field">
+                  <label className="auth-label">Full Name</label>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      className="auth-input"
+                      placeholder="Your full name"
+                      value={profileName}
+                      onChange={e => { setProfileName(e.target.value); setProfileError(''); }}
+                      disabled={profileLoading}
+                      maxLength={100}
+                    />
+                  </div>
+                </div>
+
+                <div className="auth-field">
+                  <label className="auth-label">Email (optional)</label>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="email"
+                      className="auth-input"
+                      placeholder="you@example.com"
+                      value={profileEmail}
+                      onChange={e => { setProfileEmail(e.target.value); setProfileError(''); }}
+                      disabled={profileLoading}
+                      maxLength={200}
+                    />
+                  </div>
+                </div>
+
+                <div className="auth-field">
+                  <label className="auth-label">Phone Number</label>
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <input
+                      type="tel"
+                      className="auth-input"
+                      value={user?.user_metadata?.phone_number || user?.phone || ''}
+                      disabled
+                      style={{ opacity: 0.6, cursor: 'not-allowed' }}
+                    />
+                    <Lock size={14} style={{ position: 'absolute', right: '12px', color: 'var(--text-tertiary)' }} />
+                  </div>
+                  <span className="auth-hint">Phone number cannot be changed</span>
+                </div>
+
+                <button type="submit" className="btn btn-primary auth-btn" disabled={profileLoading || !profileName.trim()}>
+                  {profileLoading ? <Loader2 size={20} className="auth-spinner" /> : 'Save Changes'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Salon Details Modal (Owner) */}
+      {showSalonDetails && createPortal(
+        <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setShowSalonDetails(false); }}>
+          <div className="modal-content animate-slide-up">
+            <div className="modal-header">
+              <h3 className="h3">Salon Details</h3>
+              <button className="modal-close" onClick={() => setShowSalonDetails(false)}><X size={20} /></button>
+            </div>
+
+            <form className="modal-form" onSubmit={handleSaveSalonDetails} noValidate>
+              {salonDetailsError && <div className="auth-error"><span>{salonDetailsError}</span></div>}
+              {salonDetailsSuccess && <div style={{ padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-sm)', background: 'var(--accent-secondary-light)', color: 'var(--accent-secondary)', fontSize: '0.8125rem', fontWeight: 600 }}>{salonDetailsSuccess}</div>}
+
+              <div className="auth-field">
+                <label className="auth-label">Salon Name</label>
+                <input
+                  type="text"
+                  className="auth-input"
+                  placeholder="Your salon name"
+                  value={salonName}
+                  onChange={e => { setSalonName(e.target.value); setSalonDetailsError(''); }}
+                  disabled={salonDetailsLoading}
+                  autoFocus
+                  maxLength={100}
+                />
+              </div>
+
+              <div className="auth-field" style={{ opacity: 0.5 }}>
+                <label className="auth-label">Salon Type</label>
+                <input
+                  type="text"
+                  className="auth-input"
+                  value={workspace?.salonType || 'UNISEX'}
+                  disabled
+                  style={{ cursor: 'not-allowed' }}
+                />
+                <span className="auth-hint">Contact support to change salon type</span>
+              </div>
+
+              <div className="auth-field" style={{ opacity: 0.5 }}>
+                <label className="auth-label">Subscription</label>
+                <input
+                  type="text"
+                  className="auth-input"
+                  value="Free Trial"
+                  disabled
+                  style={{ cursor: 'not-allowed' }}
+                />
+                <span className="auth-hint">Billing & plan management coming soon</span>
+              </div>
+
+              <button type="submit" className="btn btn-primary auth-btn" disabled={salonDetailsLoading || !salonName.trim()}>
+                {salonDetailsLoading ? <Loader2 size={20} className="auth-spinner" /> : 'Save Changes'}
+              </button>
+            </form>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }

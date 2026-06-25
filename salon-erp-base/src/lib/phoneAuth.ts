@@ -142,7 +142,28 @@ export function initTokenRefresh() {
     const now = Math.floor(Date.now() / 1000);
     if (expiresAt > now) {
       scheduleTokenRefresh(expiresAt);
+    } else {
+      // Token already expired (user closed app and came back after expiry).
+      // Refresh immediately on next tick to avoid blocking the boot sequence.
+      setTimeout(() => { refreshSupabaseToken(); }, 0);
     }
+  }
+
+  // Safety net: when the tab becomes visible again (after sleep/background),
+  // check if the token is expired or about to expire and refresh proactively.
+  document.addEventListener('visibilitychange', handleVisibilityRefresh);
+}
+
+function handleVisibilityRefresh() {
+  if (document.visibilityState !== 'visible') return;
+  const expiresAt = parseInt(localStorage.getItem(TOKEN_EXPIRY_KEY) || '0');
+  if (expiresAt <= 0) return;
+  const now = Math.floor(Date.now() / 1000);
+  const remainingMs = (expiresAt - now) * 1000;
+  if (remainingMs <= REFRESH_BUFFER_MS) {
+    refreshSupabaseToken();
+  } else {
+    scheduleTokenRefresh(expiresAt);
   }
 }
 
@@ -151,6 +172,7 @@ export async function logout(): Promise<void> {
     clearTimeout(refreshTimer);
     refreshTimer = null;
   }
+  document.removeEventListener('visibilitychange', handleVisibilityRefresh);
   try {
     await getFirebaseAuth().signOut();
   } catch {

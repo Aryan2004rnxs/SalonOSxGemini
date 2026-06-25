@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
-import { Scissors, ArrowRight, ArrowLeft, Loader2, ShieldCheck, Phone, Smartphone } from 'lucide-react';
+import { Scissors, ArrowRight, ArrowLeft, Loader2, ShieldCheck, Smartphone } from 'lucide-react';
 import { sendOtp, verifyOtpAndLogin } from '../../lib/phoneAuth';
 import './auth.css';
 
-type Step = 'phone' | 'otp' | 'name';
+type Step = 'phone' | 'otp';
 
 const PHONE_REGEX = /^[6-9]\d{9}$/;
 const OTP_LENGTH = 6;
@@ -11,13 +11,11 @@ const OTP_LENGTH = 6;
 export default function LoginPage() {
   const [step, setStep] = useState<Step>('phone');
   const [phoneNumber, setPhoneNumber] = useState('');
-  const [fullName, setFullName] = useState('');
   const [otp, setOtp] = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
-  const [isNewUser, setIsNewUser] = useState(false);
 
   const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
   const cooldownRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -87,13 +85,8 @@ export default function LoginPage() {
     setApiError('');
 
     try {
-      const result = await verifyOtpAndLogin(code);
-
-      if (result.isNewUser) {
-        setIsNewUser(true);
-        setStep('name');
-      }
-      // If existing user, AuthContext's onAuthStateChange handles navigation
+      await verifyOtpAndLogin(code);
+      // AuthContext handles navigation via onAuthStateChange (including new users → NamePage)
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : 'Verification failed';
       if (msg.includes('invalid-verification-code') || msg.includes('code-expired')) {
@@ -103,44 +96,6 @@ export default function LoginPage() {
       }
       setOtp(Array(OTP_LENGTH).fill(''));
       otpRefs.current[0]?.focus();
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleNameSubmit() {
-    const name = fullName.trim();
-    if (!name) {
-      setErrors({ fullName: 'Name is required' });
-      return;
-    }
-    if (name.length < 2) {
-      setErrors({ fullName: 'Name must be at least 2 characters' });
-      return;
-    }
-
-    setLoading(true);
-    setApiError('');
-
-    try {
-      // Import supabase here to update the user's name
-      const { supabase } = await import('../../lib/supabase');
-      const { error } = await supabase
-        .from('users')
-        .update({ full_name: name })
-        .eq('id', (await supabase.auth.getUser()).data.user?.id);
-
-      if (error) throw error;
-
-      // Also update user_metadata so it's available in the session
-      await supabase.auth.updateUser({ data: { full_name: name } });
-
-      // AuthContext will pick up the session and navigate
-      // Force a re-render by triggering auth state
-      window.location.reload();
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to save name';
-      setApiError(msg);
     } finally {
       setLoading(false);
     }
@@ -215,7 +170,6 @@ export default function LoginPage() {
           <p className="auth-subtitle">
             {step === 'phone' && 'Sign in with your phone number'}
             {step === 'otp' && 'Enter the code we sent you'}
-            {step === 'name' && 'Almost done! Tell us your name'}
           </p>
         </div>
 
@@ -339,41 +293,6 @@ export default function LoginPage() {
           </div>
         )}
 
-        {/* NAME COLLECTION STEP (new users only) */}
-        {step === 'name' && isNewUser && (
-          <form
-            className="auth-form"
-            onSubmit={e => { e.preventDefault(); handleNameSubmit(); }}
-            noValidate
-          >
-            <div className="auth-field">
-              <label htmlFor="fullName" className="auth-label">Your Name</label>
-              <input
-                id="fullName"
-                type="text"
-                className={`auth-input ${errors.fullName ? 'auth-input-error' : ''}`}
-                placeholder="Amit Sharma"
-                value={fullName}
-                onChange={e => { setFullName(e.target.value); setErrors({}); setApiError(''); }}
-                autoComplete="name"
-                autoFocus
-                disabled={loading}
-              />
-              {errors.fullName && <span className="auth-field-error">{errors.fullName}</span>}
-            </div>
-
-            <button type="submit" className="btn btn-primary auth-btn" disabled={loading}>
-              {loading ? (
-                <Loader2 size={20} className="auth-spinner" />
-              ) : (
-                <>
-                  <Phone size={18} />
-                  Start Using SalonOS
-                </>
-              )}
-            </button>
-          </form>
-        )}
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import { Building2, Ticket, ArrowRight, LogOut, CheckCircle2, Sparkles, Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { refreshSupabaseToken } from '../../lib/phoneAuth';
 import { useAuth } from '../../contexts/AuthContext';
 import './auth.css';
 
@@ -181,7 +182,7 @@ export default function OrgSetupPage() {
     }
 
     setTimeout(async () => {
-      await supabase.auth.refreshSession();
+      await refreshSupabaseToken();
       await refreshSession();
     }, 2000);
   }
@@ -432,7 +433,7 @@ export default function OrgSetupPage() {
     const orgId = (data as any)?.org_id;
     const createdBranches = (data as any)?.branches || [];
 
-    await supabase.auth.refreshSession();
+    await refreshSupabaseToken();
 
     if (orgId && createdBranches.length > 0) {
       const insertRows: any[] = [];
@@ -472,7 +473,7 @@ export default function OrgSetupPage() {
   async function handleFinishOnboarding() {
     setStep('success');
     setTimeout(async () => {
-      await supabase.auth.refreshSession();
+      await refreshSupabaseToken();
       await refreshSession();
     }, 2500);
   }

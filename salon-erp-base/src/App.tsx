@@ -2,6 +2,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { Scissors } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
 import LoginPage from './pages/auth/LoginPage';
+import NamePage from './pages/auth/NamePage';
 import OrgSetupPage from './pages/auth/OrgSetupPage';
 import WorkspaceSelectorPage from './pages/auth/WorkspaceSelectorPage';
 import Dashboard from './pages/Dashboard';
@@ -34,6 +35,13 @@ export default function App() {
           <>
             <Route path="/login" element={<LoginPage />} />
             <Route path="*" element={<Navigate to="/login" replace />} />
+          </>
+        )}
+
+        {workspaceState === 'needs_name' && (
+          <>
+            <Route path="/name" element={<NamePage />} />
+            <Route path="*" element={<Navigate to="/name" replace />} />
           </>
         )}
 

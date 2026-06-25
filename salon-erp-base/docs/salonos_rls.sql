@@ -624,3 +624,8 @@ WITH CHECK (
         )
     )
 );
+
+- Self-access RLS policies for users table (allows new users without org_id to manage their own profile)
+-- Run these AFTER the existing "Users can view branch members profiles" policy.
+CREATE POLICY "Users can read own profile" ON public.users FOR SELECT USING (id = auth.uid());
+CREATE POLICY "Users can update own profile" ON public.users FOR UPDATE USING (id = auth.uid()) WITH CHECK (id = auth.uid());
