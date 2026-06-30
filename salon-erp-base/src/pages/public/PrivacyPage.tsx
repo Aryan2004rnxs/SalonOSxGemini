@@ -6,7 +6,7 @@ export default function PrivacyPage() {
       <h1>Privacy Policy</h1>
       <p className="page-subtitle">Last updated: 25 June 2026</p>
 
-      <p>SalonOS ("Company", "we", "us", or "our") is committed to protecting the privacy and security of your personal and business information. This Privacy Policy explains how we collect, use, store, and protect information when you use our platform and services.</p>
+      <p>Alterget Inc ("Company", "we", "us", or "our"), operating this salon management platform, is committed to protecting the privacy and security of your personal and business information. This Privacy Policy explains how we collect, use, store, and protect information when you use our platform and services.</p>
 
       <p>This policy is published in compliance with the Information Technology Act, 2000, the Information Technology (Reasonable Security Practices and Procedures and Sensitive Personal Data or Information) Rules, 2011, and the Digital Personal Data Protection Act, 2023 (DPDPA).</p>
 
@@ -38,7 +38,7 @@ export default function PrivacyPage() {
 
       <h2>2. How We Use Your Information</h2>
       <ul>
-        <li><strong>Service Delivery:</strong> To provide, maintain, and improve the SalonOS platform and its features.</li>
+        <li><strong>Service Delivery:</strong> To provide, maintain, and improve the platform and its features.</li>
         <li><strong>Authentication & Security:</strong> To verify your identity, secure your account, and prevent unauthorized access.</li>
         <li><strong>Payment Processing:</strong> To process subscription payments, generate invoices, and manage billing cycles.</li>
         <li><strong>Communication:</strong> To send service notifications, subscription alerts, feature updates, and respond to support queries.</li>
@@ -76,7 +76,7 @@ export default function PrivacyPage() {
         <li><strong>Post-Cancellation:</strong> After account cancellation, your data is retained for 30 days to allow recovery. After 30 days, data is permanently deleted from active systems.</li>
         <li><strong>Backups:</strong> Data may persist in encrypted backups for up to 90 days after deletion from active systems.</li>
         <li><strong>Legal Obligations:</strong> Financial transaction records are retained for 8 years as required under the Income Tax Act, 1961 and GST regulations.</li>
-        <li><strong>Anonymized Data:</strong> Aggregated, anonymized data that cannot identify individuals may be retained indefinitely for analytics purposes.</li>
+        <li><strong>Anonymized Data:</strong> Aggregated, anonymized data that cannot identify individuals may be retained indefinitely for analytics and service improvement purposes.</li>
       </ul>
 
       <h2>6. Your Rights</h2>
@@ -89,10 +89,10 @@ export default function PrivacyPage() {
         <li><strong>Withdraw Consent:</strong> Withdraw consent for data processing at any time (this may affect Service availability).</li>
         <li><strong>Grievance Redressal:</strong> Lodge a complaint with our Grievance Officer or the Data Protection Board of India.</li>
       </ul>
-      <p>To exercise any of these rights, contact us at <a href="mailto:privacy@salonos.in">privacy@salonos.in</a>. We will respond within 30 days of receiving your request.</p>
+      <p>To exercise any of these rights, contact us at <a href="mailto:privacy@alterget.com">privacy@alterget.com</a>. We will respond within 30 days of receiving your request.</p>
 
       <h2>7. Cookies & Local Storage</h2>
-      <p>SalonOS is a Progressive Web App (PWA) that uses:</p>
+      <p>This platform is a Progressive Web App (PWA) that uses:</p>
       <ul>
         <li><strong>Local Storage:</strong> To store authentication tokens, user preferences (theme settings), and offline data for PWA functionality.</li>
         <li><strong>Service Workers:</strong> To enable offline access and cache application assets for performance.</li>
@@ -109,20 +109,20 @@ export default function PrivacyPage() {
       <h2>10. Grievance Officer</h2>
       <p>In accordance with the Information Technology Act, 2000 and the DPDPA, 2023, the details of our Grievance Officer are:</p>
       <ul>
-        <li><strong>Name:</strong> Shantanu (Grievance Officer)</li>
-        <li><strong>Email:</strong> <a href="mailto:grievance@salonos.in">grievance@salonos.in</a></li>
+        <li><strong>Name:</strong> Shantanu (Grievance Officer, Alterget Inc)</li>
+        <li><strong>Email:</strong> <a href="mailto:grievance@alterget.com">grievance@alterget.com</a></li>
         <li><strong>Response Time:</strong> Within 30 days of receiving a complaint</li>
       </ul>
 
       <h2>11. Contact Us</h2>
       <p>For any questions, concerns, or requests regarding this Privacy Policy or our data practices, please contact:</p>
       <ul>
-        <li>Email: <a href="mailto:privacy@salonos.in">privacy@salonos.in</a></li>
-        <li>General Support: <a href="mailto:support@salonos.in">support@salonos.in</a></li>
-        <li>Address: SalonOS, Bengaluru, Karnataka, India</li>
+        <li>Email: <a href="mailto:privacy@alterget.com">privacy@alterget.com</a></li>
+        <li>General Support: <a href="mailto:support@alterget.com">support@alterget.com</a></li>
+        <li>Address: Alterget Inc, Vadgaon BK, Pune, Maharashtra, India</li>
       </ul>
 
-      <p className="legal-effective">By using SalonOS, you acknowledge that you have read and understood this Privacy Policy and consent to the collection, use, and processing of your information as described herein.</p>
+      <p className="legal-effective">By using this Service, you acknowledge that you have read and understood this Privacy Policy and consent to the collection, use, and processing of your information as described herein.</p>
     </PublicLayout>
   );
 }

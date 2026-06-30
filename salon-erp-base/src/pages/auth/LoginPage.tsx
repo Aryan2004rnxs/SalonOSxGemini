@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { Scissors, ArrowRight, ArrowLeft, Loader2, ShieldCheck, Smartphone } from 'lucide-react';
-import { sendOtp, verifyOtpAndLogin } from '../../lib/phoneAuth';
+import { sendOtp, verifyOtpAndLogin, initRecaptcha } from '../../lib/phoneAuth';
 import './auth.css';
 
 type Step = 'phone' | 'otp';
@@ -19,6 +20,40 @@ export default function LoginPage() {
 
   const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
   const cooldownRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const webOtpAbort = useRef<AbortController | null>(null);
+
+  // Pre-render reCAPTCHA on mount so it's ready when user clicks "Get OTP"
+  useEffect(() => {
+    initRecaptcha('recaptcha-container');
+  }, []);
+
+  // Web OTP API for Android auto-fill
+  useEffect(() => {
+    if (step !== 'otp') return;
+    if (!('OTPCredential' in window)) return;
+
+    const ac = new AbortController();
+    webOtpAbort.current = ac;
+
+    (navigator.credentials as CredentialsContainer).get({
+      // @ts-expect-error Web OTP API types not in standard lib
+      otp: { transport: ['sms'] },
+      signal: ac.signal,
+    }).then((credential: unknown) => {
+      const otpCredential = credential as { code?: string } | null;
+      if (otpCredential?.code && otpCredential.code.length === OTP_LENGTH) {
+        const digits = otpCredential.code.split('');
+        setOtp(digits);
+        handleVerifyOtp(otpCredential.code);
+      }
+    }).catch(() => {});
+
+    return () => {
+      ac.abort();
+      webOtpAbort.current = null;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
 
   useEffect(() => {
     return () => {
@@ -86,7 +121,6 @@ export default function LoginPage() {
 
     try {
       await verifyOtpAndLogin(code);
-      // AuthContext handles navigation via onAuthStateChange (including new users → NamePage)
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : 'Verification failed';
       if (msg.includes('invalid-verification-code') || msg.includes('code-expired')) {
@@ -238,7 +272,7 @@ export default function LoginPage() {
               <span>Code sent to <strong>+91 {phoneNumber}</strong></span>
             </div>
 
-            <div className="auth-otp-grid" onPaste={handleOtpPaste}>
+            <div className="auth-otp-grid">
               {otp.map((digit, i) => (
                 <input
                   key={i}
@@ -249,8 +283,9 @@ export default function LoginPage() {
                   value={digit}
                   onChange={e => handleOtpChange(i, e.target.value)}
                   onKeyDown={e => handleOtpKeyDown(i, e)}
+                  onPaste={handleOtpPaste}
                   maxLength={1}
-                  autoComplete={i === 0 ? 'one-time-code' : 'off'}
+                  autoComplete="one-time-code"
                   disabled={loading}
                 />
               ))}
@@ -293,6 +328,13 @@ export default function LoginPage() {
           </div>
         )}
 
+        <nav className="auth-legal-links">
+          <Link to="/terms">Terms</Link>
+          <Link to="/privacy">Privacy</Link>
+          <Link to="/pricing">Pricing</Link>
+          <Link to="/refunds">Refunds</Link>
+          <Link to="/contact">Contact</Link>
+        </nav>
       </div>
     </div>
   );

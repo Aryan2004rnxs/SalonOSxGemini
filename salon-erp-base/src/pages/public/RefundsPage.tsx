@@ -6,15 +6,15 @@ export default function RefundsPage() {
       <h1>Cancellation & Refund Policy</h1>
       <p className="page-subtitle">Last updated: 25 June 2026</p>
 
-      <p>This Cancellation and Refund Policy outlines the terms under which you may cancel your SalonOS subscription and request refunds. This policy is published in compliance with the Consumer Protection Act, 2019 and the Consumer Protection (E-Commerce) Rules, 2020.</p>
+      <p>This Cancellation and Refund Policy outlines the terms under which you may cancel your subscription and request refunds. This platform is operated by Alterget Inc. This policy is published in compliance with the Consumer Protection Act, 2019 and the Consumer Protection (E-Commerce) Rules, 2020.</p>
 
       <h2>1. Subscription Cancellation</h2>
 
       <h3>1.1 How to Cancel</h3>
-      <p>You may cancel your SalonOS subscription at any time through the following methods:</p>
+      <p>You may cancel your subscription at any time through the following methods:</p>
       <ul>
         <li><strong>In-App:</strong> Navigate to Settings → Subscription → Cancel Subscription.</li>
-        <li><strong>Email:</strong> Send a cancellation request to <a href="mailto:support@salonos.in">support@salonos.in</a> from your registered email/phone number.</li>
+        <li><strong>Email:</strong> Send a cancellation request to <a href="mailto:support@alterget.com">support@alterget.com</a> from your registered email/phone number.</li>
         <li><strong>Support:</strong> Contact our support team via the in-app chat or phone.</li>
       </ul>
 
@@ -35,7 +35,7 @@ export default function RefundsPage() {
       <h3>2.1 Eligibility for Refunds</h3>
       <p>Refunds are available in the following circumstances:</p>
       <ul>
-        <li><strong>Within 7 days of first payment:</strong> If you are a new subscriber and are unsatisfied with the Service, you may request a full refund within 7 days of your first subscription payment. No questions asked.</li>
+        <li><strong>Within 7 days of first payment:</strong> If you are a new subscriber (after the 21-day free trial) and are unsatisfied with the Service, you may request a full refund within 7 days of your first subscription payment. No questions asked.</li>
         <li><strong>Partial month/period refunds:</strong> If you cancel mid-billing cycle and have used the Service for less than 50% of the billing period, you are eligible for a pro-rata refund for the unused portion.</li>
         <li><strong>Service outage:</strong> If the Service experiences downtime exceeding 72 continuous hours due to our fault, affected subscribers are eligible for a proportional credit or refund.</li>
         <li><strong>Duplicate charges:</strong> If you are charged more than once for the same billing period due to a technical error, the duplicate amount will be refunded in full.</li>
@@ -53,7 +53,7 @@ export default function RefundsPage() {
       <h3>2.3 How to Request a Refund</h3>
       <p>To request a refund:</p>
       <ol>
-        <li>Email <a href="mailto:support@salonos.in">support@salonos.in</a> with the subject line "Refund Request".</li>
+        <li>Email <a href="mailto:support@alterget.com">support@alterget.com</a> with the subject line "Refund Request".</li>
         <li>Include your registered phone number or email, the billing period in question, and the reason for the refund request.</li>
         <li>Our team will acknowledge your request within 24 hours and provide a resolution within 48 hours.</li>
       </ol>
@@ -94,14 +94,14 @@ export default function RefundsPage() {
       <h2>6. Dispute Resolution</h2>
       <p>If you are unsatisfied with our refund decision, you may:</p>
       <ol>
-        <li>Escalate to our Grievance Officer at <a href="mailto:grievance@salonos.in">grievance@salonos.in</a> who will review and respond within 15 days.</li>
+        <li>Escalate to our Grievance Officer at <a href="mailto:grievance@alterget.com">grievance@alterget.com</a> who will review and respond within 15 days.</li>
         <li>File a complaint with the National Consumer Helpline (NCH) at 1800-11-4000 or through the INGRAM portal.</li>
         <li>Approach the appropriate Consumer Disputes Redressal Forum under the Consumer Protection Act, 2019.</li>
       </ol>
 
       <h2>7. Contact for Refund Queries</h2>
       <ul>
-        <li>Email: <a href="mailto:support@salonos.in">support@salonos.in</a></li>
+        <li>Email: <a href="mailto:support@alterget.com">support@alterget.com</a></li>
         <li>Response Time: Within 24 hours on business days</li>
         <li>Refund Processing: 5–7 business days after approval</li>
       </ul>

@@ -7,8 +7,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "deploy": "gcloud functions deploy handlePhoneAuthBridge --runtime nodejs20 --trigger-http --allow-unauthenticated --region asia-south1 --set-secrets SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest",
-    "deploy:refresh": "gcloud functions deploy handleTokenRefresh --runtime nodejs20 --trigger-http --allow-unauthenticated --region asia-south1 --set-secrets SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest"
+    "deploy": "gcloud functions deploy handlePhoneAuthBridge --gen2 --runtime nodejs20 --trigger-http --allow-unauthenticated --region asia-south1 --concurrency 80 --set-secrets SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWK=SUPABASE_JWK:latest",
+    "deploy:refresh": "gcloud functions deploy handleTokenRefresh --gen2 --runtime nodejs20 --trigger-http --allow-unauthenticated --region asia-south1 --concurrency 80 --set-secrets SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWK=SUPABASE_JWK:latest"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.108.2",

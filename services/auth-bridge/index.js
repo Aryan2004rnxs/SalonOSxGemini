@@ -69,11 +69,13 @@ function mintSupabaseJwt(supabaseUid, phoneNumber, appMetadata) {
   }
 
   const now = Math.floor(Date.now() / 1000);
+  const TOKEN_LIFETIME = 172800; // 48 hours
+
   const payload = {
     aud: 'authenticated',
-    exp: now + 3600,
+    exp: now + TOKEN_LIFETIME,
     iat: now,
-    iss: `${SUPABASE_URL}/auth/v1`, // Will now generate cleanly without \r\n mid-string
+    iss: `${SUPABASE_URL}/auth/v1`,
     sub: supabaseUid,
     phone: phoneNumber,
     role: 'authenticated',
@@ -85,7 +87,6 @@ function mintSupabaseJwt(supabaseUid, phoneNumber, appMetadata) {
     user_metadata: {
       phone_number: phoneNumber.replace('+91', '')
     }
-    // FIXED: Omitted session_id entirely to prevent 403 session_not_found checks
   };
 
   return {
@@ -93,7 +94,7 @@ function mintSupabaseJwt(supabaseUid, phoneNumber, appMetadata) {
       algorithm: 'ES256',
       keyid: jwkKeyId
     }),
-    expires_at: now + 3600
+    expires_at: now + TOKEN_LIFETIME
   };
 }
 

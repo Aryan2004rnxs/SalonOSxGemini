@@ -50,6 +50,30 @@ interface AuthContextType extends AuthState {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const WORKSPACE_CACHE_KEY = 'salonos-workspace-cache';
+
+function getCachedWorkspace(): { workspace: WorkspaceInfo; workspaceState: 'ready' } | null {
+  try {
+    const raw = localStorage.getItem(WORKSPACE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.workspace?.orgId && parsed?.workspaceState === 'ready') {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+function cacheWorkspace(workspace: WorkspaceInfo) {
+  try {
+    localStorage.setItem(WORKSPACE_CACHE_KEY, JSON.stringify({ workspace, workspaceState: 'ready' }));
+  } catch {}
+}
+
+function clearWorkspaceCache() {
+  localStorage.removeItem(WORKSPACE_CACHE_KEY);
+}
+
 async function fetchWorkspaceDetails(
   orgId: string,
   branchId: string | null,
@@ -70,35 +94,36 @@ async function fetchWorkspaceDetails(
   let enableWallets = !!userMetadata?.enable_wallets;
   let enableWhatsapp = !!userMetadata?.enable_whatsapp;
 
-  // Query org name — organizations table has RLS based on org_id in JWT.
-  // After set_user_context runs, the JWT should have org_id stamped.
-  const { data: org, error: orgErr } = await supabase
+  // Parallel queries for org and branch
+  const orgPromise = supabase
     .from('organizations')
     .select('name')
     .eq('id', orgId)
     .single();
 
-  if (!orgErr && org?.name) {
-    orgName = org.name;
+  const branchPromise = branchId
+    ? supabase
+        .from('branches')
+        .select('name, salon_type, workflow_mode, enable_wallets, enable_whatsapp')
+        .eq('id', branchId)
+        .single()
+    : Promise.resolve(null);
+
+  const [orgResult, branchResult] = await Promise.all([orgPromise, branchPromise]);
+
+  if (!orgResult.error && orgResult.data?.name) {
+    orgName = orgResult.data.name;
   }
 
-  if (branchId) {
-    const { data: branch, error: branchErr } = await supabase
-      .from('branches')
-      .select('name, salon_type, workflow_mode, enable_wallets, enable_whatsapp')
-      .eq('id', branchId)
-      .single();
-
-    if (!branchErr && branch) {
-      branchName = branch.name || '';
-      if (branch.salon_type) salonType = branch.salon_type;
-      if (branch.workflow_mode) workflowMode = branch.workflow_mode;
-      if (branch.enable_wallets !== undefined) enableWallets = branch.enable_wallets;
-      if (branch.enable_whatsapp !== undefined) enableWhatsapp = branch.enable_whatsapp;
-    }
+  if (branchResult && !branchResult.error && branchResult.data) {
+    branchName = branchResult.data.name || '';
+    if (branchResult.data.salon_type) salonType = branchResult.data.salon_type;
+    if (branchResult.data.workflow_mode) workflowMode = branchResult.data.workflow_mode;
+    if (branchResult.data.enable_wallets !== undefined) enableWallets = branchResult.data.enable_wallets;
+    if (branchResult.data.enable_whatsapp !== undefined) enableWhatsapp = branchResult.data.enable_whatsapp;
   }
 
-  // If org name is still empty (RLS blocked or timing issue), try from memberships join
+  // Fallback for org name if RLS blocked
   if (!orgName && userId) {
     const { data: membership } = await supabase
       .from('memberships')
@@ -113,21 +138,51 @@ async function fetchWorkspaceDetails(
   return { orgName, branchName, salonType, workflowMode, enableWallets, enableWhatsapp };
 }
 
+async function findActiveBranch(orgId: string): Promise<string | null> {
+  const { data: branches } = await supabase
+    .from('branches')
+    .select('id')
+    .eq('org_id', orgId)
+    .eq('is_active', true)
+    .order('created_at');
+
+  if (!branches || branches.length === 0) return null;
+
+  for (const b of branches) {
+    const { error } = await supabase.rpc('set_user_context', {
+      target_org_id: orgId,
+      target_branch_id: b.id,
+    });
+    if (!error) return b.id;
+  }
+  return null;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<AuthState>({
-    user: null,
-    session: null,
-    workspaceState: 'loading',
-    memberships: [],
-    workspace: null,
+  const [state, setState] = useState<AuthState>(() => {
+    const cached = getCachedWorkspace();
+    if (cached) {
+      return {
+        user: null,
+        session: null,
+        workspaceState: 'loading',
+        memberships: [],
+        workspace: cached.workspace,
+      };
+    }
+    return {
+      user: null,
+      session: null,
+      workspaceState: 'loading',
+      memberships: [],
+      workspace: null,
+    };
   });
 
   const resolveWorkspace = useCallback(async (session: Session): Promise<void> => {
     try {
       const user = session.user;
 
-      // Check if this user still needs to set their name (new user whose name was never collected).
-      // user_metadata is always readable from the JWT — no RLS dependency.
       const metaName = user.user_metadata?.full_name as string | undefined;
       const { data: profile } = await supabase
         .from('users')
@@ -137,6 +192,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       const displayName = profile?.full_name || metaName;
       if (!displayName || displayName === 'New User') {
+        clearWorkspaceCache();
         setState({ user, session, workspaceState: 'needs_name', memberships: [], workspace: null });
         return;
       }
@@ -145,43 +201,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const branchId: string | null = user.app_metadata?.branch_id ?? null;
       const role: string = user.app_metadata?.role ?? '';
 
-      // FAST PATH: If JWT already has org_id stamped, user is ready (Triggered on Refresh)
+      // FAST PATH: JWT already has org_id stamped
       if (orgId) {
         let activeBranchId = branchId;
         if (!activeBranchId) {
-          const { data: branches } = await supabase.from('branches').select('id').eq('org_id', orgId).eq('is_active', true).order('created_at');
-          if (branches && branches.length > 0) {
-            for (const b of branches) {
-              const { error } = await supabase.rpc('set_user_context', {
-                target_org_id: orgId,
-                target_branch_id: b.id,
-              });
-              if (!error) {
-                activeBranchId = b.id;
-                break;
-              }
-            }
-            if (activeBranchId) {
-              await refreshSupabaseToken();
-            }
+          activeBranchId = await findActiveBranch(orgId);
+          if (activeBranchId) {
+            await refreshSupabaseToken();
           }
         }
 
         const details = await fetchWorkspaceDetails(orgId, activeBranchId, user.id, user.app_metadata);
-        setState({
-          user, session, workspaceState: 'ready', memberships: [],
-          workspace: {
-            orgId,
-            branchId: activeBranchId,
-            role,
-            salonType: details.salonType,
-            orgName: details.orgName,
-            branchName: details.branchName,
-            workflowMode: details.workflowMode,
-            enableWallets: details.enableWallets,
-            enableWhatsapp: details.enableWhatsapp,
-          },
-        });
+        const workspace: WorkspaceInfo = {
+          orgId,
+          branchId: activeBranchId,
+          role,
+          salonType: details.salonType,
+          orgName: details.orgName,
+          branchName: details.branchName,
+          workflowMode: details.workflowMode,
+          enableWallets: details.enableWallets,
+          enableWhatsapp: details.enableWhatsapp,
+        };
+        cacheWorkspace(workspace);
+        setState({ user, session, workspaceState: 'ready', memberships: [], workspace });
         return;
       }
 
@@ -195,6 +238,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .eq('is_active', true);
 
       if (memErr || !memberships || memberships.length === 0) {
+        clearWorkspaceCache();
         setState({ user, session, workspaceState: 'no_membership', memberships: [], workspace: null });
         return;
       }
@@ -214,86 +258,88 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }));
 
       if (mapped.length === 1) {
+        const targetOrg = mapped[0];
+
+        // Find branch FIRST, then set context with both org+branch in one shot
+        const { data: branches } = await supabase
+          .from('branches')
+          .select('id')
+          .eq('org_id', targetOrg.org_id)
+          .eq('is_active', true)
+          .order('created_at');
+
+        let targetBranchId: string | null = null;
+        if (branches && branches.length > 0) {
+          targetBranchId = branches[0].id;
+        }
+
+        // Single set_user_context call with both org and branch
         const { error: rpcErr } = await supabase.rpc('set_user_context', {
-          target_org_id: mapped[0].org_id,
-          target_branch_id: null,
+          target_org_id: targetOrg.org_id,
+          target_branch_id: targetBranchId,
         });
 
         if (rpcErr) {
+          clearWorkspaceCache();
           setState({ user, session, workspaceState: 'no_membership', memberships: [], workspace: null });
           return;
         }
 
-        try {
-          await refreshSupabaseToken();
+        // Single token refresh to get updated JWT
+        const refreshed = await refreshSupabaseToken();
+        if (refreshed) {
           const { data: { session: newSession } } = await supabase.auth.getSession();
           const activeSession = newSession || session;
           const activeUser = activeSession.user;
 
-          const newOrgId = activeUser.app_metadata?.org_id ?? mapped[0].org_id;
-          let newBranchId = activeUser.app_metadata?.branch_id ?? null;
-          const newRole = activeUser.app_metadata?.role ?? mapped[0].role;
-
-          if (!newBranchId) {
-            const { data: branches } = await supabase.from('branches').select('id').eq('org_id', newOrgId).eq('is_active', true).order('created_at');
-            if (branches && branches.length > 0) {
-              for (const b of branches) {
-                const { error } = await supabase.rpc('set_user_context', { target_org_id: newOrgId, target_branch_id: b.id });
-                if (!error) {
-                  newBranchId = b.id;
-                  break;
-                }
-              }
-              if (newBranchId) {
-                await refreshSupabaseToken();
-              }
-            }
-          }
+          const newOrgId = activeUser.app_metadata?.org_id ?? targetOrg.org_id;
+          const newBranchId = activeUser.app_metadata?.branch_id ?? targetBranchId;
+          const newRole = activeUser.app_metadata?.role ?? targetOrg.role;
 
           const details = await fetchWorkspaceDetails(newOrgId, newBranchId, activeUser.id, activeUser.app_metadata);
 
-          setState({
-            user: activeUser, session: activeSession, workspaceState: 'ready', memberships: [],
-            workspace: {
-              orgId: newOrgId,
-              branchId: newBranchId,
-              role: newRole,
-              salonType: details.salonType,
-              orgName: details.orgName || mapped[0].org_name,
-              branchName: details.branchName,
-              workflowMode: details.workflowMode,
-              enableWallets: details.enableWallets,
-              enableWhatsapp: details.enableWhatsapp,
-            },
-          });
-        } catch {
-          setState({
-            user, session, workspaceState: 'ready', memberships: [],
-            workspace: {
-              orgId: mapped[0].org_id,
-              branchId: null,
-              role: mapped[0].role,
-              salonType: 'UNISEX',
-              orgName: mapped[0].org_name,
-              branchName: '',
-              workflowMode: 'BILLING_FIRST',
-              enableWallets: false,
-              enableWhatsapp: false,
-            },
-          });
+          const workspace: WorkspaceInfo = {
+            orgId: newOrgId,
+            branchId: newBranchId,
+            role: newRole,
+            salonType: details.salonType,
+            orgName: details.orgName || targetOrg.org_name,
+            branchName: details.branchName,
+            workflowMode: details.workflowMode,
+            enableWallets: details.enableWallets,
+            enableWhatsapp: details.enableWhatsapp,
+          };
+          cacheWorkspace(workspace);
+          setState({ user: activeUser, session: activeSession, workspaceState: 'ready', memberships: [], workspace });
+        } else {
+          // Refresh failed — use what we have
+          const workspace: WorkspaceInfo = {
+            orgId: targetOrg.org_id,
+            branchId: targetBranchId,
+            role: targetOrg.role,
+            salonType: 'UNISEX',
+            orgName: targetOrg.org_name,
+            branchName: '',
+            workflowMode: 'BILLING_FIRST',
+            enableWallets: false,
+            enableWhatsapp: false,
+          };
+          cacheWorkspace(workspace);
+          setState({ user, session, workspaceState: 'ready', memberships: [], workspace });
         }
         return;
       }
 
       setState({ user, session, workspaceState: 'select_workspace', memberships: mapped, workspace: null });
     } catch {
+      clearWorkspaceCache();
       setState({ user: null, session: null, workspaceState: 'no_session', memberships: [], workspace: null });
     }
   }, []);
 
   useEffect(() => {
     let mounted = true;
-    let isBooting = true; // 🛡️ THE SHIELD FLAG
+    let isBooting = true;
 
     const failsafeTimeout = setTimeout(() => {
       if (!mounted) return;
@@ -303,7 +349,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         return prev;
       });
-    }, 8000);
+    }, 10000);
 
     async function initializeAuth() {
       try {
@@ -315,7 +361,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) throw error;
 
         if (data.session) {
-          // Check if the token is expired — if so, attempt a refresh before resolving
           const exp = data.session.expires_at;
           const now = Math.floor(Date.now() / 1000);
           if (exp && exp < now) {
@@ -329,20 +374,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 return;
               }
             }
-            // Refresh failed — Firebase session likely gone, force re-login
-            setState(prev => ({ ...prev, workspaceState: 'no_session' }));
+            clearWorkspaceCache();
+            setState(prev => ({ ...prev, workspaceState: 'no_session', workspace: null }));
             return;
           }
 
           initTokenRefresh();
           await resolveWorkspace(data.session);
         } else {
-          setState(prev => ({ ...prev, workspaceState: 'no_session' }));
+          clearWorkspaceCache();
+          setState(prev => ({ ...prev, workspaceState: 'no_session', workspace: null }));
         }
       } catch {
         isBooting = false;
         if (mounted) {
-          setState(prev => ({ ...prev, workspaceState: 'no_session' }));
+          clearWorkspaceCache();
+          setState(prev => ({ ...prev, workspaceState: 'no_session', workspace: null }));
         }
       }
     }
@@ -365,6 +412,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         if (event === 'SIGNED_OUT' || !session) {
+          clearWorkspaceCache();
           setState({ user: null, session: null, workspaceState: 'no_session', memberships: [], workspace: null });
           return;
         }
@@ -388,6 +436,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [resolveWorkspace]);
 
   const signOut = useCallback(async () => {
+    clearWorkspaceCache();
     await firebaseLogout();
     setState({ user: null, session: null, workspaceState: 'no_session', memberships: [], workspace: null });
   }, []);
@@ -401,72 +450,57 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
     }
+    clearWorkspaceCache();
     setState({ user: null, session: null, workspaceState: 'no_session', memberships: [], workspace: null });
   }, [resolveWorkspace]);
 
   const selectWorkspace = useCallback(async (orgId: string, branchId?: string): Promise<{ error?: string }> => {
-    // 1. Set context to Org ONLY to get org-scoped access
-    const { error: initError } = await supabase.rpc('set_user_context', {
-      target_org_id: orgId,
-      target_branch_id: null,
-    });
-    if (initError) return { error: initError.message };
+    let targetBranchId = branchId ?? null;
 
-    // 2. Refresh JWT via Firebase bridge to get updated app_metadata
+    // If no branchId provided, find one first
+    if (!targetBranchId) {
+      const { data: branches } = await supabase
+        .from('branches')
+        .select('id')
+        .eq('org_id', orgId)
+        .eq('is_active', true)
+        .order('created_at');
+
+      if (branches && branches.length > 0) {
+        targetBranchId = branches[0].id;
+      }
+    }
+
+    // Single set_user_context with both org and branch
+    const { error: rpcErr } = await supabase.rpc('set_user_context', {
+      target_org_id: orgId,
+      target_branch_id: targetBranchId,
+    });
+    if (rpcErr) return { error: rpcErr.message };
+
+    // Single token refresh
     const refreshed = await refreshSupabaseToken();
     if (!refreshed) return { error: 'Failed to refresh session.' };
 
-    const { data: { session: tempSession } } = await supabase.auth.getSession();
-    if (!tempSession) return { error: 'No session after refresh.' };
-
-    let targetBranchId = branchId ?? null;
-    const finalRole = tempSession.user.app_metadata?.role ?? '';
-
-    // 3. If branchId wasn't provided, query branches and set context
-    if (!targetBranchId) {
-      const { data: branches } = await supabase.from('branches').select('id').eq('org_id', orgId).eq('is_active', true).order('created_at');
-      if (branches && branches.length > 0) {
-        for (const b of branches) {
-          const { error: branchError } = await supabase.rpc('set_user_context', {
-            target_org_id: orgId,
-            target_branch_id: b.id,
-          });
-          if (!branchError) {
-            targetBranchId = b.id;
-            break;
-          }
-        }
-        if (targetBranchId) {
-          await refreshSupabaseToken();
-        }
-      }
-    } else {
-      const { error: finalError } = await supabase.rpc('set_user_context', {
-        target_org_id: orgId,
-        target_branch_id: targetBranchId,
-      });
-      if (finalError) return { error: finalError.message };
-      await refreshSupabaseToken();
-    }
-
     const { data: { session: finalSession } } = await supabase.auth.getSession();
     if (finalSession) {
-      const finalBranchId = finalSession.user.app_metadata?.branch_id ?? null;
+      const finalBranchId = finalSession.user.app_metadata?.branch_id ?? targetBranchId;
+      const finalRole = finalSession.user.app_metadata?.role ?? '';
       const details = await fetchWorkspaceDetails(orgId, finalBranchId, finalSession.user.id, finalSession.user.app_metadata);
-      setState({
-        user: finalSession.user, session: finalSession, workspaceState: 'ready', memberships: [],
-        workspace: {
-          orgId,
-          branchId: finalBranchId,
-          role: finalRole,
-          salonType: details.salonType,
-          orgName: details.orgName,
-          branchName: details.branchName,
-          workflowMode: details.workflowMode,
-          enableWallets: details.enableWallets,
-          enableWhatsapp: details.enableWhatsapp,
-        },
-      });
+
+      const workspace: WorkspaceInfo = {
+        orgId,
+        branchId: finalBranchId,
+        role: finalRole,
+        salonType: details.salonType,
+        orgName: details.orgName,
+        branchName: details.branchName,
+        workflowMode: details.workflowMode,
+        enableWallets: details.enableWallets,
+        enableWhatsapp: details.enableWhatsapp,
+      };
+      cacheWorkspace(workspace);
+      setState({ user: finalSession.user, session: finalSession, workspaceState: 'ready', memberships: [], workspace });
     }
     return {};
   }, []);
@@ -482,7 +516,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     if (updateError) return { error: updateError.message };
 
-    // Continue workspace resolution — name check will now pass
     const { data: { session } } = await supabase.auth.getSession();
     if (session) {
       await resolveWorkspace(session);

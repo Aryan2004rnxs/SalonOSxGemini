@@ -1253,5 +1253,27 @@
   height: auto;
 }
 
+/* Legal footer links on login */
+.auth-legal-links {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-color);
+}
+
+.auth-legal-links a {
+  font-size: 0.7rem;
+  color: var(--text-tertiary);
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.auth-legal-links a:hover {
+  color: var(--text-secondary);
+}
+
 
 

@@ -20,7 +20,7 @@ export default function PricingPage() {
             <li>Walk-in & appointment management</li>
             <li>Customer records & history</li>
             <li>Revenue & commission tracking</li>
-            <li>30 WhatsApp messages included</li>
+            <li>30 WhatsApp messages included*</li>
             <li>20 AI assistant usages included</li>
           </ul>
         </div>
@@ -34,7 +34,7 @@ export default function PricingPage() {
           <ul>
             <li>Everything in Monthly plan</li>
             <li>Billed as ₹897 every 3 months</li>
-            <li>30 WhatsApp messages/month included</li>
+            <li>30 WhatsApp messages/month included*</li>
             <li>20 AI assistant usages/month included</li>
             <li>Priority support</li>
           </ul>
@@ -48,7 +48,7 @@ export default function PricingPage() {
           <ul>
             <li>Everything in Monthly plan</li>
             <li>Billed as ₹1,494 every 6 months</li>
-            <li>30 WhatsApp messages/month included</li>
+            <li>30 WhatsApp messages/month included*</li>
             <li>20 AI assistant usages/month included</li>
             <li>Priority support</li>
             <li>Early access to new features</li>
@@ -69,7 +69,7 @@ export default function PricingPage() {
           </thead>
           <tbody>
             <tr>
-              <td><strong>WhatsApp Messages</strong> (automated appointment reminders, follow-ups, promotions)</td>
+              <td><strong>WhatsApp Messages*</strong> (automated appointment reminders, follow-ups, promotions)</td>
               <td>30 messages/month</td>
               <td>₹1 per message</td>
             </tr>
@@ -80,6 +80,9 @@ export default function PricingPage() {
             </tr>
           </tbody>
         </table>
+        <p style={{ fontSize: '0.8rem', color: 'var(--text-tertiary)', marginTop: '12px', marginBottom: 0 }}>
+          *WhatsApp messaging requires you to independently set up and configure your own WhatsApp Business API account. The platform provides the automation tools, but the WhatsApp Business verification, number registration, and compliance with WhatsApp's policies is entirely the user's responsibility. Message delivery charges from Meta/WhatsApp (if any) are separate and borne by the user.
+        </p>
       </div>
 
       <div className="addon-section">
@@ -93,15 +96,15 @@ export default function PricingPage() {
           <li><strong>Staff Commission Tracking</strong> — Auto-calculate payouts per service</li>
           <li><strong>Multi-Branch Support</strong> — Manage multiple salon locations from one account</li>
           <li><strong>Offline-First PWA</strong> — Works even with poor internet connectivity</li>
-          <li><strong>WhatsApp Automation</strong> — Appointment reminders & follow-ups (30 free/month)</li>
+          <li><strong>WhatsApp Automation*</strong> — Appointment reminders & follow-ups (30 free/month)</li>
           <li><strong>AI Business Assistant</strong> — Insights and recommendations (20 free/month)</li>
         </ul>
       </div>
 
       <h2>Frequently Asked Questions</h2>
 
-      <h3>Can I try SalonOS before paying?</h3>
-      <p>Yes. You get a 7-day free trial with full access to all features when you sign up. No credit card required during the trial period.</p>
+      <h3>Can I try the platform before paying?</h3>
+      <p>Yes. You get a 21-day free trial with full access to all features when you sign up. No credit card required during the trial period.</p>
 
       <h3>How does billing work?</h3>
       <p>Subscriptions are billed in advance for the chosen period (monthly, quarterly, or half-yearly). Payments are processed securely through Razorpay. You will receive a tax invoice via email for every payment.</p>
@@ -110,12 +113,12 @@ export default function PricingPage() {
       <p>Yes. You can upgrade or downgrade your plan at any time from your account settings. Changes take effect at the start of your next billing cycle.</p>
 
       <h3>What happens if I exceed my free WhatsApp/AI quota?</h3>
-      <p>You will be notified when you approach your monthly limit. Additional usage is charged at the rates mentioned above and billed at the end of the month or added to your next subscription payment.</p>
+      <p>You will be notified when you approach your monthly limit. Additional usage is charged at the rates mentioned above and billed at the end of the month or added to your next subscription payment. Note: WhatsApp messaging requires your own WhatsApp Business API setup — see the disclaimer above.</p>
 
       <h3>Is GST included in the pricing?</h3>
       <p>All prices displayed are exclusive of applicable GST (18%). GST will be added at checkout as per Government of India regulations.</p>
 
-      <p className="legal-effective">All prices are in Indian Rupees (INR). Pricing is subject to change with 30 days' prior notice to existing subscribers. Last updated: June 2026.</p>
+      <p className="legal-effective">All prices are in Indian Rupees (INR). Pricing is subject to change with 30 days' prior notice to existing subscribers. This platform is operated by Alterget Inc. Last updated: June 2026.</p>
     </PublicLayout>
   );
 }

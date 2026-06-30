@@ -6,6 +6,7 @@ steps:
       - functions
       - deploy
       - handlePhoneAuthBridge
+      - --gen2
       - --runtime=nodejs22
       - --trigger-http
       - --allow-unauthenticated
@@ -15,6 +16,7 @@ steps:
       - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWK=SUPABASE_JWK:latest
       - --memory=256MB
       - --timeout=30s
+      - --concurrency=80
 
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     id: 'deploy-token-refresh'
@@ -23,6 +25,7 @@ steps:
       - functions
       - deploy
       - handleTokenRefresh
+      - --gen2
       - --runtime=nodejs22
       - --trigger-http
       - --allow-unauthenticated
@@ -32,6 +35,7 @@ steps:
       - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWK=SUPABASE_JWK:latest
       - --memory=256MB
       - --timeout=30s
+      - --concurrency=80
 
 options:
   logging: CLOUD_LOGGING_ONLY

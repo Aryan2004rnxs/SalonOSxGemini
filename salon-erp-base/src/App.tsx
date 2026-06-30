@@ -29,12 +29,13 @@ function LoadingScreen() {
 }
 
 export default function App() {
-  const { workspaceState } = useAuth();
+  const { workspaceState, workspace } = useAuth();
   const location = useLocation();
 
   const isPublicPath = PUBLIC_PATHS.includes(location.pathname);
 
-  if (!isPublicPath && (workspaceState === 'loading' || workspaceState === 'resolving')) {
+  // Show loading screen only if we don't have cached workspace data
+  if (!isPublicPath && (workspaceState === 'loading' || workspaceState === 'resolving') && !workspace) {
     return <LoadingScreen />;
   }
 
@@ -76,7 +77,7 @@ export default function App() {
           </>
         )}
 
-        {workspaceState === 'ready' && (
+        {(workspaceState === 'ready' || (workspace && (workspaceState === 'loading' || workspaceState === 'resolving'))) && (
           <>
             <Route path="/walk-in" element={<NewWalkInPage />} />
             <Route path="/ai" element={<AIPage />} />

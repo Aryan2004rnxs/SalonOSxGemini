@@ -6,7 +6,7 @@ export default function TermsPage() {
       <h1>Terms & Conditions</h1>
       <p className="page-subtitle">Last updated: 25 June 2026</p>
 
-      <p>These Terms and Conditions ("Terms") govern your access to and use of the SalonOS platform, including our website, mobile progressive web application, and all related services (collectively, the "Service"), operated by SalonOS ("Company", "we", "us", or "our").</p>
+      <p>These Terms and Conditions ("Terms") govern your access to and use of this salon management platform, including our website, mobile progressive web application, and all related services (collectively, the "Service"), operated by Alterget Inc ("Company", "we", "us", or "our"), a company registered in India with its office at Vadgaon BK, Pune, Maharashtra, India.</p>
 
       <p>By accessing or using the Service, you agree to be bound by these Terms. If you do not agree to these Terms, you may not access or use the Service.</p>
 
@@ -15,7 +15,7 @@ export default function TermsPage() {
         <li><strong>"User"</strong> means any individual or business entity that registers for and/or uses the Service, including salon owners, managers, and staff members.</li>
         <li><strong>"Subscription"</strong> means the paid plan chosen by the User to access the Service features.</li>
         <li><strong>"Content"</strong> means all data, text, information, and materials uploaded or entered by the User into the Service.</li>
-        <li><strong>"Platform"</strong> means the SalonOS web application and progressive web app accessible via supported browsers.</li>
+        <li><strong>"Platform"</strong> means the salon management web application and progressive web app operated by Alterget Inc, accessible via supported browsers.</li>
       </ul>
 
       <h2>2. Eligibility</h2>
@@ -41,7 +41,7 @@ export default function TermsPage() {
       </ul>
 
       <h2>5. Free Trial</h2>
-      <p>New users are eligible for a 7-day free trial with full feature access. No payment information is required during the trial period. At the end of the trial, you must subscribe to a paid plan to continue using the Service. Unused trial days are non-transferable and non-refundable.</p>
+      <p>New users are eligible for a 21-day free trial with full feature access. No payment information is required during the trial period. At the end of the trial, you must subscribe to a paid plan to continue using the Service. Unused trial days are non-transferable and non-refundable.</p>
 
       <h2>6. Acceptable Use</h2>
       <p>You agree not to:</p>
@@ -57,7 +57,7 @@ export default function TermsPage() {
       </ul>
 
       <h2>7. Intellectual Property</h2>
-      <p>The Service, including its design, features, source code, graphics, logos, and documentation, is the exclusive property of SalonOS and is protected under the Copyright Act, 1957 and other applicable intellectual property laws of India. You are granted a limited, non-exclusive, non-transferable license to use the Service solely for your business operations during your active subscription.</p>
+      <p>The Service, including its design, features, source code, graphics, logos, and documentation, is the exclusive property of Alterget Inc and is protected under the Copyright Act, 1957 and other applicable intellectual property laws of India. You are granted a limited, non-exclusive, non-transferable license to use the Service solely for your business operations during your active subscription.</p>
 
       <h2>8. User Content & Data</h2>
       <ul>
@@ -91,7 +91,7 @@ export default function TermsPage() {
       </ul>
 
       <h2>13. Indemnification</h2>
-      <p>You agree to indemnify and hold harmless SalonOS, its directors, employees, and agents from any claims, liabilities, damages, losses, or expenses (including reasonable legal fees) arising out of or related to your use of the Service, your violation of these Terms, or your violation of any rights of a third party.</p>
+      <p>You agree to indemnify and hold harmless Alterget Inc, its directors, employees, and agents from any claims, liabilities, damages, losses, or expenses (including reasonable legal fees) arising out of or related to your use of the Service, your violation of these Terms, or your violation of any rights of a third party.</p>
 
       <h2>14. Termination</h2>
       <ul>
@@ -109,24 +109,24 @@ export default function TermsPage() {
       <ul>
         <li>These Terms shall be governed by and construed in accordance with the laws of India.</li>
         <li>Any disputes arising out of or related to these Terms or the Service shall first be attempted to be resolved through good-faith negotiation.</li>
-        <li>If negotiation fails, disputes shall be subject to binding arbitration under the Arbitration and Conciliation Act, 1996, conducted in Bengaluru, Karnataka, India.</li>
-        <li>The courts of Bengaluru, Karnataka shall have exclusive jurisdiction over any matters not subject to arbitration.</li>
+        <li>If negotiation fails, disputes shall be subject to binding arbitration under the Arbitration and Conciliation Act, 1996, conducted in Pune, Maharashtra, India.</li>
+        <li>The courts of Pune, Maharashtra shall have exclusive jurisdiction over any matters not subject to arbitration.</li>
       </ul>
 
       <h2>17. Severability</h2>
       <p>If any provision of these Terms is found to be invalid or unenforceable by a court of competent jurisdiction, the remaining provisions shall continue in full force and effect.</p>
 
       <h2>18. Entire Agreement</h2>
-      <p>These Terms, together with our Privacy Policy, Cancellation & Refund Policy, and any other policies referenced herein, constitute the entire agreement between you and SalonOS regarding the use of the Service.</p>
+      <p>These Terms, together with our Privacy Policy, Cancellation & Refund Policy, and any other policies referenced herein, constitute the entire agreement between you and Alterget Inc regarding the use of the Service.</p>
 
       <h2>19. Contact</h2>
       <p>For questions or concerns regarding these Terms, please contact us at:</p>
       <ul>
-        <li>Email: <a href="mailto:support@salonos.in">support@salonos.in</a></li>
-        <li>Address: SalonOS, Bengaluru, Karnataka, India</li>
+        <li>Email: <a href="mailto:support@alterget.com">support@alterget.com</a></li>
+        <li>Address: Alterget Inc, Vadgaon BK, Pune, Maharashtra, India</li>
       </ul>
 
-      <p className="legal-effective">By using SalonOS, you acknowledge that you have read, understood, and agree to be bound by these Terms and Conditions.</p>
+      <p className="legal-effective">By using this Service, you acknowledge that you have read, understood, and agree to be bound by these Terms and Conditions.</p>
     </PublicLayout>
   );
 }
