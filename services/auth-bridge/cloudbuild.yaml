@@ -15,8 +15,8 @@ steps:
       - --service-account=cloud-build-function-deployer@salonos-500214.iam.gserviceaccount.com
       - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWK=SUPABASE_JWK:latest
       - --memory=256MB
+      - --concurrency=1
       - --timeout=30s
-      - --concurrency=80
 
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     id: 'deploy-token-refresh'
@@ -34,8 +34,8 @@ steps:
       - --service-account=cloud-build-function-deployer@salonos-500214.iam.gserviceaccount.com
       - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,SUPABASE_JWK=SUPABASE_JWK:latest
       - --memory=256MB
+      - --concurrency=1
       - --timeout=30s
-      - --concurrency=80
 
 options:
   logging: CLOUD_LOGGING_ONLY
