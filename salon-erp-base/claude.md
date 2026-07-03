@@ -1,7 +1,7 @@
-# SalonOS: Intent, Constraints, and Technical Flow
+# Hivance: Intent, Constraints, and Technical Flow
 
 ## 1. Intent and Vision
-SalonOS is a highly specialized, minimalist yet deeply capable Progressive Web App (PWA) tailored for Indian salons, barber shops, and beauty parlors. 
+Hivance is a highly specialized, minimalist yet deeply capable Progressive Web App (PWA) tailored for Indian salons, barber shops, and beauty parlors. 
 The core intention is to create an app that feels **dead simple** on the surface but has **complex and powerful functionality** under the hood. 
 
 **Key Design Philosophies:**
@@ -15,6 +15,8 @@ The core intention is to create an app that feels **dead simple** on the surface
 - **Backend/Auth:** Supabase (for real-time database, robust edge functions, and seamless authentication).
 - **Platform:** True PWA. Must feel completely native on Android/iOS when installed. Offline support and fast loading are critical for regions with spotty internet.
 - **Target Audience Focus:** Optimized for Indian workflows—handling walk-ins rapidly, easy staff commision tracking, and localized transaction structures.
+- **Domains:** Landing at hivance.app, App at hub.hivance.app.
+- **Operator:** Shantanu Awate (individual proprietor), Otur, Pune, Maharashtra, India.
 
 ## 3. Technical Architecture & Data Flow
 
@@ -27,11 +29,11 @@ The core intention is to create an app that feels **dead simple** on the surface
 
 ### B. Backend Flow (Supabase)
 1. **Authentication:** 
-   - OTP based phone login (highly preferred in Indian markets) or simple Email/Password.
+   - OTP based phone login (highly preferred in Indian markets) via Firebase Auth → Supabase session bridge.
    - Row Level Security (RLS) ensuring that a salon owner only sees their own data.
 2. **Database Schema (Detailed):**
    - The entire database schema, including tables for salons, staff, customers, services, and transactions, is documented and maintained in the root design file. 
-   - **Important:** Please always refer to `@[SalonOS/docs/SalonOS.md]` for the exact Supabase schema and database relations before making database changes.
+   - Refer to `docs/schema.md` for the exact Supabase schema and database relations before making database changes.
 
 ### C. The "Dead Simple" Interaction Loop
 1. **Home/Dashboard:** An immediate at-a-glance view of "Today's Earnings", "Active Staff", and a giant, satisfying "New Walk-in" button.
