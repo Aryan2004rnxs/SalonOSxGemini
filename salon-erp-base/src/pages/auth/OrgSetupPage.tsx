@@ -519,7 +519,7 @@ export default function OrgSetupPage() {
               {(step === 'success' || step === 'invite_success') ? <CheckCircle2 size={32} /> : <Sparkles size={32} />}
             </div>
             <h1 className="auth-title">
-              {step === 'choice' && 'Welcome to SalonOS'}
+              {step === 'choice' && 'Welcome to Hivance'}
               {step === 'invite_code' && 'Join a Salon'}
               {step === 'invite_success' && "You're In!"}
               {step === 'shop_count' && 'How many shops do you run?'}

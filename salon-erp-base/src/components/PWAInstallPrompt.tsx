@@ -105,9 +105,9 @@ export default function PWAInstallPrompt() {
         
         {/* Header */}
         <div className="pwa-prompt-header">
-          <img src="/pwa-192x192.png" alt="SalonOS Icon" className="pwa-prompt-icon" />
+          <img src="/pwa-192x192.png" alt="Hivance Icon" className="pwa-prompt-icon" />
           <div className="pwa-prompt-title-container">
-            <span className="pwa-prompt-appname">SalonOS</span>
+            <span className="pwa-prompt-appname">Hivance</span>
             <span className="pwa-prompt-tagline">Salon Management</span>
           </div>
           <button className="pwa-prompt-close-btn" onClick={handleDismiss} aria-label="Close prompt">
@@ -118,9 +118,9 @@ export default function PWAInstallPrompt() {
         {/* Body Content */}
         <div className="pwa-prompt-body">
           {platform === 'android' ? (
-            <p>Install SalonOS on your home screen for quick offline access, push notifications, and a full-screen experience.</p>
+            <p>Install Hivance on your home screen for quick offline access, push notifications, and a full-screen experience.</p>
           ) : (
-            <p>Install SalonOS on your iPhone/iPad for quick access, offline reliability, and a native app experience.</p>
+            <p>Install Hivance on your iPhone/iPad for quick access, offline reliability, and a native app experience.</p>
           )}
         </div>
 

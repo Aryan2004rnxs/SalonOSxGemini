@@ -1,0 +1,14 @@
+{
+  "name": "hivance-landing",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "npx @tailwindcss/cli -i ./input.css -o ./style.css --minify",
+    "dev": "npx http-server -p 8085",
+    "watch": "npx @tailwindcss/cli -i ./input.css -o ./style.css --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.2",
+    "tailwindcss": "^4.3.2"
+  }
+}

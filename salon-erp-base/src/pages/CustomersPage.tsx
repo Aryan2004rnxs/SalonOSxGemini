@@ -1456,7 +1456,7 @@ export default function CustomersPage() {
                         Automated Send
                       </div>
                       <div className="channel-desc">
-                        System automatically delivers the campaign messages in the background directly via SalonOS automated WhatsApp/SMS gateway.
+                        System automatically delivers the campaign messages in the background directly via Hivance automated WhatsApp/SMS gateway.
                       </div>
                       <span className="channel-badge" style={{ background: 'rgba(139, 92, 246, 0.1)', color: '#8b5cf6' }}>
                         Uses {selectedTargetIds.length} Credits (1 / msg)
@@ -1522,7 +1522,7 @@ export default function CustomersPage() {
                     <span>🛡️</span> Spam Protection Sandbox Simulator
                   </h4>
                   <p style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', margin: '0 0 1rem 0', lineHeight: 1.4 }}>
-                    Test SalonOS frequency cap constraints instantly. Click an option below to seed mock campaign dispatches into the active session's local logs.
+                    Test Hivance frequency cap constraints instantly. Click an option below to seed mock campaign dispatches into the active session's local logs.
                   </p>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
                     <button

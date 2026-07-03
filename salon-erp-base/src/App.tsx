@@ -1,5 +1,5 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { Scissors } from 'lucide-react';
+import { Hexagon } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
 import LoginPage from './pages/auth/LoginPage';
 import NamePage from './pages/auth/NamePage';
@@ -8,11 +8,7 @@ import WorkspaceSelectorPage from './pages/auth/WorkspaceSelectorPage';
 import Dashboard from './pages/Dashboard';
 import NewWalkInPage from './pages/NewWalkInPage';
 import AIPage from './pages/AIPage';
-import PricingPage from './pages/public/PricingPage';
-import TermsPage from './pages/public/TermsPage';
-import PrivacyPage from './pages/public/PrivacyPage';
-import RefundsPage from './pages/public/RefundsPage';
-import ContactPage from './pages/public/ContactPage';
+import ExternalRedirect from './pages/public/ExternalRedirect';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
 import './App.css';
 
@@ -22,7 +18,7 @@ function LoadingScreen() {
   return (
     <div className="auth-loading">
       <div className="auth-loading-pulse">
-        <Scissors size={24} />
+        <Hexagon size={24} />
       </div>
     </div>
   );
@@ -42,12 +38,12 @@ export default function App() {
   return (
     <>
       <Routes>
-        {/* Public pages — accessible without authentication */}
-        <Route path="/pricing" element={<PricingPage />} />
-        <Route path="/terms" element={<TermsPage />} />
-        <Route path="/privacy" element={<PrivacyPage />} />
-        <Route path="/refunds" element={<RefundsPage />} />
-        <Route path="/contact" element={<ContactPage />} />
+        {/* Public pages — redirect to hivance.app landing site */}
+        <Route path="/pricing" element={<ExternalRedirect />} />
+        <Route path="/terms" element={<ExternalRedirect />} />
+        <Route path="/privacy" element={<ExternalRedirect />} />
+        <Route path="/refunds" element={<ExternalRedirect />} />
+        <Route path="/contact" element={<ExternalRedirect />} />
 
         {workspaceState === 'no_session' && (
           <>

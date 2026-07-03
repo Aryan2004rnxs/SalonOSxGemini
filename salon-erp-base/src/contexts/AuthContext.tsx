@@ -50,7 +50,7 @@ interface AuthContextType extends AuthState {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const WORKSPACE_CACHE_KEY = 'salonos-workspace-cache';
+const WORKSPACE_CACHE_KEY = 'hivance-workspace-cache';
 
 function getCachedWorkspace(): { workspace: WorkspaceInfo; workspaceState: 'ready' } | null {
   try {

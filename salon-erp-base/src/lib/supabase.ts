@@ -10,7 +10,7 @@ if (!supabaseUrl || !supabaseKey) {
 export const supabase = createClient(supabaseUrl, supabaseKey, {
   auth: {
     persistSession: true,
-    storageKey: 'salonos-auth',
+    storageKey: 'hivance-auth',
     autoRefreshToken: false, // FIX: Let your custom Firebase interval handle token refreshing
     detectSessionInUrl: true,
   },

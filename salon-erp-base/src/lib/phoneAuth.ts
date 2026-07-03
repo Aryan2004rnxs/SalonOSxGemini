@@ -9,7 +9,7 @@ const REFRESH_URL = import.meta.env.VITE_AUTH_REFRESH_URL;
 let confirmationResult: ConfirmationResult | null = null;
 let recaptchaVerifier: RecaptchaVerifier | null = null;
 
-const TOKEN_EXPIRY_KEY = 'salonos-token-expires';
+const TOKEN_EXPIRY_KEY = 'hivance-token-expires';
 const REFRESH_BUFFER_MS = 30 * 60 * 1000; // 30 minutes buffer (for 48h token)
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let foregroundInterval: ReturnType<typeof setInterval> | null = null;

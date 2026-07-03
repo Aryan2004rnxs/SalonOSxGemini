@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+@theme {
+  --color-amber-600: #D97706;
+  --color-amber-50: #FFFBEB;
+  --color-amber-100: #FEF3C7;
+  --color-charcoal: #111827;
+  --color-warm-gray: #78716C;
+  --color-surface: #FAFAF9;
+  --color-border: #E7E5E4;
+  --color-border-dark: #D6D3D1;
+
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  --radius-card: 16px;
+  --radius-btn: 10px;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.badge-coming-soon {
+  background: linear-gradient(135deg, #D97706 0%, #B45309 100%);
+  color: white;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 4px;
+  display: inline-block;
+}
+
+.pricing-card-highlight {
+  box-shadow: 0 0 0 2px #111827, 0 8px 32px rgba(17, 24, 39, 0.12);
+}
+
+.feature-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.hero-visual {
+  background: linear-gradient(145deg, #FAFAF9 0%, #F5F5F4 100%);
+  border: 1px solid #E7E5E4;
+  border-radius: 20px;
+  padding: 2rem;
+  position: relative;
+  overflow: hidden;
+}
+
+.hero-visual::before {
+  content: '';
+  position: absolute;
+  top: -50%;
+  right: -50%;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle, rgba(217, 119, 6, 0.04) 0%, transparent 70%);
+  pointer-events: none;
+}
+
+.stat-card {
+  background: white;
+  border: 1px solid #E7E5E4;
+  border-radius: 12px;
+  padding: 1rem 1.25rem;
+}
+
+.cta-glow {
+  box-shadow: 0 4px 14px rgba(17, 24, 39, 0.15);
+}
+
+.lang-toggle {
+  border: 1px solid #E7E5E4;
+  border-radius: 100px;
+  padding: 3px;
+  background: #FAFAF9;
+}
+
+.lang-toggle button {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 100px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.lang-toggle button.active {
+  background: white;
+  color: #111827;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+}
+
+.lang-toggle button:not(.active) {
+  color: #78716C;
+}

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Scissors, ArrowRight, ArrowLeft, Loader2, ShieldCheck, Smartphone } from 'lucide-react';
+import { Hexagon, ArrowRight, ArrowLeft, Loader2, ShieldCheck, Smartphone } from 'lucide-react';
 import { sendOtp, verifyOtpAndLogin, initRecaptcha } from '../../lib/phoneAuth';
 import './auth.css';
 
@@ -198,9 +198,9 @@ export default function LoginPage() {
         {/* Logo */}
         <div className="auth-logo">
           <div className="auth-logo-icon">
-            <Scissors size={32} />
+            <Hexagon size={32} />
           </div>
-          <h1 className="auth-title">SalonOS</h1>
+          <h1 className="auth-title">Hivance</h1>
           <p className="auth-subtitle">
             {step === 'phone' && 'Sign in with your phone number'}
             {step === 'otp' && 'Enter the code we sent you'}

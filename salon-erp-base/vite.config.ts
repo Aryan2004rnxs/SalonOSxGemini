@@ -44,9 +44,9 @@ export default defineConfig({
         ],
       },
       manifest: {
-        name: 'SalonOS',
-        short_name: 'SalonOS',
-        description: 'Premium simple management for Indian Salons',
+        name: 'Hivance',
+        short_name: 'Hivance',
+        description: 'Premium salon management for Indian salons',
         theme_color: '#111111',
         background_color: '#111111',
         display: 'standalone',

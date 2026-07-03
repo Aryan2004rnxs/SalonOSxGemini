@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Scissors, Users, IndianRupee, ChevronRight, Settings, Plus, Building2, User, BarChart2, Bell, Sparkles } from 'lucide-react';
+import { Hexagon, Users, IndianRupee, ChevronRight, Settings, Plus, Building2, User, BarChart2, Bell, Sparkles } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import StaffPage from './StaffPage';
@@ -186,15 +186,15 @@ export default function Dashboard() {
     <div className="app-container">
       <header className="header">
         <div className="header-title">
-          <Scissors className="text-gradient" size={24} />
-          <h1 className="h2 text-gradient" style={{ margin: 0 }}>SalonOS</h1>
+          <Hexagon className="text-gradient" size={24} />
+          <h1 className="h2 text-gradient" style={{ margin: 0 }}>Hivance</h1>
         </div>
         <div className="header-actions">
           {isOwnerOrManager && (
             <button
               className="theme-toggle ai-header-btn"
               onClick={() => navigate('/ai')}
-              aria-label="SalonOS AI"
+              aria-label="Hivance AI"
               style={{ position: 'relative' }}
             >
               <Sparkles size={18} />

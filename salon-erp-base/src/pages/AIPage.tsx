@@ -26,7 +26,7 @@ export default function AIPage() {
   const [messages, setMessages] = useState<Message[]>([
     {
       sender: 'assistant',
-      text: `### Welcome to **SalonOS AI Copilot** ⚡\n\nI have securely synchronized with your workspace metrics. Click a quick suggestion below or ask me anything about your business performance, marketing, or staffing!`,
+      text: `### Welcome to **Hivance AI Copilot** ⚡\n\nI have securely synchronized with your workspace metrics. Click a quick suggestion below or ask me anything about your business performance, marketing, or staffing!`,
       timestamp: new Date(),
     },
   ]);
@@ -41,7 +41,7 @@ export default function AIPage() {
 
   // Loading sequence steps
   const loadingSteps = useMemo(() => [
-    'Initializing SalonOS Neural Engine...',
+    'Initializing Hivance Neural Engine...',
     'Synchronizing branch ledger & transaction audits...',
     'Synthesizing customer profile segments & service metrics...',
     'Calibrating predictive AI optimization models...',

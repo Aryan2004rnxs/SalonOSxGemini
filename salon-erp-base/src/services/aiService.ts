@@ -98,7 +98,7 @@ To boost revenue by 15-20% this weekend, implement these tactics:
   }
 
   // General Chat Fallback
-  return `### Hello! I am your **SalonOS AI Copilot** ⚡
+  return `### Hello! I am your **Hivance AI Copilot** ⚡
 
 I am connected to the secure GCP backend for your organization (**${org}**). I can analyze your metrics, suggest campaigns, and provide operational assistance.
 

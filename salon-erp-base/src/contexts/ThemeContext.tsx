@@ -10,7 +10,7 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
-const STORAGE_KEY = 'salonos-theme';
+const STORAGE_KEY = 'hivance-theme';
 
 function getInitialTheme(): Theme {
   try {

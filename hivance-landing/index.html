@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <title>Hivance — Salon Management Software for Indian Salons</title>
+  <meta name="description" content="Hivance helps Indian salon owners manage walk-ins, track staff commissions, bill customers, and run their business from one simple app. Start free.">
+  <meta name="keywords" content="salon management software india, salon billing app, staff commission tracker, salon appointment booking, salon owner app">
+  <link rel="canonical" href="https://hivance.app" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="bg-white font-sans text-charcoal antialiased">
+
+  <!-- Header -->
+  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-border w-full">
+    <div class="max-w-6xl mx-auto px-5 py-3.5 flex justify-between items-center">
+      <a href="/" class="flex items-center gap-2">
+        <div class="w-5 h-5 bg-charcoal rounded-md flex items-center justify-center">
+          <span class="text-white text-xs font-extrabold">H</span>
+        </div>
+        <span class="text-lg font-extrabold tracking-tight">Hivance</span>
+      </a>
+
+      <nav class="hidden md:flex items-center gap-6">
+        <a href="#features" class="text-sm font-medium text-warm-gray hover:text-charcoal transition-colors" data-translate="nav-features">Features</a>
+        <a href="#pricing" class="text-sm font-medium text-warm-gray hover:text-charcoal transition-colors" data-translate="nav-pricing">Pricing</a>
+        <a href="/contact" class="text-sm font-medium text-warm-gray hover:text-charcoal transition-colors">Contact</a>
+
+        <div class="lang-toggle" id="language-switcher">
+          <button class="active" id="btn-lang-en">EN</button>
+          <button id="btn-lang-hi">हिंदी</button>
+        </div>
+
+        <a href="https://hub.hivance.app/login" class="text-sm font-semibold text-warm-gray hover:text-charcoal transition-colors" data-translate="nav-login">Login</a>
+        <a href="https://hub.hivance.app" class="px-4 py-2 text-sm font-bold bg-charcoal text-white rounded-btn hover:bg-neutral-800 transition cta-glow" data-translate="nav-cta">Start Free Trial</a>
+      </nav>
+
+      <!-- Mobile -->
+      <div class="flex items-center gap-3 md:hidden">
+        <a href="https://hub.hivance.app" class="px-3 py-1.5 text-xs font-bold bg-charcoal text-white rounded-md" data-translate="nav-cta">Start Free</a>
+        <button id="btn-mobile-toggle" class="p-1" aria-label="Menu">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Menu -->
+  <div id="mobile-menu" class="fixed inset-0 z-50 bg-white flex flex-col p-6 transform translate-x-full transition-transform duration-300 ease-in-out md:hidden">
+    <div class="flex justify-between items-center mb-10">
+      <span class="text-lg font-extrabold">Hivance</span>
+      <button id="btn-mobile-close" class="p-1" aria-label="Close">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <nav class="flex flex-col gap-5 text-lg font-semibold">
+      <a href="#features" class="text-warm-gray hover:text-charcoal" data-translate="nav-features" id="mobile-nav-features">Features</a>
+      <a href="#pricing" class="text-warm-gray hover:text-charcoal" data-translate="nav-pricing" id="mobile-nav-pricing">Pricing</a>
+      <a href="/contact" class="text-warm-gray hover:text-charcoal">Contact</a>
+      <div class="lang-toggle w-fit mt-2" id="language-switcher-mobile">
+        <button class="active" id="btn-lang-en-mob">EN</button>
+        <button id="btn-lang-hi-mob">हिंदी</button>
+      </div>
+    </nav>
+    <div class="mt-auto flex flex-col gap-3">
+      <a href="https://hub.hivance.app/login" class="text-center py-3 font-bold border border-charcoal rounded-btn" data-translate="nav-login">Login</a>
+      <a href="https://hub.hivance.app" class="text-center py-3 font-bold bg-charcoal text-white rounded-btn" data-translate="nav-cta">Start Free Trial</a>
+    </div>
+  </div>
+
+  <main class="w-full">
+
+    <!-- Hero -->
+    <section class="py-16 md:py-24 max-w-6xl mx-auto px-5">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">
+
+        <div class="flex flex-col items-center lg:items-start text-center lg:text-left">
+          <p class="text-sm font-semibold text-amber-600 mb-4" data-translate="hero-label">Built for Indian salon owners</p>
+          <h1 class="text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.1] text-charcoal mb-5" data-translate="hero-headline">
+            Run your salon like a <span class="text-amber-600">business</span>, not a notebook.
+          </h1>
+          <p class="text-base text-warm-gray leading-relaxed mb-8 max-w-md" data-translate="hero-subhead">
+            Walk-ins, billing, staff commissions, customer history — all managed from one app. Works offline. No training needed. Made for how Indian salons actually work.
+          </p>
+          <div class="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
+            <a href="https://hub.hivance.app" class="w-full sm:w-auto px-6 py-3.5 font-bold bg-charcoal text-white rounded-btn hover:bg-neutral-800 transition cta-glow text-center" data-translate="hero-cta">Start 21-Day Free Trial</a>
+            <span class="text-xs text-warm-gray" data-translate="hero-cta-sub">No card required. Setup in 2 minutes.</span>
+          </div>
+        </div>
+
+        <!-- Hero Visual -->
+        <div class="hero-visual">
+          <div class="flex flex-col gap-3">
+            <div class="stat-card">
+              <p class="text-xs font-semibold text-warm-gray mb-1" data-translate="hero-stat-1-label">Today's Revenue</p>
+              <p class="text-2xl font-extrabold">₹14,240</p>
+              <p class="text-xs text-warm-gray mt-0.5" data-translate="hero-stat-1-sub">12 walk-ins · 3 appointments</p>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div class="stat-card">
+                <p class="text-xs font-semibold text-warm-gray mb-1" data-translate="hero-stat-2-label">Active Staff</p>
+                <p class="text-xl font-extrabold">4/5</p>
+              </div>
+              <div class="stat-card">
+                <p class="text-xs font-semibold text-warm-gray mb-1" data-translate="hero-stat-3-label">Commissions Due</p>
+                <p class="text-xl font-extrabold">₹3,420</p>
+              </div>
+            </div>
+            <div class="stat-card flex items-center justify-between">
+              <div>
+                <p class="text-xs font-semibold text-warm-gray" data-translate="hero-stat-4-label">Last Walk-in</p>
+                <p class="text-sm font-bold mt-0.5">Priya S. — Hair Spa + Blow Dry</p>
+              </div>
+              <span class="text-xs font-bold text-amber-600 bg-amber-50 px-2 py-1 rounded" data-translate="hero-stat-4-badge">₹1,200</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- Trust Bar -->
+    <section class="w-full py-5 border-y border-border bg-surface">
+      <div class="max-w-6xl mx-auto px-5 flex flex-wrap justify-center gap-x-8 gap-y-2 text-xs font-semibold text-warm-gray">
+        <span data-translate="trust-1">✓ Works offline on any phone</span>
+        <span data-translate="trust-2">✓ 21-day free trial</span>
+        <span data-translate="trust-3">✓ Starts at ₹249/month</span>
+        <span class="hidden sm:inline" data-translate="trust-4">✓ No training needed</span>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section class="py-16 md:py-24 max-w-6xl mx-auto px-5" id="features">
+      <div class="text-center max-w-xl mx-auto mb-14">
+        <h2 class="text-3xl md:text-4xl font-extrabold tracking-tight mb-4" data-translate="feat-title">Everything your salon needs. Nothing it doesn't.</h2>
+        <p class="text-base text-warm-gray" data-translate="feat-sub">Replace your diary, calculator, and ledger with one app that handles it all.</p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+
+        <!-- Feature 1: Walk-in & Billing -->
+        <div class="border border-border rounded-card p-6 bg-white hover:border-charcoal/20 transition-colors">
+          <div class="feature-icon bg-charcoal/5 mb-4">
+            <svg class="w-5 h-5 text-charcoal" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z"/></svg>
+          </div>
+          <h3 class="text-lg font-bold mb-2" data-translate="f1-title">Walk-in & Billing</h3>
+          <p class="text-sm text-warm-gray leading-relaxed" data-translate="f1-desc">Customer walks in → select services → assign staff → bill generated. 3 taps. Commission auto-calculated. Receipt ready to share.</p>
+        </div>
+
+        <!-- Feature 2: Staff & Commissions -->
+        <div class="border border-border rounded-card p-6 bg-white hover:border-charcoal/20 transition-colors">
+          <div class="feature-icon bg-charcoal/5 mb-4">
+            <svg class="w-5 h-5 text-charcoal" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+          </div>
+          <h3 class="text-lg font-bold mb-2" data-translate="f2-title">Staff & Commissions</h3>
+          <p class="text-sm text-warm-gray leading-relaxed" data-translate="f2-desc">Add unlimited staff. Set commission per service or fixed salary. Daily payouts calculated automatically. No more end-of-month headaches.</p>
+        </div>
+
+        <!-- Feature 3: Customer Records -->
+        <div class="border border-border rounded-card p-6 bg-white hover:border-charcoal/20 transition-colors">
+          <div class="feature-icon bg-charcoal/5 mb-4">
+            <svg class="w-5 h-5 text-charcoal" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+          </div>
+          <h3 class="text-lg font-bold mb-2" data-translate="f3-title">Customer History</h3>
+          <p class="text-sm text-warm-gray leading-relaxed" data-translate="f3-desc">Every customer's visit history, preferences, and spending saved automatically. Know their favourite services before they walk in.</p>
+        </div>
+
+        <!-- Feature 4: Revenue Dashboard -->
+        <div class="border border-border rounded-card p-6 bg-white hover:border-charcoal/20 transition-colors">
+          <div class="feature-icon bg-charcoal/5 mb-4">
+            <svg class="w-5 h-5 text-charcoal" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+          </div>
+          <h3 class="text-lg font-bold mb-2" data-translate="f4-title">Revenue Dashboard</h3>
+          <p class="text-sm text-warm-gray leading-relaxed" data-translate="f4-desc">See today's earnings, weekly trends, and monthly revenue at a glance. Know exactly how your salon is performing — no guesswork.</p>
+        </div>
+
+        <!-- Feature 5: WhatsApp (Coming Soon) -->
+        <div class="border border-border rounded-card p-6 bg-white relative">
+          <span class="badge-coming-soon absolute top-4 right-4" data-translate="badge-soon">Coming Soon</span>
+          <div class="feature-icon bg-amber-50 mb-4">
+            <svg class="w-5 h-5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+          </div>
+          <h3 class="text-lg font-bold mb-2" data-translate="f5-title">WhatsApp Automation</h3>
+          <p class="text-sm text-warm-gray leading-relaxed" data-translate="f5-desc">Send appointment reminders, digital bills, and festive offers directly on WhatsApp. Automated marketing that speaks your customers' language.</p>
+        </div>
+
+        <!-- Feature 6: AI Assistant (Coming Soon) -->
+        <div class="border border-border rounded-card p-6 bg-white relative">
+          <span class="badge-coming-soon absolute top-4 right-4" data-translate="badge-soon">Coming Soon</span>
+          <div class="feature-icon bg-amber-50 mb-4">
+            <svg class="w-5 h-5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
+          </div>
+          <h3 class="text-lg font-bold mb-2" data-translate="f6-title">AI Business Assistant</h3>
+          <p class="text-sm text-warm-gray leading-relaxed" data-translate="f6-desc">Ask questions about your business in plain language. Get insights on slow days, top services, and staff performance. Like having a business partner.</p>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- Pricing -->
+    <section class="py-16 md:py-24 max-w-6xl mx-auto px-5" id="pricing">
+      <div class="text-center max-w-xl mx-auto mb-12">
+        <h2 class="text-3xl md:text-4xl font-extrabold tracking-tight mb-4" data-translate="price-title">Pricing that makes sense for salons</h2>
+        <p class="text-base text-warm-gray" data-translate="price-sub">No per-staff charges. No hidden fees. Longer plans cost less.</p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-5 max-w-4xl mx-auto">
+
+        <!-- Monthly -->
+        <div class="border border-border rounded-card p-6 bg-white text-center">
+          <p class="text-sm font-bold text-warm-gray mb-1" data-translate="plan-1-name">Monthly</p>
+          <p class="text-3xl font-extrabold mb-1">₹349<span class="text-sm font-medium text-warm-gray">/mo</span></p>
+          <p class="text-xs text-warm-gray mb-5" data-translate="plan-1-billing">Billed monthly</p>
+          <a href="https://hub.hivance.app" class="block w-full py-2.5 font-bold border border-charcoal rounded-btn text-center text-sm hover:bg-charcoal hover:text-white transition" data-translate="plan-cta">Start Free Trial</a>
+        </div>
+
+        <!-- Quarterly (Popular) -->
+        <div class="border-2 border-charcoal rounded-card p-6 bg-white text-center relative pricing-card-highlight">
+          <span class="absolute -top-3 left-1/2 -translate-x-1/2 bg-charcoal text-white text-[0.6rem] font-extrabold uppercase tracking-wider px-3 py-1 rounded" data-translate="plan-popular">Best Value</span>
+          <p class="text-sm font-bold text-warm-gray mb-1" data-translate="plan-2-name">Quarterly</p>
+          <p class="text-3xl font-extrabold mb-1">₹299<span class="text-sm font-medium text-warm-gray">/mo</span></p>
+          <p class="text-xs text-warm-gray mb-1" data-translate="plan-2-billing">Billed as ₹897 every 3 months</p>
+          <p class="text-xs font-semibold text-amber-600 mb-5" data-translate="plan-2-save">Save ₹150 per quarter</p>
+          <a href="https://hub.hivance.app" class="block w-full py-2.5 font-bold bg-charcoal text-white rounded-btn text-sm hover:bg-neutral-800 transition cta-glow" data-translate="plan-cta">Start Free Trial</a>
+        </div>
+
+        <!-- Half-Yearly -->
+        <div class="border border-border rounded-card p-6 bg-white text-center">
+          <p class="text-sm font-bold text-warm-gray mb-1" data-translate="plan-3-name">Half-Yearly</p>
+          <p class="text-3xl font-extrabold mb-1">₹249<span class="text-sm font-medium text-warm-gray">/mo</span></p>
+          <p class="text-xs text-warm-gray mb-1" data-translate="plan-3-billing">Billed as ₹1,494 every 6 months</p>
+          <p class="text-xs font-semibold text-amber-600 mb-5" data-translate="plan-3-save">Save ₹600 per half-year</p>
+          <a href="https://hub.hivance.app" class="block w-full py-2.5 font-bold border border-charcoal rounded-btn text-center text-sm hover:bg-charcoal hover:text-white transition" data-translate="plan-cta">Start Free Trial</a>
+        </div>
+
+      </div>
+
+      <!-- What's included -->
+      <div class="max-w-2xl mx-auto mt-10 text-center">
+        <p class="text-sm font-bold mb-4" data-translate="plan-includes-title">Every plan includes:</p>
+        <div class="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-warm-gray">
+          <span data-translate="plan-inc-1">✓ Unlimited staff</span>
+          <span data-translate="plan-inc-2">✓ Unlimited services</span>
+          <span data-translate="plan-inc-3">✓ Customer database</span>
+          <span data-translate="plan-inc-4">✓ Revenue dashboard</span>
+          <span data-translate="plan-inc-5">✓ Multi-branch support</span>
+          <span data-translate="plan-inc-6">✓ Offline-first PWA</span>
+        </div>
+        <p class="text-xs text-warm-gray mt-4" data-translate="plan-gst">All prices exclusive of 18% GST. 21-day free trial. Cancel anytime.</p>
+      </div>
+    </section>
+
+    <!-- Final CTA -->
+    <section class="py-16 md:py-20 bg-charcoal text-white">
+      <div class="max-w-3xl mx-auto px-5 text-center">
+        <h2 class="text-3xl md:text-4xl font-extrabold tracking-tight mb-4" data-translate="cta-title">Your salon deserves better than a paper diary.</h2>
+        <p class="text-base text-neutral-400 mb-8 max-w-lg mx-auto" data-translate="cta-sub">Join salon owners across India who switched to Hivance. Free for 21 days — set up in 2 minutes from your phone.</p>
+        <a href="https://hub.hivance.app" class="inline-flex px-8 py-4 font-bold bg-white text-charcoal rounded-btn hover:bg-neutral-100 transition text-base" data-translate="cta-btn">Start Your Free Trial</a>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="border-t border-border w-full bg-white">
+    <div class="max-w-6xl mx-auto px-5 py-12">
+      <div class="flex flex-col lg:flex-row justify-between gap-10 mb-10">
+
+        <div class="max-w-xs">
+          <div class="flex items-center gap-2 mb-3">
+            <div class="w-5 h-5 bg-charcoal rounded-md flex items-center justify-center">
+              <span class="text-white text-xs font-extrabold">H</span>
+            </div>
+            <span class="text-lg font-extrabold">Hivance</span>
+          </div>
+          <p class="text-xs text-warm-gray leading-relaxed" data-translate="ft-tagline">Salon management software that works the way Indian salons do. Simple billing, staff tracking, and customer management — all from your phone.</p>
+        </div>
+
+        <div class="flex flex-wrap gap-x-14 gap-y-6">
+          <div>
+            <h4 class="text-xs font-bold uppercase tracking-wider mb-3" data-translate="ft-col-1">Product</h4>
+            <ul class="flex flex-col gap-2 text-xs text-warm-gray">
+              <li><a href="#features" class="hover:text-charcoal transition-colors" data-translate="nav-features">Features</a></li>
+              <li><a href="/pricing" class="hover:text-charcoal transition-colors" data-translate="nav-pricing">Pricing</a></li>
+              <li><a href="https://hub.hivance.app" class="hover:text-charcoal transition-colors" data-translate="ft-launch">Open App</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4 class="text-xs font-bold uppercase tracking-wider mb-3" data-translate="ft-col-2">Legal</h4>
+            <ul class="flex flex-col gap-2 text-xs text-warm-gray">
+              <li><a href="/privacy" class="hover:text-charcoal transition-colors">Privacy Policy</a></li>
+              <li><a href="/terms" class="hover:text-charcoal transition-colors">Terms & Conditions</a></li>
+              <li><a href="/refunds" class="hover:text-charcoal transition-colors">Refund Policy</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4 class="text-xs font-bold uppercase tracking-wider mb-3" data-translate="ft-col-3">Support</h4>
+            <ul class="flex flex-col gap-2 text-xs text-warm-gray">
+              <li><a href="/contact" class="hover:text-charcoal transition-colors">Contact Us</a></li>
+              <li><a href="mailto:support@hivance.app" class="hover:text-charcoal transition-colors">support@hivance.app</a></li>
+            </ul>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="border-t border-border pt-6 flex flex-col sm:flex-row justify-between items-center text-xs text-warm-gray gap-3">
+        <span>&copy; 2026 Hivance. Operated by Shantanu Awate, Pune, India.</span>
+        <div class="flex gap-4">
+          <a href="/privacy" class="hover:text-charcoal transition-colors">Privacy</a>
+          <a href="/terms" class="hover:text-charcoal transition-colors">Terms</a>
+          <a href="/refunds" class="hover:text-charcoal transition-colors">Refunds</a>
+          <a href="/contact" class="hover:text-charcoal transition-colors">Contact</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="main.js"></script>
+</body>
+</html>
