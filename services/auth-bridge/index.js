@@ -11,7 +11,9 @@ const ALLOWED_ORIGINS = [
   'http://localhost:4173',
   'https://salonos.alterget.com',
   'https://salonos-500214.web.app',
-  'https://salonos-500214.firebaseapp.com'
+  'https://salonos-500214.firebaseapp.com',
+  'https://www.hub.hivance.app',
+  'https://hub.hivance.app'
 ];
 
 // FIXED: Added defensive .trim() to catch hidden carriage returns/newlines from Secret Manager
