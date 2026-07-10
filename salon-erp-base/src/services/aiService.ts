@@ -1,112 +1,99 @@
-export interface AICopilotContext {
-  orgName?: string;
-  branchName?: string;
-  role?: string;
-  todaysRevenue?: number;
-  todaysWalkins?: number;
-  staffCount?: number;
-  draftsCount?: number;
+// Client for the Hivance AI orchestrator (gemini-orchestrator on Cloud Run).
+//
+// Every request carries the current *Supabase* access token as a Bearer
+// credential. The backend runs all of its data-tool queries under that same
+// token, so Postgres RLS scopes what the AI can see to exactly what the
+// signed-in user may see — never more. No API keys live in the client bundle.
+
+import { supabase } from '../lib/supabase';
+import type {
+  ChatMessage,
+  ChatResponseDTO,
+  ChatThread,
+  SessionDetailDTO,
+  SessionMessageDTO,
+  SessionSummaryDTO,
+} from '../components/chat/types';
+
+const RAW_BASE = import.meta.env.VITE_ORCHESTRATOR_URL as string | undefined;
+
+export type AIErrorCode = 'NOT_CONFIGURED' | 'NOT_AUTHENTICATED' | 'REQUEST_FAILED';
+
+export class AIServiceError extends Error {
+  readonly code: AIErrorCode;
+  constructor(message: string, code: AIErrorCode) {
+    super(message);
+    this.name = 'AIServiceError';
+    this.code = code;
+  }
 }
 
-/**
- * Sends a prompt to the GCP backend AI copilot endpoint.
- * Fallback to a high-fidelity local response generation engine if the backend is not yet deployed or reachable.
- */
-export async function getAICopilotResponse(
-  message: string,
-  context: AICopilotContext
-): Promise<string> {
-  const cleanMsg = message.trim().toLowerCase();
-
-  // 1. Backend Integration Endpoint
-  // In production/deployment, the frontend will talk directly to the GCP backend layer.
-  // No API keys are used or stored in the frontend.
-  try {
-    const response = await fetch('/api/ai/copilot', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ message, context }),
-    });
-
-    if (response.ok) {
-      const data = await response.json();
-      if (data.reply) return data.reply;
-    }
-  } catch (err) {
-    // Silent fail for backend call — fall back to secure local simulation engine
-    console.warn('GCP backend endpoint not available yet. Using local simulation engine.', err);
+function baseUrl(): string {
+  if (!RAW_BASE) {
+    throw new AIServiceError(
+      'AI backend is not configured (VITE_ORCHESTRATOR_URL missing).',
+      'NOT_CONFIGURED',
+    );
   }
+  return RAW_BASE.replace(/\/+$/, '');
+}
 
-  // Simulate a network roundtrip delay (e.g., 1.5 seconds) for realism
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-
-  // 2. High-Fidelity Local Simulation Engine
-  // Analyzes the prompt and dynamically constructs rich, helpful answers using the salon's current context parameters.
-  const org = context.orgName || 'your Salon';
-  const branch = context.branchName || 'main branch';
-  const revenue = context.todaysRevenue ?? 0;
-  const walkins = context.todaysWalkins ?? 0;
-  const staff = context.staffCount ?? 3;
-  const drafts = context.draftsCount ?? 0;
-
-  // Preset Option 1: Performance Analysis
-  if (cleanMsg.includes('performance') || cleanMsg.includes('analyze') || cleanMsg.includes('today')) {
-    return `### 📊 Performance Analysis for **${org}** (${branch})
-
-Here is the calculated operational summary for today:
-* **Today's Revenue:** ₹${revenue.toLocaleString('en-IN')}
-* **Completed Walk-ins:** ${walkins} clients styled
-* **Active Staff on Duty:** ${staff} stylists
-* **Pending Check-ins (Drafts):** ${drafts} drafts in queue
-
-**Key Insights:**
-1. **Average Order Value (AOV):** ₹${walkins > 0 ? Math.round(revenue / walkins) : 0} per client.
-2. **Staff Productivity:** Steady load. Active queue has ${drafts} clients awaiting checkout. Ensure client checkout is completed promptly to capture revenue.
-3. **Optimizations:** Historically, your salon sees a 35% spike in visits on weekends. I recommend adding a floating shift for *Hair Spa* and *Facials* to reduce wait times.`;
+async function authHeaders(): Promise<Record<string, string>> {
+  // Read the token fresh from the client: AuthContext.session can be null right
+  // after a cache-hydrated boot, but the Supabase client always holds the live
+  // session (and its token already carries org_id/branch_id/role claims).
+  const { data: { session } } = await supabase.auth.getSession();
+  const token = session?.access_token;
+  if (!token) {
+    throw new AIServiceError('Your session has expired. Please sign in again.', 'NOT_AUTHENTICATED');
   }
+  return { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+}
 
-  // Preset Option 2: Recall / SMS Campaign Draft
-  if (cleanMsg.includes('recall') || cleanMsg.includes('sms') || cleanMsg.includes('draft') || cleanMsg.includes('campaign') || cleanMsg.includes('message')) {
-    return `### 💬 Client Recall SMS Templates
-
-Based on your current retention metrics, here are two custom SMS campaigns targeting clients who haven't visited in the last 45 days:
-
-#### Option 1: Premium Experience Upsell (Recommended)
-> *"Hi [Client Name], we miss pampering you at **${org}**! Book your next hair service this week and get a complimentary Deep Conditioning Hair Mask (worth ₹450). Book here: [Link] - Team ${org}"*
-
-#### Option 2: Simple Retention Discount
-> *"Hey [Client Name], it's been a while! Treat yourself to a fresh look. Get flat 15% off any service at our **${branch}** branch from Tue-Thu. Book now: [Link] - ${org}"*
-
-*Tip: Sending these messages via WhatsApp/SMS usually increases bookings by 12% over 7 days. I suggest prioritizing customers with the \`High-Spender\` tag.*`;
+async function request<T>(path: string, init: RequestInit): Promise<T> {
+  const headers = { ...(init.headers as Record<string, string> | undefined), ...(await authHeaders()) };
+  const res = await fetch(`${baseUrl()}${path}`, { ...init, headers });
+  if (!res.ok) {
+    throw new AIServiceError(
+      `AI request failed (${res.status}).`,
+      res.status === 401 || res.status === 403 ? 'NOT_AUTHENTICATED' : 'REQUEST_FAILED',
+    );
   }
+  return res.json() as Promise<T>;
+}
 
-  // Preset Option 3: Weekend Revenue Optimization
-  if (cleanMsg.includes('weekend') || cleanMsg.includes('revenue') || cleanMsg.includes('improve') || cleanMsg.includes('increase')) {
-    return `### 💡 Revenue Optimization Strategy for **${branch}**
+/** Send one chat turn. Omit `sessionId` to start a new thread; the backend returns the id. */
+export async function sendChatMessage(params: { sessionId?: string; message: string }): Promise<ChatResponseDTO> {
+  return request<ChatResponseDTO>('/api/ai/chat', {
+    method: 'POST',
+    body: JSON.stringify({ session_id: params.sessionId ?? null, message: params.message }),
+  });
+}
 
-To boost revenue by 15-20% this weekend, implement these tactics:
+/** List the signed-in user's chat threads (for the sidebar). */
+export async function listThreads(): Promise<ChatThread[]> {
+  const data = await request<{ sessions: SessionSummaryDTO[] }>('/api/ai/sessions', { method: 'GET' });
+  return (data.sessions ?? []).map(toThread);
+}
 
-1. **Promote Service Bundling:**
-   - *Hair Color + Hair Spa:* Package at ₹2,200 (saves the client ₹400, but boosts order value by 30%).
-   - *Basic Trim + Beard Grooming + Face Massage:* Package at ₹850 (cross-sells grooming services easily).
-2. **Dynamic Slot Management:**
-   - Incentivize early bookings (before 12 PM) with a "Morning Bird" 5% discount to distribute the afternoon peak rush.
-3. **Quick Checkouts:**
-   - Use the checkout screen to capture next-visit dates. Offering a simple *"Would you like to pre-book your root touch-up in 4 weeks?"* secures future revenue.`;
-  }
+/** Load the full message history of one thread. */
+export async function getThreadMessages(sessionId: string): Promise<ChatMessage[]> {
+  const data = await request<SessionDetailDTO>(
+    `/api/ai/sessions/${encodeURIComponent(sessionId)}`,
+    { method: 'GET' },
+  );
+  return (data.messages ?? []).map(toMessage);
+}
 
-  // General Chat Fallback
-  return `### Hello! I am your **Hivance AI Copilot** ⚡
+/** Permanently delete a thread. */
+export async function deleteThread(sessionId: string): Promise<void> {
+  await request<unknown>(`/api/ai/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+}
 
-I am connected to the secure GCP backend for your organization (**${org}**). I can analyze your metrics, suggest campaigns, and provide operational assistance.
+function toThread(s: SessionSummaryDTO): ChatThread {
+  return { id: s.id, title: s.title || 'New chat', updatedAt: s.updated_at };
+}
 
-**Here are some questions you can ask me:**
-* "Analyze today's performance"
-* "Draft a client recall SMS"
-* "How can I improve my weekend revenue?"
-* "Give me tips to upsell services"
-
-*Type your question below or click one of the quick suggestions!*`;
+function toMessage(m: SessionMessageDTO): ChatMessage {
+  return { id: m.id, role: m.role, parts: m.parts ?? [], createdAt: m.created_at };
 }

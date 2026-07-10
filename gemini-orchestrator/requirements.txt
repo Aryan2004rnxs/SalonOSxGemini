@@ -1,0 +1,16 @@
+# Hivance AI orchestrator — Python deps.
+# Floors are known-good minimums; pin exact versions (pip freeze) before a
+# production deploy for reproducible Cloud Run builds.
+
+google-adk[db]>=2.4.0,<3     # agent loop, tools, sessions; [db] adds SQLAlchemy for DatabaseSessionService
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+supabase>=2.9.0              # tenant data access (postgrest.auth per-request JWT)
+pyjwt[crypto]>=2.9.0         # verify the Supabase ES256 JWT via JWKS
+pydantic>=2.8.0
+
+# Postgres drivers for ADK's DatabaseSessionService (SQLAlchemy). Both are
+# installed so session.py can auto-select the one the installed google-adk needs
+# (asyncpg for the async engine on recent versions, psycopg2 for older sync ones).
+asyncpg>=0.29.0
+psycopg2-binary>=2.9.9

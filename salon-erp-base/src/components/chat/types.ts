@@ -1,0 +1,73 @@
+// Chat domain + API types for the Hivance AI Copilot.
+// The MessagePart union mirrors the orchestrator contract in
+// gemini-orchestrator/app/schemas.py — keep the two in sync.
+
+export interface CardRow {
+  label: string;
+  value: string;
+  /** Render this row as the headline metric of the card. */
+  emphasis?: boolean;
+}
+
+export interface CardAction {
+  /** Button label shown to the user. */
+  label: string;
+  /** Prompt re-sent to the agent when the button is pressed. */
+  prompt: string;
+}
+
+/**
+ * A single renderable block inside an assistant (or user) message.
+ * Phase 1 emits `text` and `card`; `audio` and `image` are wired for Phase 2
+ * (voice replies and Imagen marketing posters) but render today if present.
+ */
+export type MessagePart =
+  | { type: 'text'; text: string }
+  | { type: 'card'; title: string; rows: CardRow[]; actions?: CardAction[] }
+  | { type: 'audio'; url: string; transcript?: string }
+  | { type: 'image'; url: string; downloadUrl: string; caption?: string };
+
+export type ChatRole = 'user' | 'assistant';
+
+export interface ChatMessage {
+  id: string;
+  role: ChatRole;
+  parts: MessagePart[];
+  /** ISO timestamp. */
+  createdAt: string;
+  /** Set when this message reports a client/transport error rather than a real reply. */
+  error?: boolean;
+}
+
+export interface ChatThread {
+  id: string;
+  title: string;
+  /** ISO timestamp of the last activity. */
+  updatedAt: string;
+}
+
+/* ── Wire shapes (snake_case), matching the FastAPI orchestrator responses ── */
+
+export interface ChatResponseDTO {
+  session_id: string;
+  parts: MessagePart[];
+}
+
+export interface SessionSummaryDTO {
+  id: string;
+  title: string;
+  updated_at: string;
+}
+
+export interface SessionMessageDTO {
+  id: string;
+  role: ChatRole;
+  parts: MessagePart[];
+  created_at: string;
+}
+
+export interface SessionDetailDTO {
+  id: string;
+  title: string;
+  messages: SessionMessageDTO[];
+}
