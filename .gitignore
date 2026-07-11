@@ -18,3 +18,19 @@ tmp/
 .cache/
 build/
 .firebase/
+
+# Local env / secrets
+.env
+**/.env
+**/.env.*
+!**/env.example
+!**/.env.example
+
+# Python Caches & Virtual Environments
+**/__pycache__/
+*.py[cod]
+**/.venv/
+**/venv/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
