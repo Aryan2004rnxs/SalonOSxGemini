@@ -36,6 +36,30 @@ def period_range(period: str) -> tuple[str, str, str]:
     return start.astimezone(timezone.utc).isoformat(), end.astimezone(timezone.utc).isoformat(), label
 
 
+def today_ist() -> datetime:
+    """Current moment in salon-local time (IST)."""
+    return datetime.now(IST)
+
+
+def ist_date_iso(offset_days: int = 0) -> str:
+    """Today's IST calendar date (optionally shifted) as 'YYYY-MM-DD'.
+
+    Used to compare against Postgres DATE columns (last_visit_date,
+    next_callback_date), which store a bare date with no timezone.
+    """
+    return (datetime.now(IST).date() + timedelta(days=offset_days)).isoformat()
+
+
+def month_start_utc_iso() -> str:
+    """Start of the current IST month as a UTC ISO timestamp.
+
+    Used to compare against timestamptz columns (e.g. customers.created_at).
+    """
+    now = datetime.now(IST)
+    start = datetime(now.year, now.month, 1, tzinfo=IST)
+    return start.astimezone(timezone.utc).isoformat()
+
+
 def month_range(month: str) -> tuple[str, str, str]:
     """Map "YYYY-MM" (or empty=current) to (start_utc_iso, next_month_utc_iso, label)."""
     now = datetime.now(IST)

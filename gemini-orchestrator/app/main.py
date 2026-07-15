@@ -14,7 +14,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from google.genai import types
 
-from .agent import get_runner, request_auth_token
+from .agent import get_runner, request_auth_token, request_org_id
 from .auth import AuthContext, AuthError, verify_supabase_jwt
 from .schemas import ChatRequest, ChatResponse, SessionDetail, SessionListResponse
 from .session import (
@@ -72,9 +72,11 @@ async def chat(body: ChatRequest, authorization: Optional[str] = Header(default=
     else:
         session = await svc.create_session(app_name=APP_NAME, user_id=auth.user_id)
 
-    # Publish the token to this run (read by the agent's before_agent_callback,
-    # which writes it into transient temp: state for the tools).
+    # Publish the caller's identity to this run (read by the agent's
+    # before_agent_callback, which writes it into transient temp: state so tools
+    # and the memory preload can act on the user's behalf under RLS).
     request_auth_token.set(auth.token)
+    request_org_id.set(auth.org_id)
 
     new_message = types.Content(role="user", parts=[types.Part(text=body.message)])
 

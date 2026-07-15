@@ -31,7 +31,8 @@ app/
   session.py    DatabaseSessionService factory + thread helpers
   supa.py       Per-request, token-bound (RLS-scoped) Supabase client
   schemas.py    Pydantic request/response + MessagePart contract
-  tools/        Salon tools (financial, stylist, commission)
+  tools/        Salon tools (financial, service analytics, staff breakdown,
+                stylist, commission, customer insights, catalog/pricing)
 Dockerfile · requirements.txt · deploy.sh · cloudbuild.yaml
 ```
 

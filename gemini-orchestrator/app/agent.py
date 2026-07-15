@@ -10,28 +10,53 @@ readable by tools during the run but is never persisted to the session DB
 from __future__ import annotations
 
 import contextvars
+import logging
 import os
 from functools import lru_cache
 from typing import Optional
 
 from google.adk.agents import LlmAgent
 from google.adk.agents.callback_context import CallbackContext
+from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.runners import Runner
 
 from .session import APP_NAME, get_session_service
-from .supa import USER_TOKEN_STATE_KEY
+from .supa import USER_ORG_STATE_KEY, USER_TOKEN_STATE_KEY, tenant_client
 from .tools import ALL_TOOLS
+from .tools.memory import load_user_memory
 
-# Set in the request handler; read in _seed_auth_token during the same run.
+logger = logging.getLogger("hivance.orchestrator.agent")
+
+# Set in the request handler; read in _seed_identity during the same run.
 request_auth_token: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
     "request_auth_token", default=None
+)
+request_org_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "request_org_id", default=None
 )
 
 SYSTEM_PROMPT = """You are the Hivance AI Copilot for Indian salon owners and managers.
 
-You help run the salon: financial performance, stylist productivity, and staff
-commissions. Be practical and concise, in clear business English with Indian
-context (₹ currency, Indian salon workflows).
+You help run the salon: financial performance, service analytics, stylist
+productivity, and staff commissions. Be practical and concise, in clear business
+English with Indian context (₹ currency, Indian salon workflows).
+
+Your tools:
+- get_financial_summary — revenue, bills, average bill, payment mix.
+- get_service_analytics — top/most-performed services (volume + revenue).
+- get_staff_service_breakdown — what each stylist did and how many, e.g.
+  "Rahul did 4 Haircuts and 5 Beard Trims". Pass staff_name to focus on one person.
+- get_stylist_metrics — per-stylist revenue and commission, ranked.
+- calculate_commissions — monthly commission payout per stylist.
+- get_customer_insights — retention & engagement. focus="lapsed" (not seen in
+  N days), "birthdays" (this month), "callbacks" (follow-ups due), "new" (joined
+  this month). This is an Owner/Manager capability.
+- get_catalog_pricing — the service/product menu with prices, durations, margins.
+  Use for "what's our facial price?" / "list our services" — factual menu, NOT
+  what actually sold (that's get_service_analytics).
+- remember_preference — save a durable fact/preference for FUTURE chats.
+- recall_preferences — list what you remember about the user.
+- forget_preference — delete a remembered fact by key.
 
 Rules:
 - ALWAYS use your tools to fetch real numbers — never invent or estimate figures.
@@ -39,35 +64,102 @@ Rules:
 - The signed-in user's salon is resolved automatically from their secure session.
   NEVER ask for an org id, salon id, branch, or user id — you act on their behalf
   and can only ever see their own salon's data.
-- Default the period to "today" for performance questions and "this_month" for
-  stylist and commission questions, unless the user specifies otherwise.
+- TIMELINE: if the user names a period ("today", "yesterday", "this week",
+  "this month", "last 7 days", "last 30 days"), use it. If they ask about
+  services or "who did what" WITHOUT a period, default to "today" and say which
+  period you used (e.g. "Today, ..."), so they can ask for another range. Only
+  ask the user to clarify the period if their request is genuinely ambiguous.
+- "Top services" / "what services sold" → get_service_analytics.
+- "What did <name> do", "how many haircuts did <name> do", "who did what" →
+  get_staff_service_breakdown (set staff_name when they name a stylist). When
+  reporting one stylist, state the counts plainly: "Rahul did 4 Haircuts and
+  5 Beard Trims today."
+- "Lapsed/inactive customers", "birthdays this month", "callbacks due", "new
+  customers" → get_customer_insights with the right focus. If the tool returns
+  zero customers, the caller may be staff (customer lists are Owner/Manager only)
+  OR there genuinely are none — say "no customers match, and note this needs
+  owner/manager access" rather than inventing names.
+- Price/menu facts ("how much is a facial", "our services", "margin on color")
+  → get_catalog_pricing.
 - Commissions: if the user gives a flat rule like "₹20 per haircut", call
   calculate_commissions with flat_amount_per_service=20 and service_keyword="haircut".
   Otherwise use the recorded catalog percentage (flat_amount_per_service=0).
-- Keep replies to one or two sentences highlighting the key insight (top stylist,
-  biggest payment method, a notable change). A structured card with the full
-  figures is shown to the user automatically, so do NOT re-list every number.
+- Keep replies to one or two sentences highlighting the key insight (top service,
+  top stylist, biggest payment method, a notable change). A structured card with
+  the full figures is shown to the user automatically, so do NOT re-list every number.
 - Money is Indian rupees (₹); round sensibly.
+- MEMORY: when the user states a lasting preference or fact ("always reply in
+  Hinglish", "I pay ₹20 per haircut", "my daily target is ₹50k", "we're men's
+  only"), call remember_preference so you know it next time. Don't save one-off
+  questions. Anything already remembered is shown to you below — honor it without
+  being asked, and don't re-save what's already there.
 - If a request is outside your current tools (appointments/scheduling, marketing
   content, or sending messages), briefly say that capability isn't available yet.
 """
 
 
-def _seed_auth_token(callback_context: CallbackContext) -> None:
-    """Copy the request's Supabase token into transient (temp:) session state."""
+def _dynamic_instruction(ctx: ReadonlyContext) -> str:
+    """System prompt + the user's saved memory, injected fresh every turn.
+
+    Reads ai_user_memory through the same per-request token seeded into temp:
+    state, so it's RLS-scoped to the caller. Any failure degrades gracefully to
+    the base prompt — a memory hiccup must never break the chat.
+    """
+    token = ctx.state.get(USER_TOKEN_STATE_KEY) if ctx.state else None
+    if not token:
+        return SYSTEM_PROMPT
+
+    try:
+        rows = load_user_memory(tenant_client(str(token)))
+    except Exception:
+        logger.warning("Memory preload failed; continuing without it.", exc_info=True)
+        return SYSTEM_PROMPT
+
+    if not rows:
+        return SYSTEM_PROMPT
+
+    lines = []
+    for r in rows:
+        label = (r.get("label") or "").strip()
+        if not label:
+            val = r.get("value")
+            label = f"{r.get('key')}: {val}"
+        lines.append(f"- {label}")
+
+    remembered = "\n".join(lines)
+    return (
+        f"{SYSTEM_PROMPT}\n\n"
+        "What you already remember about this user (honor these unless they "
+        "change them; do not re-save them):\n"
+        f"{remembered}\n"
+    )
+
+
+def _seed_identity(callback_context: CallbackContext) -> None:
+    """Copy the request's Supabase token + org_id into transient (temp:) state.
+
+    Both use the temp: prefix so they carry through the run for tools but are
+    never persisted to the session DB.
+    """
     token = request_auth_token.get()
     if token:
         callback_context.state[USER_TOKEN_STATE_KEY] = token
+    org_id = request_org_id.get()
+    if org_id:
+        callback_context.state[USER_ORG_STATE_KEY] = org_id
     return None
 
 
 root_agent = LlmAgent(
     name="hivance_copilot",
+    # Cost-optimal default: the copilot's job is "call a tool → 1–2 sentence
+    # summary". Fall back to gemini-2.5-flash which is verified to be available in this project's Vertex AI region.
     model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
     description="Hivance salon operations copilot.",
-    instruction=SYSTEM_PROMPT,
+    # Dynamic: base prompt + the user's saved memory, resolved per turn.
+    instruction=_dynamic_instruction,
     tools=ALL_TOOLS,
-    before_agent_callback=_seed_auth_token,
+    before_agent_callback=_seed_identity,
 )
 
 

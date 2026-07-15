@@ -15,10 +15,21 @@ from supabase import Client, create_client
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", "").strip()
 
-# Transient (non-persisted) ADK state key that carries the caller's Supabase JWT
-# for the duration of a single run. The `temp:` prefix keeps it out of the
-# session database.
+# Transient (non-persisted) ADK state keys carrying the caller's identity for
+# the duration of a single run. The `temp:` prefix keeps them out of the
+# session database (verified against google-adk State.TEMP_PREFIX).
 USER_TOKEN_STATE_KEY = "temp:user_auth_token"
+# The caller's org_id (from the verified JWT app_metadata). Needed to stamp rows
+# the AI writes on the user's behalf (e.g. ai_user_memory.org_id).
+USER_ORG_STATE_KEY = "temp:user_org_id"
+
+
+def org_from_state(state: Any) -> str:
+    """Read the caller's org_id from transient state (set by the agent callback)."""
+    org_id = state.get(USER_ORG_STATE_KEY) if state is not None else None
+    if not org_id:
+        raise PermissionError("Missing org_id in session state; refusing to write tenant data.")
+    return str(org_id)
 
 
 def tenant_client(user_token: str) -> Client:
