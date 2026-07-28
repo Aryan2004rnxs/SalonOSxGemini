@@ -231,7 +231,7 @@ export default function BookingPage() {
                   <span className="item-price">₹{service.price}</span>
                 </div>
               ))}
-              {services.length === 0 && <p style={{textAlign: 'center', color: '#64748b'}}>No services available.</p>}
+              {services.length === 0 && <p style={{textAlign: 'center', color: '#78716c'}}>No services available.</p>}
             </div>
           </div>
         );
@@ -295,14 +295,14 @@ export default function BookingPage() {
                 />
               </div>
               
-              <div style={{ background: '#f8fafc', padding: '1rem', borderRadius: '0.75rem', marginTop: '1rem' }}>
-                <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '0.9rem', color: '#64748b' }}>Booking Summary</h4>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem', fontSize: '0.9rem', fontWeight: 600 }}>
-                  <Calendar size={14} color="#8b5cf6" />
+              <div style={{ background: '#fafaf9', border: '1px solid #e7e5e4', padding: '1.25rem', borderRadius: '10px', marginTop: '1rem' }}>
+                <h4 style={{ margin: '0 0 0.75rem 0', fontSize: '0.875rem', color: '#78716c', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Booking Summary</h4>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem', fontSize: '1rem', fontWeight: 700, color: '#111827' }}>
+                  <Calendar size={16} color="#111827" />
                   {selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem', fontWeight: 600 }}>
-                  <Clock size={14} color="#8b5cf6" />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', fontSize: '1rem', fontWeight: 700, color: '#111827' }}>
+                  <Clock size={16} color="#111827" />
                   {selectedTime && new Date(`2000-01-01T${selectedTime}`).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </div>
               </div>
@@ -312,9 +312,9 @@ export default function BookingPage() {
       case 5:
         return (
           <div className="step-content" style={{ textAlign: 'center', padding: '3rem 1.5rem' }}>
-            <CheckCircle2 size={64} color="#25D366" style={{ margin: '0 auto 1.5rem' }} />
+            <CheckCircle2 size={64} color="#111827" style={{ margin: '0 auto 1.5rem' }} />
             <h2 className="step-title" style={{ marginBottom: '0.5rem' }}>Booking Confirmed!</h2>
-            <p style={{ color: '#64748b', marginBottom: '2rem' }}>
+            <p style={{ color: '#78716c', marginBottom: '2rem' }}>
               We've successfully scheduled your appointment. We look forward to seeing you!
             </p>
             <button 
@@ -336,10 +336,13 @@ export default function BookingPage() {
       <header className="booking-header">
         <button 
           onClick={() => step > 2 && step < 5 ? setStep(step - 1) : navigate('/booking')} 
-          style={{ background: 'none', border: 'none', display: 'flex', alignItems: 'center', cursor: 'pointer', padding: 0 }}
+          style={{ background: 'none', border: 'none', display: 'flex', alignItems: 'center', cursor: 'pointer', padding: 0, marginRight: '1rem' }}
         >
-          <ChevronLeft size={24} color="#64748b" />
+          <ChevronLeft size={24} color="#111827" />
         </button>
+        <div className="booking-header-logo-box">
+          <span>H</span>
+        </div>
         <h1>{orgName} Bookings</h1>
       </header>
 

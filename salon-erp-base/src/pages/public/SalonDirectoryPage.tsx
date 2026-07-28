@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import './booking.css';
-import { Hexagon, Search, MapPin } from 'lucide-react';
+import { Search, MapPin } from 'lucide-react';
 
 export default function SalonDirectoryPage() {
   const [salons, setSalons] = useState<any[]>([]);
@@ -38,7 +38,9 @@ export default function SalonDirectoryPage() {
   return (
     <div className="booking-portal">
       <header className="booking-header">
-        <Hexagon color="#8b5cf6" size={28} />
+        <div className="booking-header-logo-box">
+          <span>H</span>
+        </div>
         <h1>Hivance Bookings</h1>
       </header>
 
@@ -48,9 +50,9 @@ export default function SalonDirectoryPage() {
           <p>Book your next appointment in seconds.</p>
         </div>
 
-        <div className="input-group" style={{ marginBottom: '2rem' }}>
+        <div className="input-group" style={{ marginBottom: '2.5rem' }}>
           <div style={{ position: 'relative' }}>
-            <Search size={20} color="#94a3b8" style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)' }} />
+            <Search size={20} color="#a8a29e" style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)' }} />
             <input 
               type="text" 
               placeholder="Search by salon name..." 
@@ -62,7 +64,7 @@ export default function SalonDirectoryPage() {
         </div>
 
         {loading ? (
-          <div style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>Loading salons...</div>
+          <div style={{ textAlign: 'center', padding: '2rem', color: '#78716c' }}>Loading salons...</div>
         ) : (
           <div className="salon-grid">
             {filteredSalons.map(salon => (
@@ -73,16 +75,16 @@ export default function SalonDirectoryPage() {
               >
                 <div className="salon-card-info">
                   <h3>{salon.organizations?.name || 'Salon'}</h3>
-                  <p><MapPin size={14} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: '4px' }}/> {salon.name}</p>
+                  <p><MapPin size={14} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: '4px', color: '#a8a29e' }}/> {salon.name}</p>
                 </div>
-                <div style={{ color: '#8b5cf6', fontWeight: 600 }}>
+                <div style={{ color: '#111827', fontWeight: 700, fontSize: '0.875rem' }}>
                   Book →
                 </div>
               </div>
             ))}
             
             {filteredSalons.length === 0 && (
-              <div style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+              <div style={{ textAlign: 'center', padding: '2rem', color: '#78716c' }}>
                 No salons found matching your search.
               </div>
             )}
