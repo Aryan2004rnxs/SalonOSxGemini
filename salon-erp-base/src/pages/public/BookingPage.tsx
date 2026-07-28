@@ -320,7 +320,7 @@ export default function BookingPage() {
             <button 
               className="btn-primary" 
               style={{ margin: 0, width: '100%' }}
-              onClick={() => navigate('/')}
+              onClick={() => navigate('/booking')}
             >
               Done
             </button>
