@@ -1,0 +1,43 @@
+const axios = require('axios');
+
+const YCLOUD_API_KEY = process.env.YCLOUD_API_KEY;
+const YCLOUD_WABA_NUMBER = process.env.YCLOUD_WABA_NUMBER; // Your WhatsApp number (e.g. 9422767020)
+
+const ycloudApi = axios.create({
+    baseURL: 'https://api.ycloud.com/v2',
+    headers: {
+        'X-API-Key': YCLOUD_API_KEY,
+        'Content-Type': 'application/json'
+    }
+});
+
+/**
+ * Send a WhatsApp text message using YCloud
+ * @param {string} to - The recipient phone number
+ * @param {string} text - The message body
+ * @returns {Promise<Object>} The API response (contains message ID)
+ */
+async function sendWhatsAppMessage(to, text) {
+    if (!YCLOUD_API_KEY) {
+        console.warn('YCLOUD_API_KEY not set. Mocking send message:', text);
+        return { id: `mock-${Date.now()}`, status: 'sent' };
+    }
+    try {
+        const response = await ycloudApi.post('/whatsapp/messages', {
+            from: YCLOUD_WABA_NUMBER,
+            to: to,
+            type: 'text',
+            text: {
+                body: text
+            }
+        });
+        return response.data;
+    } catch (error) {
+        console.error('Error sending WhatsApp message via YCloud:', error.response?.data || error.message);
+        throw error;
+    }
+}
+
+module.exports = {
+    sendWhatsAppMessage
+};

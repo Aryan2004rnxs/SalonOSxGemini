@@ -3,8 +3,8 @@ import type { ConfirmationResult, User } from 'firebase/auth';
 import { getFirebaseAuth } from './firebase';
 import { supabase } from './supabase';
 
-const AUTH_BRIDGE_URL = import.meta.env.VITE_AUTH_BRIDGE_URL;
-const REFRESH_URL = import.meta.env.VITE_AUTH_REFRESH_URL;
+const AUTH_BRIDGE_URL = "https://asia-south1-salonos-500214.cloudfunctions.net/handlePhoneAuthBridge";
+const REFRESH_URL = "https://asia-south1-salonos-500214.cloudfunctions.net/handleTokenRefresh";
 
 let confirmationResult: ConfirmationResult | null = null;
 let recaptchaVerifier: RecaptchaVerifier | null = null;

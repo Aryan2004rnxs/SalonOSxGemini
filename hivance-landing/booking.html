@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Book Appointment | Hivance</title>
+  <meta name="description" content="Book your salon appointment online with Hivance.">
+  <link rel="canonical" href="https://hivance.app/booking" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body, html {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden; /* Prevent double scrollbars */
+    }
+    header {
+      height: 60px; /* Fixed header height */
+    }
+    .iframe-container {
+      height: calc(100vh - 60px);
+      width: 100%;
+    }
+    iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+    }
+  </style>
+</head>
+<body class="bg-white font-sans text-charcoal antialiased">
+
+  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-border w-full flex items-center">
+    <div class="max-w-6xl w-full mx-auto px-5 flex justify-between items-center">
+      <a href="/" class="flex items-center gap-2">
+        <div class="w-5 h-5 bg-charcoal rounded-md flex items-center justify-center">
+          <span class="text-white text-xs font-extrabold">H</span>
+        </div>
+        <span class="text-lg font-extrabold tracking-tight">Hivance</span>
+      </a>
+      <a href="/" class="text-sm font-medium text-warm-gray hover:text-charcoal transition-colors">Back to Home</a>
+    </div>
+  </header>
+
+  <div class="iframe-container">
+    <iframe src="https://hub.hivance.app/booking" title="Hivance Booking"></iframe>
+  </div>
+
+</body>
+</html>
