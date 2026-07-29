@@ -7,6 +7,7 @@ import {
   Store
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { getWhatsAppSettings, getWhatsAppPermissions, type WhatsAppSettings, type WhatsAppPermissions } from '../services/whatsappService';
 import './customers.css';
 
 interface InvoiceLineItem {
@@ -80,6 +81,25 @@ export default function CustomersPage() {
   const [promotions, setPromotions] = useState<Promotion[]>([]);
   const [loadingPromos, setLoadingPromos] = useState(false);
   const [catalogItems, setCatalogItems] = useState<{id: string, name: string}[]>([]);
+
+  // WhatsApp Settings state
+  const [waSettings, setWaSettings] = useState<WhatsAppSettings | null>(null);
+  const [waPerms, setWaPerms] = useState<WhatsAppPermissions | null>(null);
+  const [waLoading, setWaLoading] = useState(true);
+
+  useEffect(() => {
+    async function loadWASetup() {
+      if (workspace?.branchId) {
+        setWaLoading(true);
+        const perms = await getWhatsAppPermissions(workspace.branchId);
+        const settings = await getWhatsAppSettings(workspace.branchId);
+        setWaPerms(perms);
+        setWaSettings(settings);
+        setWaLoading(false);
+      }
+    }
+    loadWASetup();
+  }, [workspace?.branchId]);
 
   useEffect(() => {
     if (activeTab === 'CAMPAIGNS') {
@@ -1469,7 +1489,15 @@ export default function CustomersPage() {
 
                     <div 
                       className={`channel-option-card ${deliveryChannel === 'AUTOMATED' ? 'active' : ''}`}
-                      onClick={() => setDeliveryChannel('AUTOMATED')}
+                      onClick={() => {
+                        if (waPerms?.is_premium_enabled && waSettings?.is_enabled && waSettings?.enable_campaign_messages) {
+                          setDeliveryChannel('AUTOMATED');
+                        }
+                      }}
+                      style={{
+                        opacity: (waPerms?.is_premium_enabled && waSettings?.is_enabled && waSettings?.enable_campaign_messages) ? 1 : 0.5,
+                        cursor: (waPerms?.is_premium_enabled && waSettings?.is_enabled && waSettings?.enable_campaign_messages) ? 'pointer' : 'not-allowed'
+                      }}
                     >
                       <div className="channel-icon-header">
                         <div className="channel-icon-box" style={{ background: 'rgba(139, 92, 246, 0.1)', color: '#8b5cf6' }}>
@@ -1483,6 +1511,11 @@ export default function CustomersPage() {
                       <span className="channel-badge" style={{ background: 'rgba(139, 92, 246, 0.1)', color: '#8b5cf6' }}>
                         Uses {selectedTargetIds.length} Credits (1 / msg)
                       </span>
+                      {(!waPerms?.is_premium_enabled || !waSettings?.is_enabled || !waSettings?.enable_campaign_messages) && (
+                        <div style={{ marginTop: '0.5rem', fontSize: '0.7rem', color: 'var(--danger-color)', fontWeight: 600 }}>
+                          Disabled in WhatsApp Settings
+                        </div>
+                      )}
                     </div>
                   </div>
 
