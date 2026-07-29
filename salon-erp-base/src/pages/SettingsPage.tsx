@@ -944,20 +944,13 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
                         {waPerms.setup_type === 'UNIVERSAL' && waPerms.private_status === 'NONE' && (
                           <div>
                             <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginBottom: '0.5rem' }}>
-                              Currently using our <b>Universal Hivance Number</b>. To use your own number, request a Private Setup.
+                              Currently using our <b>Universal Hivance Number</b>.
                             </div>
-                            <div style={{ display: 'flex', gap: '0.5rem' }}>
-                              <input 
-                                type="text" 
-                                className="input-field" 
-                                placeholder="Enter your 10-digit number"
-                                style={{ flex: 1, padding: '0.4rem', fontSize: '0.8125rem' }}
-                                value={waPrivateNumberInput}
-                                onChange={(e) => setWaPrivateNumberInput(e.target.value)}
-                              />
-                              <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem' }} onClick={handleRequestPrivateWaNumber}>
-                                Request
-                              </button>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', opacity: 0.6 }}>
+                              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Private Number Setup</div>
+                              <span style={{ fontSize: '0.625rem', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', color: 'var(--text-primary)', background: 'var(--bg-secondary)' }}>
+                                COMING SOON
+                              </span>
                             </div>
                           </div>
                         )}
