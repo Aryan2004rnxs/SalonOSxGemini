@@ -7,7 +7,7 @@ import type { WhatsAppConversation, WhatsAppMessage } from '../services/whatsapp
 import './whatsapp-inbox.css';
 
 export default function WhatsAppInboxPage() {
-    const { user } = useAuth();
+    const { user, workspace } = useAuth();
     const [conversations, setConversations] = useState<WhatsAppConversation[]>([]);
     const [activeConversation, setActiveConversation] = useState<WhatsAppConversation | null>(null);
     const [messages, setMessages] = useState<WhatsAppMessage[]>([]);
@@ -92,7 +92,8 @@ export default function WhatsAppInboxPage() {
                 activeConversation.id,
                 activeConversation.phone_number,
                 newMessage.trim(),
-                user.id
+                user.id,
+                workspace?.branchId || ''
             );
             setNewMessage('');
             // Optimistic update could go here, but Supabase realtime will catch it quickly

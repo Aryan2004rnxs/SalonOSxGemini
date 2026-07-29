@@ -85,7 +85,8 @@ export default function AppointmentsPage() {
             body: JSON.stringify({
               to: app.customer_phone,
               text: message,
-              branchId: workspace?.branchId
+              branchId: workspace?.branchId,
+              messageType: 'booking'
             })
           });
         }

@@ -1157,7 +1157,8 @@ export default function NewWalkInPage() {
               body: JSON.stringify({
                 to: cleanPhone,
                 text: receiptMessage,
-                branchId: workspace?.branchId
+                branchId: workspace?.branchId,
+                messageType: 'billing'
               })
             });
           }
@@ -1276,8 +1277,7 @@ export default function NewWalkInPage() {
                 to: cleanPhone,
                 text: receiptMessage,
                 branchId: workspace.branchId,
-                // Pass a placeholder conversationId or omit if the backend allows it
-                // We will pass conversationId as null and update backend to tolerate it for receipts
+                messageType: 'billing'
               })
             });
           }

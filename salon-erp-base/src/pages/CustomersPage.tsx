@@ -729,7 +729,8 @@ export default function CustomersPage() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               targets: campaignTargets,
-              branchId: workspace?.branchId
+              branchId: workspace?.branchId,
+              messageType: 'campaign'
             })
           });
           

@@ -108,6 +108,14 @@ exports.handleSendMessage = async (req, res) => {
             return res.status(400).json({ error: 'Missing required fields (to, text)' });
         }
 
+        // Check Permissions
+        if (branchId) {
+            const hasPermission = await db.checkWhatsAppPermissions(branchId, req.body.messageType || 'manual');
+            if (!hasPermission) {
+                return res.status(403).json({ error: 'WhatsApp messaging is disabled or restricted for this branch/type.' });
+            }
+        }
+
         // Check wallet balance
         if (branchId) {
             const hasCredit = await db.deductWalletCredit(branchId, 1);
@@ -148,6 +156,14 @@ exports.handleSendBulkCampaign = async (req, res) => {
 
         if (!targets || !Array.isArray(targets) || targets.length === 0) {
             return res.status(400).json({ error: 'Missing or invalid targets array' });
+        }
+
+        // Check Permissions
+        if (branchId) {
+            const hasPermission = await db.checkWhatsAppPermissions(branchId, req.body.messageType || 'campaign');
+            if (!hasPermission) {
+                return res.status(403).json({ error: 'WhatsApp campaign messaging is disabled or restricted for this branch.' });
+            }
         }
 
         // Check wallet balance for bulk send

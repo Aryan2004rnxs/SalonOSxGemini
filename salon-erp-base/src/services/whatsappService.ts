@@ -73,7 +73,7 @@ export async function getMessages(conversationId: string): Promise<WhatsAppMessa
 /**
  * Send a message via the Node.js backend
  */
-export async function sendMessage(conversationId: string, to: string, text: string, staffUserId: string) {
+export async function sendMessage(conversationId: string, to: string, text: string, staffUserId: string, branchId: string, messageType: string = 'manual') {
     try {
         const response = await fetch(`${WHATSAPP_API_URL}/send`, {
             method: 'POST',
@@ -84,7 +84,9 @@ export async function sendMessage(conversationId: string, to: string, text: stri
                 conversationId,
                 to,
                 text,
-                staffUserId
+                staffUserId,
+                branchId,
+                messageType
             }),
         });
 
@@ -96,6 +98,89 @@ export async function sendMessage(conversationId: string, to: string, text: stri
         return data;
     } catch (error) {
         console.error('SendMessage error:', error);
+        throw error;
+    }
+}
+
+/**
+ * WhatsApp Settings & Permissions Interfaces
+ */
+export interface WhatsAppSettings {
+    branch_id: string;
+    is_enabled: boolean;
+    enable_billing_messages: boolean;
+    enable_campaign_messages: boolean;
+    enable_booking_messages: boolean;
+}
+
+export interface WhatsAppPermissions {
+    branch_id: string;
+    is_premium_enabled: boolean;
+    setup_type: 'UNIVERSAL' | 'PRIVATE';
+    private_number: string | null;
+    private_status: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
+}
+
+/**
+ * Fetch WhatsApp Manager Settings
+ */
+export async function getWhatsAppSettings(branchId: string): Promise<WhatsAppSettings | null> {
+    const { data, error } = await supabase
+        .from('branch_whatsapp_settings')
+        .select('*')
+        .eq('branch_id', branchId)
+        .maybeSingle();
+
+    if (error) {
+        console.error('Error fetching WhatsApp settings:', error);
+        return null;
+    }
+    return data as WhatsAppSettings;
+}
+
+/**
+ * Update WhatsApp Manager Settings
+ */
+export async function updateWhatsAppSettings(branchId: string, updates: Partial<WhatsAppSettings>) {
+    const { error } = await supabase
+        .from('branch_whatsapp_settings')
+        .update(updates)
+        .eq('branch_id', branchId);
+
+    if (error) {
+        console.error('Error updating WhatsApp settings:', error);
+        throw error;
+    }
+}
+
+/**
+ * Fetch Admin WhatsApp Permissions
+ */
+export async function getWhatsAppPermissions(branchId: string): Promise<WhatsAppPermissions | null> {
+    const { data, error } = await supabase
+        .from('admin_whatsapp_permissions')
+        .select('*')
+        .eq('branch_id', branchId)
+        .maybeSingle();
+
+    if (error) {
+        console.error('Error fetching WhatsApp permissions:', error);
+        return null;
+    }
+    return data as WhatsAppPermissions;
+}
+
+/**
+ * Request a Private WhatsApp Number
+ */
+export async function requestPrivateNumber(branchId: string, phoneNumber: string) {
+    const { error } = await supabase.rpc('request_private_whatsapp_number', {
+        p_branch_id: branchId,
+        p_phone_number: phoneNumber
+    });
+
+    if (error) {
+        console.error('Error requesting private WhatsApp number:', error);
         throw error;
     }
 }
