@@ -50,7 +50,8 @@ export default function ChatWindow({
   const showEmpty = !loading && messages.length === 0;
   const hasStaged = attachments.staged.length > 0;
   // Something to send (text or a ready image) and nothing still uploading.
-  const canSend = (input.trim().length > 0 || attachments.readyMedia().length > 0)
+  // hasReady is derived from state (re-renders correctly); readyMedia() is a ref read.
+  const canSend = (input.trim().length > 0 || attachments.hasReady)
     && !isTyping && !attachments.hasPending;
 
   return (

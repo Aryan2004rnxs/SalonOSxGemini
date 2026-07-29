@@ -42,9 +42,15 @@ class AudioPart(BaseModel):
 
 class ImagePart(BaseModel):
     type: Literal["image"] = "image"
-    url: str
-    downloadUrl: str
+    # The orchestrator returns a Storage REFERENCE, not a URL: the client mints a
+    # short-lived signed URL per render (private bucket; avoids expiry in history).
+    storagePath: Optional[str] = None
+    # url/downloadUrl are optional so a client-built part (a live upload preview)
+    # can carry a ready URL directly. At least one of storagePath/url is present.
+    url: Optional[str] = None
+    downloadUrl: Optional[str] = None
     caption: Optional[str] = None
+    kind: Optional[Literal["upload", "generated"]] = None
 
 
 MessagePart = Union[TextPart, CardPart, AudioPart, ImagePart]

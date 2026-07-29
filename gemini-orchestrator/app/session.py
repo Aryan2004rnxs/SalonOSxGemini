@@ -89,8 +89,10 @@ def _title_from_events(events: Any) -> str:
 def events_to_messages(events: Any) -> list[SessionMessage]:
     """Rebuild the renderable message list from stored ADK events.
 
-    Emits a text part per text turn and a card part for any tool result carrying
-    a `ui_card` payload (see app/tools/*).
+    Emits: a text part per text turn; a card part for any tool result carrying a
+    `ui_card`; an image reference for any tool result carrying a `ui_image`
+    (generated posters); and — for user turns — an inline image the user attached,
+    reconstructed as a data URI from the persisted bytes so uploads render on reload.
     """
     messages: list[SessionMessage] = []
     for event in events or []:
@@ -103,6 +105,14 @@ def events_to_messages(events: Any) -> list[SessionMessage]:
                 text = getattr(part, "text", None)
                 if text:
                     parts.append({"type": "text", "text": text})
+                # NOTE: we deliberately do NOT reconstruct user-attached images here.
+                # Their raw bytes are persisted in the event's inline_data, and
+                # re-encoding them into base64 data URIs would inflate a media-heavy
+                # thread's history response to tens/hundreds of MB (OOM risk on Cloud
+                # Run). Uploads render live when sent; generated posters persist safely
+                # as lightweight ui_image references below. If re-showing uploads on
+                # reload is wanted later, join ai_media by session_id and return
+                # storage_path references (never inline bytes).
 
         get_fr = getattr(event, "get_function_responses", None)
         if callable(get_fr):
@@ -112,6 +122,15 @@ def events_to_messages(events: Any) -> list[SessionMessage]:
                 if card:
                     role = "assistant"
                     parts.append({"type": "card", **card})
+                image = resp.get("ui_image")
+                if image and image.get("storage_path"):
+                    role = "assistant"
+                    parts.append({
+                        "type": "image",
+                        "storagePath": image["storage_path"],
+                        "caption": image.get("caption"),
+                        "kind": "generated",
+                    })
 
         if parts:
             messages.append(

@@ -6,10 +6,12 @@
 // signed-in user may see — never more. No API keys live in the client bundle.
 
 import { supabase } from '../lib/supabase';
+import { signedDownloadUrl, signedUrl } from './mediaService';
 import type {
   ChatMessage,
   ChatResponseDTO,
   ChatThread,
+  MessagePart,
   SessionDetailDTO,
   SessionMessageDTO,
   SessionSummaryDTO,
@@ -101,7 +103,35 @@ export async function getThreadMessages(sessionId: string): Promise<ChatMessage[
     `/api/ai/sessions/${encodeURIComponent(sessionId)}`,
     { method: 'GET' },
   );
-  return (data.messages ?? []).map(toMessage);
+  return Promise.all((data.messages ?? []).map(toMessage).map(resolveMessageMedia));
+}
+
+/**
+ * Resolve any image parts that reference a private-bucket `storagePath` into signed
+ * URLs (both display + download). Parts that already carry a `url` (live upload
+ * previews, or history data-URIs) pass through untouched. A signing failure drops
+ * that part rather than failing the whole message.
+ */
+export async function resolveMessageMedia(msg: ChatMessage): Promise<ChatMessage> {
+  if (!msg.parts.some(p => p.type === 'image' && p.storagePath && !p.url)) return msg;
+
+  const parts = (
+    await Promise.all(
+      msg.parts.map(async (part): Promise<MessagePart | null> => {
+        if (part.type !== 'image' || !part.storagePath || part.url) return part;
+        try {
+          const url = await signedUrl(part.storagePath);
+          const downloadUrl =
+            part.kind === 'generated' ? await signedDownloadUrl(part.storagePath).catch(() => undefined) : undefined;
+          return { ...part, url, downloadUrl };
+        } catch {
+          return null;
+        }
+      }),
+    )
+  ).filter((p): p is MessagePart => p !== null);
+
+  return { ...msg, parts };
 }
 
 /** Permanently delete a thread. */

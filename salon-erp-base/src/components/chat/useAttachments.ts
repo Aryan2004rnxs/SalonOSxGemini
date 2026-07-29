@@ -26,6 +26,8 @@ export interface UseAttachments {
   staged: StagedAttachment[];
   /** True while any file is still uploading — send must wait for these. */
   hasPending: boolean;
+  /** True when there's at least one uploaded image ready to send (derived from state). */
+  hasReady: boolean;
   canAttachMore: boolean;
   add: (files: FileList | File[]) => void;
   remove: (localId: string) => void;
@@ -44,9 +46,24 @@ export interface UseAttachments {
 export function useAttachments(onError?: (message: string) => void): UseAttachments {
   const [staged, setStaged] = useState<StagedAttachment[]>([]);
 
-  // Mirror for readyMedia()/add(), so callbacks read the latest without re-subscribing.
+  // Mirror kept in lockstep with `staged` so callbacks (add/readyMedia) read the
+  // latest synchronously. Every writer updates the ref inside the setState updater,
+  // never via an effect — an effect runs after commit, which would make a
+  // render-time reader (canSend) see stale data.
   const stagedRef = useRef<StagedAttachment[]>([]);
-  useEffect(() => { stagedRef.current = staged; }, [staged]);
+  const commit = useCallback(
+    (updater: (prev: StagedAttachment[]) => StagedAttachment[]) =>
+      setStaged(prev => {
+        const next = updater(prev);
+        stagedRef.current = next;
+        return next;
+      }),
+    [],
+  );
+
+  // Revoke any outstanding preview object URLs when the hook unmounts (e.g. the user
+  // navigates away from the chat with images still staged) — otherwise they leak.
+  useEffect(() => () => { stagedRef.current.forEach(s => URL.revokeObjectURL(s.previewUrl)); }, []);
 
   const add = useCallback((files: FileList | File[]) => {
     const list = Array.from(files);
@@ -71,38 +88,36 @@ export function useAttachments(onError?: (message: string) => void): UseAttachme
 
       const localId = crypto.randomUUID();
       const previewUrl = URL.createObjectURL(file);
-      setStaged(prev => [...prev, { localId, fileName: file.name, previewUrl, status: 'uploading' }]);
+      commit(prev => [...prev, { localId, fileName: file.name, previewUrl, status: 'uploading' }]);
 
       uploadImage(file)
         .then(media =>
-          setStaged(prev =>
-            prev.map(s => (s.localId === localId ? { ...s, status: 'ready', media } : s)),
-          ),
+          commit(prev => prev.map(s => (s.localId === localId ? { ...s, status: 'ready', media } : s))),
         )
         .catch((err: unknown) => {
           const message = err instanceof MediaError ? err.message : 'Upload failed. Please try again.';
           onError?.(message);
-          setStaged(prev =>
+          commit(prev =>
             prev.map(s => (s.localId === localId ? { ...s, status: 'error', errorMessage: message } : s)),
           );
         });
     }
-  }, [onError]);
+  }, [onError, commit]);
 
   const remove = useCallback((localId: string) => {
-    setStaged(prev => {
+    commit(prev => {
       const target = prev.find(s => s.localId === localId);
       if (target) URL.revokeObjectURL(target.previewUrl);
       return prev.filter(s => s.localId !== localId);
     });
-  }, []);
+  }, [commit]);
 
   const clear = useCallback(() => {
-    setStaged(prev => {
+    commit(prev => {
       prev.forEach(s => URL.revokeObjectURL(s.previewUrl));
       return [];
     });
-  }, []);
+  }, [commit]);
 
   const readyMedia = useCallback(
     () => stagedRef.current.filter(s => s.status === 'ready' && s.media).map(s => s.media!),
@@ -112,6 +127,7 @@ export function useAttachments(onError?: (message: string) => void): UseAttachme
   return {
     staged,
     hasPending: staged.some(s => s.status === 'uploading'),
+    hasReady: staged.some(s => s.status === 'ready' && s.media),
     canAttachMore: staged.length < MAX_ATTACHMENTS,
     add,
     remove,

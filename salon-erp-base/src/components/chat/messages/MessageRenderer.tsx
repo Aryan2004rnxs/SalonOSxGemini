@@ -23,6 +23,9 @@ export default function MessageRenderer({ message, onAction }: MessageRendererPr
           case 'audio':
             return <AudioMessage key={i} url={part.url} transcript={part.transcript} />;
           case 'image':
+            // No displayable URL (signing failed / malformed part) → render nothing
+            // rather than a broken <img>.
+            if (!part.url) return null;
             return <ImageMessage key={i} url={part.url} downloadUrl={part.downloadUrl} caption={part.caption} kind={part.kind} />;
           default:
             return null;

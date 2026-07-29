@@ -4,6 +4,7 @@ import {
   deleteThread as apiDeleteThread,
   getThreadMessages,
   listThreads,
+  resolveMessageMedia,
   sendChatMessage,
 } from '../../services/aiService';
 import type { ChatAttachment } from '../../services/aiService';
@@ -52,6 +53,11 @@ export function useChat(): UseChat {
   const activeRef = useRef<string | null>(null);
   activeRef.current = activeThreadId;
 
+  // Synchronous in-flight guard. `isTyping` state can't gate re-entrancy because it's
+  // only set after an await (URL signing), so two rapid calls would both pass the
+  // state check; this ref flips before any await.
+  const sendingRef = useRef(false);
+
   const refreshThreads = useCallback(async () => {
     try {
       setThreads(await listThreads());
@@ -84,7 +90,8 @@ export function useChat(): UseChat {
   const send = useCallback(async (text: string, attachments: UploadedMedia[] = []) => {
     const trimmed = text.trim();
     // A turn is valid with text OR at least one attached image.
-    if ((!trimmed && attachments.length === 0) || isTyping) return;
+    if ((!trimmed && attachments.length === 0) || sendingRef.current) return;
+    sendingRef.current = true;
 
     // Resolve signed URLs so the user's own bubble shows the images it sent.
     // A signing failure must not block the message — we just skip that thumbnail.
@@ -124,19 +131,21 @@ export function useChat(): UseChat {
         message: trimmed,
         attachments: wireAttachments,
       });
-      const assistantMessage: ChatMessage = {
+      const assistantMessage: ChatMessage = await resolveMessageMedia({
         id: newId(),
         role: 'assistant',
         parts: res.parts?.length ? res.parts : [{ type: 'text', text: '(no response)' }],
         createdAt: new Date().toISOString(),
-      };
+      });
       setMessages(prev => [...prev, assistantMessage]);
       if (!activeRef.current && res.session_id) setActiveThreadId(res.session_id);
 
       // Bind staged uploads to the (possibly newly-created) thread so history can find them.
       const threadId = activeRef.current ?? res.session_id;
       if (threadId && attachments.length) {
-        void attachMediaToSession(attachments.map(m => m.mediaId), threadId);
+        // Fire-and-forget, but swallow errors: a failed stamp only means history
+        // won't re-list these images — it must never surface as a crash.
+        void attachMediaToSession(attachments.map(m => m.mediaId), threadId).catch(() => {});
       }
       void refreshThreads();
     } catch (err) {
@@ -146,8 +155,9 @@ export function useChat(): UseChat {
       ]);
     } finally {
       setIsTyping(false);
+      sendingRef.current = false;
     }
-  }, [isTyping, refreshThreads]);
+  }, [refreshThreads]);
 
   const removeThread = useCallback(async (id: string) => {
     try {

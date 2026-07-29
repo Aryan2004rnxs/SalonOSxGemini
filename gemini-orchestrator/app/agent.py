@@ -21,7 +21,14 @@ from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.runners import Runner
 
 from .session import APP_NAME, get_session_service
-from .supa import USER_ORG_STATE_KEY, USER_TOKEN_STATE_KEY, tenant_client
+from .supa import (
+    TURN_ATTACHMENTS_STATE_KEY,
+    USER_ID_STATE_KEY,
+    USER_ORG_STATE_KEY,
+    USER_ROLE_STATE_KEY,
+    USER_TOKEN_STATE_KEY,
+    tenant_client,
+)
 from .tools import ALL_TOOLS
 from .tools.memory import load_user_memory
 
@@ -33,6 +40,17 @@ request_auth_token: contextvars.ContextVar[Optional[str]] = contextvars.ContextV
 )
 request_org_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
     "request_org_id", default=None
+)
+request_user_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "request_user_id", default=None
+)
+request_user_role: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "request_user_role", default=None
+)
+# This turn's attachments as [{"storage_path","mime_type"}], so the image tool can
+# edit the image the user just attached without the LLM handling media plumbing.
+request_attachments: contextvars.ContextVar[Optional[list]] = contextvars.ContextVar(
+    "request_attachments", default=None
 )
 
 SYSTEM_PROMPT = """You are the Hivance AI Copilot for Indian salon owners and managers.
@@ -59,10 +77,16 @@ Your tools:
 - forget_preference — delete a remembered fact by key.
 
 Rules:
-- IMAGES: the user may attach photos to a message. You can see them — describe,
-  read, or answer questions about what's in an image (e.g. a receipt, a hairstyle,
-  a product label). Generating or editing NEW images isn't available yet; if asked
-  to create a poster/design, say that's coming soon.
+- IMAGES (see): the user may attach photos to a message. You can see them —
+  describe, read, or answer questions about what's in an image (a receipt, a
+  hairstyle, a product label).
+- IMAGES (create/edit): use generate_or_edit_image when the user asks to CREATE a
+  poster, flyer, social post, banner, or design — or to EDIT/restyle a photo they
+  attached (set use_attached_image=True when they say "this photo/image"). Write a
+  vivid, specific prompt (occasion, offer, mood, any text to feature). This is an
+  OWNER/MANAGER capability; if the tool replies it's not permitted, relay that
+  politely — do not retry. After it succeeds, the image is shown automatically, so
+  just add a short line like "Here's your Diwali poster — want a different style?".
 - ALWAYS use your tools to fetch real numbers — never invent or estimate figures.
   If a tool returns no data, say so plainly.
 - The signed-in user's salon is resolved automatically from their secure session.
@@ -151,6 +175,14 @@ def _seed_identity(callback_context: CallbackContext) -> None:
     org_id = request_org_id.get()
     if org_id:
         callback_context.state[USER_ORG_STATE_KEY] = org_id
+    user_id = request_user_id.get()
+    if user_id:
+        callback_context.state[USER_ID_STATE_KEY] = user_id
+    role = request_user_role.get()
+    if role:
+        callback_context.state[USER_ROLE_STATE_KEY] = role
+    # Always set (even to []) so a stale prior turn's attachments never leak forward.
+    callback_context.state[TURN_ATTACHMENTS_STATE_KEY] = request_attachments.get() or []
     return None
 
 

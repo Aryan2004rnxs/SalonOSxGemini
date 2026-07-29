@@ -27,8 +27,13 @@ export type MessagePart =
   | { type: 'audio'; url: string; transcript?: string }
   | {
       type: 'image';
-      /** Displayable URL. For our media this is a short-lived Supabase signed URL. */
-      url: string;
+      /**
+       * Displayable URL. For a live upload preview this is set directly. For our
+       * server media it is resolved from `storagePath` into a short-lived signed URL.
+       */
+      url?: string;
+      /** Private-bucket object key; resolved to a signed URL by the service layer. */
+      storagePath?: string;
       /** Download-disposition URL. Absent for user uploads (nothing to "save as poster"). */
       downloadUrl?: string;
       caption?: string;

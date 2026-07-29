@@ -27,6 +27,11 @@ USER_TOKEN_STATE_KEY = "temp:user_auth_token"
 # The caller's org_id (from the verified JWT app_metadata). Needed to stamp rows
 # the AI writes on the user's behalf (e.g. ai_user_memory.org_id).
 USER_ORG_STATE_KEY = "temp:user_org_id"
+# The caller's uid + role, and this turn's attachments — seeded transiently so tools
+# can gate on role (image generation is Owner/Manager only) and edit an attached image.
+USER_ID_STATE_KEY = "temp:user_id"
+USER_ROLE_STATE_KEY = "temp:user_role"
+TURN_ATTACHMENTS_STATE_KEY = "temp:turn_attachments"
 
 
 def org_from_state(state: Any) -> str:
@@ -35,6 +40,28 @@ def org_from_state(state: Any) -> str:
     if not org_id:
         raise PermissionError("Missing org_id in session state; refusing to write tenant data.")
     return str(org_id)
+
+
+def uid_from_state(state: Any) -> str:
+    """Read the caller's user id from transient state (set by the agent callback)."""
+    uid = state.get(USER_ID_STATE_KEY) if state is not None else None
+    if not uid:
+        raise PermissionError("Missing user id in session state.")
+    return str(uid)
+
+
+def role_from_state(state: Any) -> str:
+    """Read the caller's role ('OWNER'/'MANAGER'/'STAFF'/'APPRENTICE'), upper-cased."""
+    role = state.get(USER_ROLE_STATE_KEY) if state is not None else None
+    return str(role or "").strip().upper()
+
+
+def token_from_state(state: Any) -> str:
+    """Read the caller's raw Supabase token (for direct Storage GET/POST)."""
+    token = state.get(USER_TOKEN_STATE_KEY) if state is not None else None
+    if not token:
+        raise PermissionError("Missing user auth token in session state.")
+    return str(token)
 
 
 def tenant_client(user_token: str) -> Client:
