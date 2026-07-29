@@ -25,17 +25,22 @@ const karla = Karla({
   display: 'swap',
 });
 
+function getMetadataBase() {
+  try {
+    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://booking.hivance.app';
+    return new URL(siteUrl.startsWith('http') ? siteUrl : `https://${siteUrl}`);
+  } catch (e) {
+    return new URL('https://booking.hivance.app');
+  }
+}
+
 export const metadata: Metadata = {
   title: {
     default: 'Hivance Bookings',
     template: '%s · Hivance Bookings',
   },
   description: 'Book your next salon appointment in under a minute.',
-  metadataBase: new URL(
-    (process.env.NEXT_PUBLIC_SITE_URL || 'https://booking.hivance.app').startsWith('http')
-      ? (process.env.NEXT_PUBLIC_SITE_URL || 'https://booking.hivance.app')
-      : `https://${process.env.NEXT_PUBLIC_SITE_URL}`
-  ),
+  metadataBase: getMetadataBase(),
   openGraph: {
     type: 'website',
     siteName: 'Hivance Bookings',
