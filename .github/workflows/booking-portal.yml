@@ -143,12 +143,15 @@ jobs:
 
       - name: Install Vercel CLI
         run: npm install --global vercel@latest
+        working-directory: .
 
       - name: Pull Vercel environment
         run: vercel pull --yes --environment=preview --token=${{ secrets.VERCEL_TOKEN }}
+        working-directory: .
 
       - name: Build
         run: vercel build --token=${{ secrets.VERCEL_TOKEN }}
+        working-directory: .
 
       - name: Deploy
         id: deploy
@@ -156,6 +159,7 @@ jobs:
           url=$(vercel deploy --prebuilt --token=${{ secrets.VERCEL_TOKEN }})
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Preview: $url"
+        working-directory: .
 
       - name: Comment the preview URL on the PR
         uses: actions/github-script@v7
@@ -205,15 +209,19 @@ jobs:
 
       - name: Install Vercel CLI
         run: npm install --global vercel@latest
+        working-directory: .
 
       - name: Pull Vercel environment
         run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+        working-directory: .
 
       - name: Build
         run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+        working-directory: .
 
       - name: Deploy
         run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
+        working-directory: .
 
       - name: Smoke test
         # Confirms the deployment actually serves. A published salon page is a better
