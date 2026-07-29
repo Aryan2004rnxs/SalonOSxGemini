@@ -74,7 +74,7 @@ export default function AppointmentsPage() {
     if (!error) {
       // Send WhatsApp Cancellation Message
       try {
-        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL;
+        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
         if (bridgeUrl && app.customer_phone) {
           const formattedDate = new Date(app.appointment_date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
           const message = `Hi ${app.customer_name || 'there'},\n\nWe sincerely apologize, but your appointment at ${workspace?.orgName} on ${formattedDate} has been cancelled due to unforeseen circumstances. Please contact us to reschedule.\n\nThank you for your understanding.`;

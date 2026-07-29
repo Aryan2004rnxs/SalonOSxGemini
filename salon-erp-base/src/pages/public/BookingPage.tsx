@@ -182,7 +182,7 @@ export default function BookingPage() {
       
       // Send WhatsApp Confirmation
       try {
-        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL;
+        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
         if (bridgeUrl && cleanPhone.length >= 10) {
           const formattedDate = selectedDate.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
           const formattedTime = new Date(`2000-01-01T${selectedTime}`).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
