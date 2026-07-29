@@ -9,7 +9,7 @@ name: Booking Portal
 #   PR              → verify + build + deploy a Preview URL, commented on the PR
 #   push to main    → verify + build + deploy to Production
 #
-# The verify job is a hard gate: typecheck, lint, audit and build all run BEFORE any
+# The verify  job is a hard gate: typecheck, lint, audit and build all run BEFORE any
 # deploy step, so a broken commit never reaches customers.
 
 on:
