@@ -398,3 +398,108 @@ ALTER TABLE public.organizations
     ADD COLUMN IF NOT EXISTS razorpay_subscription_id TEXT,
     ADD COLUMN IF NOT EXISTS razorpay_customer_id TEXT,          
     ADD COLUMN IF NOT EXISTS subscription_status TEXT DEFAULT 'trialing';
+
+-- ====================================================================
+-- 📅 TIER 9: APPOINTMENTS & BOOKING
+-- ====================================================================
+
+DO $$ BEGIN
+    CREATE TYPE appointment_status AS ENUM ('SCHEDULED', 'COMPLETED', 'CANCELLED', 'NO_SHOW');
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $$;
+
+CREATE TABLE IF NOT EXISTS public.appointments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    branch_id UUID NOT NULL REFERENCES public.branches(id) ON DELETE CASCADE,
+    customer_phone VARCHAR(20) NOT NULL,
+    customer_name VARCHAR(255),
+    appointment_date DATE NOT NULL,
+    start_time TIME NOT NULL,
+    status appointment_status DEFAULT 'SCHEDULED',
+    services JSONB DEFAULT '[]'::jsonb, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- Enable RLS and allow public access for booking (since customers are not logged in)
+ALTER TABLE public.appointments ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Allow public insert to appointments" 
+ON public.appointments FOR INSERT 
+WITH CHECK (true);
+
+CREATE POLICY "Allow public read appointments for availability" 
+ON public.appointments FOR SELECT 
+USING (true);
+
+-- ====================================================================
+-- 🔔 APPOINTMENT NOTIFICATION TRIGGER
+-- ====================================================================
+
+-- Function to automatically notify staff when a new appointment is booked
+CREATE OR REPLACE FUNCTION notify_new_appointment()
+RETURNS TRIGGER AS $$
+DECLARE
+    staff_member RECORD;
+    customer_label TEXT;
+BEGIN
+    -- Determine customer label
+    IF NEW.customer_name IS NOT NULL AND NEW.customer_name != '' THEN
+        customer_label := NEW.customer_name;
+    ELSE
+        customer_label := 'A customer (' || NEW.customer_phone || ')';
+    END IF;
+
+    -- Loop through all active users in the same organization
+    FOR staff_member IN 
+        SELECT user_id 
+        FROM public.memberships 
+        WHERE org_id = NEW.org_id
+    LOOP
+        -- Insert a notification for each staff member
+        INSERT INTO public.app_notifications (
+            org_id, 
+            branch_id, 
+            user_id, 
+            category, 
+            title, 
+            message,
+            action_data
+        ) VALUES (
+            NEW.org_id, 
+            NEW.branch_id, 
+            staff_member.user_id, 
+            'SYSTEM', 
+            'New Appointment Booked', 
+            customer_label || ' has booked an appointment for ' || to_char(NEW.appointment_date, 'Mon DD') || ' at ' || to_char(NEW.start_time, 'HH12:MI AM') || '.',
+            '{"route": "/dashboard", "tab": "bookings"}'::jsonb
+        );
+    END LOOP;
+    
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- Create the trigger on the appointments table
+DROP TRIGGER IF EXISTS trigger_notify_new_appointment ON public.appointments;
+CREATE TRIGGER trigger_notify_new_appointment
+AFTER INSERT ON public.appointments
+FOR EACH ROW
+EXECUTE FUNCTION notify_new_appointment();
+
+
+-- Customers need to read active branches to view the directory and book
+CREATE POLICY "Allow public read for active branches" 
+ON public.branches FOR SELECT 
+USING (is_active IS NOT FALSE);
+
+-- Customers need to read organizations to see the salon name
+CREATE POLICY "Allow public read for organizations" 
+ON public.organizations FOR SELECT 
+USING (true);
+
+-- Customers need to read active services to select what to book
+CREATE POLICY "Allow public read for active catalog items" 
+ON public.catalog_items FOR SELECT 
+USING (is_active = true AND type = 'SERVICE');

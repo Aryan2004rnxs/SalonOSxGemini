@@ -1,12 +1,14 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Hexagon, Scissors, Users, IndianRupee, ChevronRight, Settings, Plus, Building2, User, BarChart2, Bell, Sparkles } from 'lucide-react';
+import { Hexagon, Scissors, Users, IndianRupee, ChevronRight, Settings, Plus, Building2, User, BarChart2, Bell, Sparkles, MessageCircle, Calendar } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import StaffPage from './StaffPage';
 import FinancePage from './FinancePage';
 import SettingsPage from './SettingsPage';
 import CustomersPage from './CustomersPage';
+import WhatsAppInboxPage from './WhatsAppInboxPage';
+import AppointmentsPage from './AppointmentsPage';
 import NotificationCentre from '../components/NotificationCentre';
 import { subscribeToNotifications } from '../services/invoiceEditService';
 import './dashboard.css';
@@ -215,6 +217,15 @@ export default function Dashboard() {
               }} />
             )}
           </button>
+          {isOwnerOrManager && (
+            <button
+              className="theme-toggle"
+              onClick={() => setActiveTab('whatsapp')}
+              aria-label="WhatsApp Inbox"
+            >
+              <MessageCircle size={18} />
+            </button>
+          )}
           {isOwnerOrManager && (
             <button
               className="theme-toggle"
@@ -452,7 +463,11 @@ export default function Dashboard() {
         {activeTab === 'customers' && isOwnerOrManager && (
           <CustomersPage />
         )}
-        {activeTab === 'settings' && <SettingsPage />}
+        {activeTab === 'whatsapp' && isOwnerOrManager && (
+          <WhatsAppInboxPage />
+        )}
+        {activeTab === 'appointments' && <AppointmentsPage />}
+        {activeTab === 'settings' && <SettingsPage setActiveTab={setActiveTab} />}
       </main>
 
       {showNotifications && (
@@ -472,11 +487,11 @@ export default function Dashboard() {
             <span>Home</span>
           </div>
           <div
-            className={`nav-item ${activeTab === 'staff' ? 'active' : ''}`}
-            onClick={() => setActiveTab('staff')}
+            className={`nav-item ${activeTab === 'appointments' ? 'active' : ''}`}
+            onClick={() => setActiveTab('appointments')}
           >
-            <Users size={22} />
-            <span>Staff</span>
+            <Calendar size={22} />
+            <span>Bookings</span>
           </div>
         </div>
 

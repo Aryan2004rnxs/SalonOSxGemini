@@ -1138,6 +1138,29 @@ export default function NewWalkInPage() {
       if (completeError) throw new Error('Failed to complete invoice: ' + completeError.message);
 
       setSuccess(true);
+      
+      const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
+      if (cleanPhone.length === 10) {
+        try {
+          const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL;
+          if (bridgeUrl) {
+            const serviceNames = selectedServices.map(s => s.name).join(', ');
+            const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace?.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
+            await fetch(`${bridgeUrl}/send`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                to: cleanPhone,
+                text: receiptMessage,
+                branchId: workspace?.branchId
+              })
+            });
+          }
+        } catch (e) {
+          console.error('Failed to send receipt via WhatsApp', e);
+        }
+      }
+
       setTimeout(() => navigate('/'), 1500);
     } catch (err) {
       setError((err as Error).message || 'An unexpected error occurred.');
@@ -1233,6 +1256,31 @@ export default function NewWalkInPage() {
       if (paymentError) throw new Error('Failed to record payment.');
 
       setSuccess(true);
+      
+      // Send automated WhatsApp Receipt if phone exists
+      if (cleanPhone.length === 10) {
+        try {
+          const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL;
+          if (bridgeUrl) {
+            const serviceNames = selectedServices.map(s => s.name).join(', ');
+            const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
+            await fetch(`${bridgeUrl}/send`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                to: cleanPhone,
+                text: receiptMessage,
+                branchId: workspace.branchId,
+                // Pass a placeholder conversationId or omit if the backend allows it
+                // We will pass conversationId as null and update backend to tolerate it for receipts
+              })
+            });
+          }
+        } catch (e) {
+          console.error('Failed to send receipt via WhatsApp', e);
+        }
+      }
+
       setTimeout(() => navigate('/'), 1500);
 
     } catch (err) {

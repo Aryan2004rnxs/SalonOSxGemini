@@ -23,7 +23,11 @@ interface CatalogItem {
   is_active: boolean;
 }
 
-export default function SettingsPage() {
+interface SettingsPageProps {
+  setActiveTab?: (tab: string) => void;
+}
+
+export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
   const { workspace, user, signOut, selectWorkspace, refreshSession } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -932,6 +936,15 @@ export default function SettingsPage() {
           )}
 
 
+
+          {/* Manage Staff — Owner/Manager only */}
+          {isOwnerOrManager && setActiveTab && (
+            <button className="settings-action-btn" onClick={() => setActiveTab('staff')}>
+              <User size={18} />
+              <span>Manage Staff</span>
+              <ChevronRight size={16} className="text-tertiary" />
+            </button>
+          )}
 
           {/* View Active Invites — Owner/Manager only */}
           {isOwnerOrManager && (

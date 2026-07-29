@@ -160,6 +160,8 @@ async function findActiveBranch(orgId: string): Promise<string | null> {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>(() => {
+
+
     const cached = getCachedWorkspace();
     if (cached) {
       return {
@@ -338,6 +340,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+
     let mounted = true;
     let isBooting = true;
 

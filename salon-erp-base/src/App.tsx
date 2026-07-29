@@ -10,9 +10,12 @@ import NewWalkInPage from './pages/NewWalkInPage';
 import AIPage from './pages/AIPage';
 import ExternalRedirect from './pages/public/ExternalRedirect';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
+import SalonDirectoryPage from './pages/public/SalonDirectoryPage';
+import BookingPage from './pages/public/BookingPage';
 import './App.css';
 
-const PUBLIC_PATHS = ['/pricing', '/terms', '/privacy', '/refunds', '/contact'];
+// Public paths that do not require authentication
+const PUBLIC_PATHS = ['/pricing', '/terms', '/privacy', '/refunds', '/contact', '/booking'];
 
 function LoadingScreen() {
   return (
@@ -28,7 +31,7 @@ export default function App() {
   const { workspaceState, workspace } = useAuth();
   const location = useLocation();
 
-  const isPublicPath = PUBLIC_PATHS.includes(location.pathname);
+  const isPublicPath = PUBLIC_PATHS.includes(location.pathname) || location.pathname.startsWith('/book/');
 
   // Show loading screen only if we don't have cached workspace data
   if (!isPublicPath && (workspaceState === 'loading' || workspaceState === 'resolving') && !workspace) {
@@ -44,6 +47,10 @@ export default function App() {
         <Route path="/privacy" element={<ExternalRedirect />} />
         <Route path="/refunds" element={<ExternalRedirect />} />
         <Route path="/contact" element={<ExternalRedirect />} />
+        
+        {/* Public Booking Pages */}
+        <Route path="/booking" element={<SalonDirectoryPage />} />
+        <Route path="/book/:branchId" element={<BookingPage />} />
 
         {workspaceState === 'no_session' && (
           <>

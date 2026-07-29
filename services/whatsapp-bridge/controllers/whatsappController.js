@@ -1,0 +1,184 @@
+const db = require('../services/dbService');
+const ycloud = require('../services/ycloudService');
+const ai = require('../services/aiService');
+
+/**
+ * Handle incoming webhooks from YCloud
+ */
+exports.handleWebhook = async (req, res) => {
+    try {
+        const payload = req.body;
+        
+        // YCloud sends verification challenges sometimes (if they do, respond appropriately)
+        if (payload.type === 'verification') {
+            return res.status(200).send(payload.challenge);
+        }
+
+        // 1. Immediately acknowledge the webhook to prevent YCloud from retrying and causing spam loops
+        res.status(200).send('OK');
+
+        // Webhooks can contain messages or status updates
+        if (payload.type === 'whatsapp.inbound_message.received' || payload.type === 'message.received') {
+            const msgObj = payload.whatsappInboundMessage || payload.message;
+            // Only process if it's explicitly inbound or not from our own system
+            if (msgObj && (!msgObj.direction || msgObj.direction === 'inbound' || msgObj.direction === 'in')) {
+                await handleIncomingMessage(msgObj);
+            }
+        } else if (payload.type === 'whatsapp.message.updated' || payload.type === 'message.status_updated') {
+            const statObj = payload.whatsappMessage || payload.message;
+            await handleStatusUpdate(statObj);
+        } else {
+            console.log('Unhandled webhook type:', payload.type);
+        }
+    } catch (error) {
+        console.error('Webhook processing error:', error);
+    }
+};
+
+async function handleIncomingMessage(message) {
+    const fromPhone = message.from; // User's phone number
+    const text = message.text?.body || '';
+    const messageId = message.id;
+
+    if (!fromPhone || !text) return;
+
+    // 1. Find Customer
+    const customer = await db.findCustomerByPhone(fromPhone);
+    
+    // If no customer is found, we might want to create a Lead or associate with a default Org.
+    // For now, we will drop the message or use a central Org. 
+    // Assuming HIVANCE creates customers first, or we define a fallback Org here.
+    if (!customer) {
+        console.warn(`Message from unknown customer ${fromPhone}. Create customer first or define fallback logic.`);
+        // Note: For MVP, if customer doesn't exist, we can't tie it to a branch easily.
+        // We could insert a basic record into whatsapp_conversations if we relax org_id foreign key, 
+        // but org_id is NOT NULL in conversations right now.
+        return;
+    }
+
+    // 2. Create or Get Conversation if we know the organization
+    let conversation = null;
+    let aiResponse = null;
+
+    if (customer.org_id) {
+        conversation = await db.getOrCreateConversation(
+            customer.org_id, 
+            customer.branch_id, 
+            customer.id, 
+            fromPhone
+        );
+
+        // 3. Save Incoming Message
+        await db.saveMessage(conversation.id, 'INBOUND', text, 'RECEIVED', messageId);
+    } else {
+        console.log(`Unknown customer ${fromPhone}, skipping conversation save.`);
+    }
+
+    // 4. (Optional) AI Reply
+    try {
+        aiResponse = await ai.generateReply(text, customer, conversation);
+        if (aiResponse) {
+            const sentMsg = await ycloud.sendWhatsAppMessage(fromPhone, aiResponse);
+            if (conversation) {
+                await db.saveMessage(conversation.id, 'OUTBOUND', aiResponse, 'SENT', sentMsg.id, null);
+            }
+        }
+    } catch (aiError) {
+        console.error('Failed to generate or send AI reply:', aiError.response?.data || aiError.message);
+    }
+}
+
+async function handleStatusUpdate(statusData) {
+    const messageId = statusData.id;
+    const newStatus = statusData.status; // sent, delivered, read, failed
+    
+    if (messageId && newStatus) {
+        await db.updateMessageStatus(messageId, newStatus.toUpperCase());
+    }
+}
+
+/**
+ * Handle manual outgoing messages sent from the React Frontend
+ */
+exports.handleSendMessage = async (req, res) => {
+    try {
+        const { conversationId, to, text, staffUserId, branchId } = req.body;
+
+        if (!to || !text) {
+            return res.status(400).json({ error: 'Missing required fields (to, text)' });
+        }
+
+        // Check wallet balance
+        if (branchId) {
+            const hasCredit = await db.deductWalletCredit(branchId, 1);
+            if (!hasCredit) {
+                return res.status(402).json({ error: 'Insufficient message wallet balance.' });
+            }
+        }
+
+        // Send via YCloud
+        const ycloudRes = await ycloud.sendWhatsAppMessage(to, text);
+
+        // Save in DB if it's part of a conversation
+        let savedMessage = null;
+        if (conversationId) {
+            savedMessage = await db.saveMessage(
+                conversationId, 
+                'OUTBOUND', 
+                text, 
+                'SENT', 
+                ycloudRes.id, 
+                null
+            );
+        }
+
+        res.status(200).json({ success: true, message: savedMessage });
+    } catch (error) {
+        console.error('Error sending manual message:', error);
+        res.status(500).json({ error: 'Failed to send message' });
+    }
+};
+
+/**
+ * Handle bulk outgoing messages for Campaigns
+ */
+exports.handleSendBulkCampaign = async (req, res) => {
+    try {
+        const { targets, branchId } = req.body;
+
+        if (!targets || !Array.isArray(targets) || targets.length === 0) {
+            return res.status(400).json({ error: 'Missing or invalid targets array' });
+        }
+
+        // Check wallet balance for bulk send
+        if (branchId) {
+            const hasCredit = await db.deductWalletCredit(branchId, targets.length);
+            if (!hasCredit) {
+                return res.status(402).json({ error: 'Insufficient message wallet balance for campaign.' });
+            }
+        }
+
+        // Send messages asynchronously in the background so we don't block the response
+        // In production, use a job queue like BullMQ
+        res.status(200).json({ success: true, message: `Started sending ${targets.length} messages` });
+
+        for (const target of targets) {
+            try {
+                // Send via YCloud
+                await ycloud.sendWhatsAppMessage(target.phoneNumber, target.message);
+                
+                // If we want to log these to whatsapp_messages, we need the conversation_id
+                // For now, campaigns are treated as broadcasts and tracked in active_campaigns
+            } catch (err) {
+                console.error(`Failed to send campaign message to ${target.phoneNumber}`, err.response?.data || err.message);
+            }
+        }
+
+    } catch (error) {
+        console.error('Error starting bulk campaign:', error);
+        // Do not return 500 if we already returned 200
+        if (!res.headersSent) {
+            res.status(500).json({ error: 'Failed to start campaign' });
+        }
+    }
+};

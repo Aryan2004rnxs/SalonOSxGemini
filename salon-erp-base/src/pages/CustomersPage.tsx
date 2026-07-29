@@ -721,31 +721,52 @@ export default function CustomersPage() {
     }
 
     if (deliveryChannel === 'AUTOMATED') {
-      if (credits < campaignTargets.length) {
-        setShowRechargeModal(true);
-        return;
+      try {
+        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL;
+        if (bridgeUrl) {
+          const res = await fetch(`${bridgeUrl}/campaign/send`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              targets: campaignTargets,
+              branchId: workspace?.branchId
+            })
+          });
+          
+          if (!res.ok) {
+            const errData = await res.json();
+            alert(`Campaign failed: ${errData.error || 'Unknown error'}`);
+            return;
+          }
+        } else {
+          console.warn('VITE_WHATSAPP_BRIDGE_URL is not set. Sending is mocked.');
+        }
+
+        // Deduct local credits for UI feel, but actual wallet is verified by backend
+        const newCredits = credits - campaignTargets.length;
+        setCredits(newCredits > 0 ? newCredits : 0);
+        localStorage.setItem(`salon_credits_${orgId}`, String(newCredits > 0 ? newCredits : 0));
+
+        const completedCampaign = {
+          ...campaignObj,
+          targets: campaignTargets.map(t => ({ ...t, sent: true, sentAt: new Date().toISOString() })),
+          sentCount: campaignTargets.length,
+          completed: true
+        };
+
+        const newHistory = [completedCampaign, ...campaignHistory];
+        setCampaignHistory(newHistory);
+        localStorage.setItem(`salon_campaign_history_${orgId}`, JSON.stringify(newHistory));
+
+        setLastCompletedCampaign(completedCampaign);
+        setCampaignStep(4);
+
+        // Log bulk campaign delivery to Supabase database
+        logBulkCampaignDelivery(selectedTargetIds, selectedOfferType!);
+      } catch (err) {
+        console.error('Failed to send campaign via bridge', err);
+        alert('Error connecting to WhatsApp Bridge');
       }
-
-      const newCredits = credits - campaignTargets.length;
-      setCredits(newCredits);
-      localStorage.setItem(`salon_credits_${orgId}`, String(newCredits));
-
-      const completedCampaign = {
-        ...campaignObj,
-        targets: campaignTargets.map(t => ({ ...t, sent: true, sentAt: new Date().toISOString() })),
-        sentCount: campaignTargets.length,
-        completed: true
-      };
-
-      const newHistory = [completedCampaign, ...campaignHistory];
-      setCampaignHistory(newHistory);
-      localStorage.setItem(`salon_campaign_history_${orgId}`, JSON.stringify(newHistory));
-
-      setLastCompletedCampaign(completedCampaign);
-      setCampaignStep(4);
-
-      // Log bulk campaign delivery to Supabase database
-      logBulkCampaignDelivery(selectedTargetIds, selectedOfferType!);
     } else {
       setActiveCampaign(campaignObj);
       localStorage.setItem(`salon_active_campaign_${orgId}`, JSON.stringify(campaignObj));
@@ -1473,7 +1494,7 @@ export default function CustomersPage() {
                       onClick={handleStartCampaign}
                       style={{
                         background: deliveryChannel === 'AUTOMATED' 
-                          ? 'linear-gradient(135deg, var(--primary-color) 0%, #ec4899 100%)' 
+                          ? 'linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%)' 
                           : 'var(--text-primary)',
                         color: '#fff'
                       }}

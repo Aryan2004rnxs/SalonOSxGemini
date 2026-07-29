@@ -1,0 +1,159 @@
+const { createClient } = require('@supabase/supabase-js');
+const WebSocket = require('ws');
+
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+if (!supabaseUrl || !supabaseServiceKey) {
+    console.error('Missing Supabase credentials in .env');
+}
+
+const supabase = createClient(supabaseUrl, supabaseServiceKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+    realtime: { transport: WebSocket }
+});
+
+async function findCustomerByPhone(phoneNumber) {
+    // Normalise phone number to look for formats like 919876543210 or 9876543210
+    const strippedPhone = phoneNumber.replace('+', '');
+    const { data, error } = await supabase
+        .from('customers')
+        .select('*, organizations(name)')
+        .or(`phone_number.eq.${strippedPhone},phone_number.eq.+${strippedPhone}`)
+        .limit(1)
+        .maybeSingle();
+
+    if (error && error.code !== 'PGRST116') throw error; // PGRST116 is 'no rows returned'
+    
+    if (!data) {
+        // Fallback for unknown customers: fetch the first org just for MVP context, 
+        // or return null for org so the AI prompts them to use the directory.
+        // For now, we will return null for org_id and let the directory handle it.
+        return {
+            id: null,
+            org_id: null,
+            org_name: null,
+            branch_id: null,
+            phone_number: strippedPhone
+        };
+    }
+    
+    return {
+        ...data,
+        org_name: data.organizations?.name || null
+    };
+}
+
+async function getOrCreateConversation(orgId, branchId, customerId, phoneNumber) {
+    // Check for existing conversation
+    let { data: conversation, error: selectErr } = await supabase
+        .from('whatsapp_conversations')
+        .select('*')
+        .eq('org_id', orgId)
+        .eq('phone_number', phoneNumber)
+        .maybeSingle();
+
+    if (selectErr) throw selectErr;
+
+    if (!conversation) {
+        // Create new conversation
+        const { data: newConv, error: insertErr } = await supabase
+            .from('whatsapp_conversations')
+            .insert([{
+                org_id: orgId,
+                branch_id: branchId || null,
+                customer_id: customerId || null,
+                phone_number: phoneNumber,
+                status: 'OPEN',
+                unread_count: 0
+            }])
+            .select()
+            .single();
+
+        if (insertErr) throw insertErr;
+        return newConv;
+    }
+
+    return conversation;
+}
+
+async function saveMessage(conversationId, direction, text, status, ycloudMessageId = null, sentByUserId = null) {
+    const { data, error } = await supabase
+        .from('whatsapp_messages')
+        .insert([{
+            conversation_id: conversationId,
+            direction,
+            message_text: text,
+            status,
+            ycloud_message_id: ycloudMessageId,
+            sent_by_user_id: sentByUserId
+        }])
+        .select()
+        .single();
+    
+    if (error) throw error;
+    
+    // Update conversation last_message
+    await supabase
+        .from('whatsapp_conversations')
+        .update({ 
+            last_message: text,
+            last_message_at: new Date().toISOString(),
+            status: 'OPEN',
+            unread_count: direction === 'INBOUND' ? undefined /* need raw sql or read/increment */ : 0 
+        })
+        .eq('id', conversationId);
+
+    return data;
+}
+
+async function updateMessageStatus(ycloudMessageId, newStatus) {
+    const { error } = await supabase
+        .from('whatsapp_messages')
+        .update({ status: newStatus })
+        .eq('ycloud_message_id', ycloudMessageId);
+        
+    if (error) throw error;
+}
+
+async function getUpcomingAppointments() {
+    // Mock implementation for reminders: fetch invoices/appointments for tomorrow
+    // This requires an appointments table or analyzing invoices depending on setup
+    return [];
+}
+
+async function deductWalletCredit(branchId, count = 1) {
+    if (!branchId) return false;
+    
+    // We use a raw RPC or increment if supported, but for now we'll fetch and update
+    // In production, an RPC function `decrement_wallet` is safer for concurrency
+    const { data: branch, error: fetchErr } = await supabase
+        .from('branches')
+        .select('message_wallet_balance')
+        .eq('id', branchId)
+        .single();
+        
+    if (fetchErr || !branch) return false;
+    
+    if (branch.message_wallet_balance < count) {
+        return false; // Not enough balance
+    }
+    
+    const { error: updateErr } = await supabase
+        .from('branches')
+        .update({ message_wallet_balance: branch.message_wallet_balance - count })
+        .eq('id', branchId);
+        
+    if (updateErr) return false;
+    return true;
+}
+
+module.exports = {
+    supabase,
+    findCustomerByPhone,
+    getOrCreateConversation,
+    saveMessage,
+    updateMessageStatus,
+    getUpcomingAppointments,
+    deductWalletCredit
+};
