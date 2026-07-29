@@ -8,6 +8,7 @@ import {
   type Auth,
   type ConfirmationResult,
 } from 'firebase/auth';
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 
 /**
  * Firebase Phone Auth — CUSTOMER project.
@@ -55,9 +56,45 @@ export function isFirebaseConfigured(): boolean {
 }
 
 let cachedApp: FirebaseApp | null = null;
+let appCheckInitialized = false;
+
+/**
+ * App Check attests that Phone Auth calls come from our actual site, not a script
+ * replaying our public config from a different origin. It sits in front of the
+ * reCAPTCHA-per-send verifier below — that one stops a single bot from mass-sending
+ * SMS, this one stops abuse from a cloned page. See FIREBASE_SETUP.md Step 6: it stays
+ * in monitor mode (no enforcement) until traffic looks normal, so start it even before
+ * enforcement is switched on in the console.
+ *
+ * No-ops if the site key isn't set — local/preview environments should keep working
+ * without one, and enforcement being off means nothing actually depends on this yet.
+ */
+function ensureAppCheck(app: FirebaseApp): void {
+  if (appCheckInitialized) return;
+  appCheckInitialized = true;
+
+  const siteKey = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
+  if (!siteKey) return;
+
+  if (process.env.NODE_ENV !== 'production') {
+    // Lets `next dev` / previews pass App Check once enforcement is on, without a real
+    // reCAPTCHA attestation. Firebase prints a debug token to the console on first run —
+    // register it under App Check → Manage debug tokens. Never set in production.
+    (self as typeof self & { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean }).FIREBASE_APPCHECK_DEBUG_TOKEN =
+      true;
+  }
+
+  initializeAppCheck(app, {
+    provider: new ReCaptchaV3Provider(siteKey),
+    isTokenAutoRefreshEnabled: true,
+  });
+}
 
 function getApp(): FirebaseApp {
-  if (cachedApp) return cachedApp;
+  if (cachedApp) {
+    ensureAppCheck(cachedApp);
+    return cachedApp;
+  }
   if (!isFirebaseConfigured()) {
     throw new Error(
       'Firebase is not configured. Set NEXT_PUBLIC_FIREBASE_* in your environment.'
@@ -65,6 +102,7 @@ function getApp(): FirebaseApp {
   }
   // Reuse an existing app across Fast Refresh / re-renders rather than re-initialising.
   cachedApp = getApps()[0] ?? initializeApp(config);
+  ensureAppCheck(cachedApp);
   return cachedApp;
 }
 

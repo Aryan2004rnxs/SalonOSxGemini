@@ -47,10 +47,11 @@ Development**.
 | `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` | No | `hivance-bookings.firebaseapp.com` |
 | `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | No | `hivance-bookings` |
 | `NEXT_PUBLIC_FIREBASE_APP_ID` | No | `1:123...:web:abc` |
+| `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` | No | Firebase Console → App Check → reCAPTCHA v3 |
 | `WHATSAPP_BRIDGE_URL` | No | `https://...run.app/api/whatsapp` |
 | `NEXT_PUBLIC_SITE_URL` | No | `https://booking.hivance.app` |
 
-> **Only the four `NEXT_PUBLIC_FIREBASE_*` values may carry that prefix.** Anything
+> **Only the `NEXT_PUBLIC_*` values above may carry that prefix.** Anything
 > prefixed `NEXT_PUBLIC_` is inlined into the browser bundle. `supabase-server.ts` throws
 > at startup if it finds the service key under such a name, and CI greps the built bundle
 > for the secret names as a second check.
@@ -246,7 +247,7 @@ misconfigured project or someone probing the endpoint.
 - [ ] App Check registered (monitor mode)
 - [ ] Blaze plan + budget alert set
 - [ ] Vercel project created with **Root Directory `booking-portal`**
-- [ ] All 10 env vars set for Production, Preview, Development
+- [ ] All 11 env vars set for Production, Preview, Development
 - [ ] Custom domain + CNAME resolving
 - [ ] Three GitHub secrets added
 - [ ] Vercel Ignored Build Step = `exit 0`
