@@ -31,7 +31,11 @@ export const metadata: Metadata = {
     template: '%s · Hivance Bookings',
   },
   description: 'Book your next salon appointment in under a minute.',
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://booking.hivance.app'),
+  metadataBase: new URL(
+    (process.env.NEXT_PUBLIC_SITE_URL || 'https://booking.hivance.app').startsWith('http')
+      ? (process.env.NEXT_PUBLIC_SITE_URL || 'https://booking.hivance.app')
+      : `https://${process.env.NEXT_PUBLIC_SITE_URL}`
+  ),
   openGraph: {
     type: 'website',
     siteName: 'Hivance Bookings',
