@@ -1,25 +1,35 @@
 # Cloud Build → Artifact Registry → Cloud Run for the AI orchestrator.
 # Mirrors services/auth-bridge/cloudbuild.yaml, adapted for a container on Cloud Run.
 #
-# Trigger with:
-#   gcloud builds submit --config gemini-orchestrator/cloudbuild.yaml gemini-orchestrator
+# Works BOTH ways:
+#  • Auto (CI): a Cloud Build trigger on push to main, filtered to gemini-orchestrator/**.
+#    The trigger runs from the REPO ROOT, so the Docker build context is the subfolder.
+#  • Manual:  gcloud builds submit --config gemini-orchestrator/cloudbuild.yaml .
+#    (run from repo root — context is still gemini-orchestrator via the -f/context args)
 substitutions:
   _REGION: asia-south1
   _SERVICE: gemini-orchestrator
   _REPO: hivance
   _VERTEX_LOCATION: us-central1
   _RUNTIME_SA: gemini-orchestrator-run@salonos-500214.iam.gserviceaccount.com
+  # Image-capable Gemini model for the generate/edit tool (Phase A4). Overridable here
+  # without touching code if a region needs a different id.
+  _IMAGE_MODEL: gemini-2.5-flash-image
 
 steps:
   - name: gcr.io/cloud-builders/docker
     id: build
+    # Build context + Dockerfile are the subfolder, so this is correct whether the
+    # source root is the repo (trigger) or the folder (manual submit).
     args:
       - build
       - -t
       - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA
       - -t
       - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:latest
-      - .
+      - -f
+      - gemini-orchestrator/Dockerfile
+      - gemini-orchestrator
 
   - name: gcr.io/cloud-builders/docker
     id: push
@@ -39,8 +49,10 @@ steps:
       - --memory=1Gi
       - --timeout=120
       - --concurrency=20
+      # Scale to zero when idle — no requests, no bill.
+      - --min-instances=0
       - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_ANON_KEY=SUPABASE_ANON_KEY:latest,DATABASE_URL=DATABASE_URL:latest
-      - --set-env-vars=GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=${_VERTEX_LOCATION},GEMINI_MODEL=gemini-2.5-flash
+      - --set-env-vars=GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=${_VERTEX_LOCATION},GEMINI_MODEL=gemini-2.5-flash,GEMINI_IMAGE_MODEL=${_IMAGE_MODEL}
 
 images:
   - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA
@@ -48,3 +60,4 @@ images:
 
 options:
   logging: CLOUD_LOGGING_ONLY
+  # Default machine (no upsize) — a ~3-min build doesn't benefit from a bigger, pricier VM.
