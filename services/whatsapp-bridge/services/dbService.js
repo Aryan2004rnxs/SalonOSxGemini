@@ -154,6 +154,57 @@ async function deductWalletCredit(branchId, count = 1) {
     return true;
 }
 
+async function checkWhatsAppPermissions(branchId, messageType) {
+    if (!branchId) return true; // If no branch provided, default true (or maybe false depending on strictness)
+    
+    // 1. Check Admin Premium Permissions
+    const { data: adminPerms, error: adminErr } = await supabase
+        .from('admin_whatsapp_permissions')
+        .select('*')
+        .eq('branch_id', branchId)
+        .maybeSingle();
+        
+    if (adminErr) {
+        console.error('Error fetching admin permissions:', adminErr);
+        return false;
+    }
+    
+    // If no row exists or premium is not enabled, block.
+    if (!adminPerms || !adminPerms.is_premium_enabled) {
+        return false;
+    }
+    
+    // If Private Setup is requested, ensure it is APPROVED.
+    if (adminPerms.setup_type === 'PRIVATE' && adminPerms.private_status !== 'APPROVED') {
+        return false;
+    }
+    
+    // 2. Check Manager Settings (Granular)
+    const { data: managerSettings, error: managerErr } = await supabase
+        .from('branch_whatsapp_settings')
+        .select('*')
+        .eq('branch_id', branchId)
+        .maybeSingle();
+        
+    if (managerErr) {
+        console.error('Error fetching manager settings:', managerErr);
+        return false;
+    }
+    
+    // If no settings exist, default block (or assume true if we want loose fallback)
+    if (!managerSettings || !managerSettings.is_enabled) {
+        return false;
+    }
+    
+    // Check specific type
+    if (messageType === 'billing' && !managerSettings.enable_billing_messages) return false;
+    if (messageType === 'campaign' && !managerSettings.enable_campaign_messages) return false;
+    if (messageType === 'booking' && !managerSettings.enable_booking_messages) return false;
+    
+    // Manual messages or types not explicitly handled above are allowed if is_enabled is true
+    return true;
+}
+
 module.exports = {
     supabase,
     findCustomerByPhone,
@@ -161,5 +212,6 @@ module.exports = {
     saveMessage,
     updateMessageStatus,
     getUpcomingAppointments,
-    deductWalletCredit
+    deductWalletCredit,
+    checkWhatsAppPermissions
 };

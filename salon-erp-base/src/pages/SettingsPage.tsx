@@ -8,6 +8,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { getWhatsAppSettings, updateWhatsAppSettings, getWhatsAppPermissions, requestPrivateNumber, WhatsAppSettings, WhatsAppPermissions } from '../services/whatsappService';
 import './auth/auth.css';
 
 interface Branch {
@@ -98,6 +99,13 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
   const [salonDetailsError, setSalonDetailsError] = useState('');
   const [salonDetailsSuccess, setSalonDetailsSuccess] = useState('');
 
+  // WhatsApp Settings state
+  const [showWASetup, setShowWASetup] = useState(false);
+  const [waSettings, setWaSettings] = useState<WhatsAppSettings | null>(null);
+  const [waPerms, setWaPerms] = useState<WhatsAppPermissions | null>(null);
+  const [waLoading, setWaLoading] = useState(false);
+  const [waPrivateNumberInput, setWaPrivateNumberInput] = useState('');
+  
   const isOwnerOrManager = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
 
   useEffect(() => {
@@ -106,6 +114,47 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
       setEnableWalletsState(workspace.enableWallets);
     }
   }, [workspace]);
+
+  // Fetch WhatsApp Settings when opening the section
+  useEffect(() => {
+    async function loadWASetup() {
+      if (showWASetup && workspace?.branchId) {
+        setWaLoading(true);
+        const perms = await getWhatsAppPermissions(workspace.branchId);
+        const settings = await getWhatsAppSettings(workspace.branchId);
+        setWaPerms(perms);
+        setWaSettings(settings);
+        setWaLoading(false);
+      }
+    }
+    loadWASetup();
+  }, [showWASetup, workspace?.branchId]);
+
+  async function handleToggleWASetting(field: keyof WhatsAppSettings, value: boolean) {
+    if (!workspace?.branchId || !waSettings) return;
+    const newSettings = { ...waSettings, [field]: value };
+    setWaSettings(newSettings); // Optimistic UI
+    try {
+      await updateWhatsAppSettings(workspace.branchId, { [field]: value });
+    } catch (e) {
+      alert('Failed to update setting');
+      setWaSettings(waSettings); // Revert
+    }
+  }
+
+  async function handleRequestPrivateWaNumber() {
+    if (!workspace?.branchId || !waPrivateNumberInput.trim()) return;
+    setWaLoading(true);
+    try {
+      await requestPrivateNumber(workspace.branchId, waPrivateNumberInput.trim());
+      const perms = await getWhatsAppPermissions(workspace.branchId);
+      setWaPerms(perms);
+    } catch (e) {
+      alert('Failed to request private number.');
+    } finally {
+      setWaLoading(false);
+    }
+  }
 
   async function handleUpdateWorkflow(mode: 'BILLING_FIRST' | 'CUSTOMER_FIRST') {
     if (!workspace?.branchId || !workspace?.orgId) return;
@@ -856,34 +905,124 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
 
             <hr style={{ border: 'none', borderTop: '1px solid var(--border-color)', margin: '0.25rem 0' }} />
 
-            {/* WhatsApp Toggle (Coming Soon) */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', opacity: 0.65 }}>
-              <div>
-                <div style={{ fontSize: '0.875rem', fontWeight: 650, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  WhatsApp Alerts <span style={{ fontSize: '0.625rem', fontWeight: 700, padding: '1px 5px', borderRadius: '3px', color: 'var(--accent-secondary)', background: 'var(--accent-secondary-light)' }}>COMING SOON</span>
+            {/* WhatsApp Premium Feature Toggle */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', opacity: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div>
+                  <div style={{ fontSize: '0.875rem', fontWeight: 650, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    WhatsApp Setup <span style={{ fontSize: '0.625rem', fontWeight: 700, padding: '1px 5px', borderRadius: '3px', color: 'var(--accent-primary)', background: 'var(--accent-primary-light)' }}>PREMIUM</span>
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>Send automated reminders, recalls, and digital receipts on WhatsApp.</div>
                 </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>Send automated reminders, recalls, and digital receipts on WhatsApp.</div>
+                <button 
+                  className="btn btn-outline" 
+                  style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem', borderRadius: 'var(--radius-md)' }}
+                  onClick={() => setShowWASetup(!showWASetup)}
+                >
+                  {showWASetup ? 'Close' : 'Configure'}
+                </button>
               </div>
-              <label className="switch" style={{ position: 'relative', display: 'inline-block', width: '38px', height: '22px', flexShrink: 0, cursor: 'not-allowed' }}>
-                <input
-                  type="checkbox"
-                  disabled
-                  checked={false}
-                  onChange={() => {}}
-                  style={{ opacity: 0, width: 0, height: 0 }}
-                />
-                <span className="slider" style={{
-                  position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-                  backgroundColor: 'var(--bg-tertiary)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '22px'
-                }}>
-                  <span style={{
-                    position: 'absolute', content: '""', height: '16px', width: '16px', left: '2px', bottom: '2px',
-                    backgroundColor: 'white', borderRadius: '50%'
-                  }} />
-                </span>
-              </label>
+
+              {showWASetup && (
+                <div style={{ background: 'var(--bg-tertiary)', padding: '1rem', borderRadius: 'var(--radius-md)', marginTop: '0.5rem' }}>
+                  {waLoading ? (
+                    <div style={{ display: 'flex', justifyContent: 'center', padding: '1rem' }}><Loader2 className="animate-spin text-tertiary" size={20} /></div>
+                  ) : !waPerms?.is_premium_enabled ? (
+                    <div style={{ textAlign: 'center', padding: '1rem 0' }}>
+                      <Lock size={32} color="var(--text-tertiary)" style={{ margin: '0 auto 0.5rem auto' }} />
+                      <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>Premium Feature</div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: '0.25rem' }}>Upgrade your plan to unlock WhatsApp automation.</div>
+                      <button className="btn btn-primary" style={{ marginTop: '1rem' }} onClick={() => alert('Contact Support to upgrade!')}>Upgrade Plan</button>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                      
+                      {/* Universal vs Private Selection (Visual only, changes based on status) */}
+                      <div style={{ background: 'var(--bg-primary)', padding: '0.75rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)' }}>
+                        <div style={{ fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.5rem' }}>Sender Identity</div>
+                        
+                        {waPerms.setup_type === 'UNIVERSAL' && waPerms.private_status === 'NONE' && (
+                          <div>
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginBottom: '0.5rem' }}>
+                              Currently using our <b>Universal Hivance Number</b>. To use your own number, request a Private Setup.
+                            </div>
+                            <div style={{ display: 'flex', gap: '0.5rem' }}>
+                              <input 
+                                type="text" 
+                                className="input-field" 
+                                placeholder="Enter your 10-digit number"
+                                style={{ flex: 1, padding: '0.4rem', fontSize: '0.8125rem' }}
+                                value={waPrivateNumberInput}
+                                onChange={(e) => setWaPrivateNumberInput(e.target.value)}
+                              />
+                              <button className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem' }} onClick={handleRequestPrivateWaNumber}>
+                                Request
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {waPerms.private_status === 'PENDING' && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent-secondary)', fontSize: '0.75rem', fontWeight: 600 }}>
+                            <Loader2 className="animate-spin" size={16} /> 
+                            Setting up your private number: {waPerms.private_number}. Please wait.
+                          </div>
+                        )}
+
+                        {waPerms.private_status === 'APPROVED' && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--success-color)', fontSize: '0.75rem', fontWeight: 600 }}>
+                            <CheckCircle2 size={16} /> 
+                            Private Number Active: {waPerms.private_number}
+                          </div>
+                        )}
+                        
+                        {waPerms.private_status === 'REJECTED' && (
+                          <div style={{ color: 'var(--danger-color)', fontSize: '0.75rem' }}>
+                            Private number request was rejected. Please contact support.
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Granular Toggles (Only show if not pending) */}
+                      {waSettings && waPerms.private_status !== 'PENDING' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                          <div style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Message Preferences</div>
+                          
+                          {[
+                            { key: 'is_enabled', label: 'Enable All WhatsApp Features' },
+                            { key: 'enable_billing_messages', label: 'Send Digital Receipts' },
+                            { key: 'enable_booking_messages', label: 'Send Booking Confirmations' },
+                            { key: 'enable_campaign_messages', label: 'Allow Bulk Campaigns' },
+                          ].map((setting) => (
+                            <div key={setting.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{setting.label}</span>
+                              <label className="switch" style={{ position: 'relative', display: 'inline-block', width: '38px', height: '22px', flexShrink: 0 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean((waSettings as any)[setting.key])}
+                                  onChange={(e) => handleToggleWASetting(setting.key as keyof WhatsAppSettings, e.target.checked)}
+                                  style={{ opacity: 0, width: 0, height: 0 }}
+                                />
+                                <span className="slider" style={{
+                                  position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+                                  backgroundColor: (waSettings as any)[setting.key] ? 'var(--accent-primary)' : 'var(--bg-tertiary)',
+                                  border: '1px solid var(--border-color)',
+                                  borderRadius: '22px', transition: '0.4s'
+                                }}>
+                                  <span style={{
+                                    position: 'absolute', content: '""', height: '16px', width: '16px', left: (waSettings as any)[setting.key] ? '20px' : '2px', bottom: '2px',
+                                    backgroundColor: 'white', borderRadius: '50%', transition: '0.4s'
+                                  }} />
+                                </span>
+                              </label>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <hr style={{ border: 'none', borderTop: '1px solid var(--border-color)', margin: '0.25rem 0' }} />

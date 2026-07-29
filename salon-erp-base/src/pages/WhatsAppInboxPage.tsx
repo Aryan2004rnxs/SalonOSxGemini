@@ -92,7 +92,8 @@ export default function WhatsAppInboxPage() {
                 activeConversation.id,
                 activeConversation.phone_number,
                 newMessage.trim(),
-                user.id
+                user.id,
+                workspace?.branchId || ''
             );
             setNewMessage('');
             // Optimistic update could go here, but Supabase realtime will catch it quickly
