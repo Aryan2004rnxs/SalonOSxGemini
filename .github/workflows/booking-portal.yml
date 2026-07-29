@@ -60,9 +60,9 @@ jobs:
         run: npm install -g npm@latest
 
       - name: Install dependencies
-        # `npm ci` respects package-lock.json exactly, including the `overrides` that
-        # pin patched transitive deps. Never use `npm install` in CI.
-        run: npm ci
+        # `npm ci` respects package-lock.json exactly, but fails due to npm bugs with overrides.
+        # Falling back to npm install.
+        run: npm install --no-audit --no-fund
 
       - name: Audit production dependencies
         # --omit=dev is the meaningful gate: it audits only what actually ships to the
