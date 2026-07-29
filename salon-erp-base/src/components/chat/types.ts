@@ -25,7 +25,16 @@ export type MessagePart =
   | { type: 'text'; text: string }
   | { type: 'card'; title: string; rows: CardRow[]; actions?: CardAction[] }
   | { type: 'audio'; url: string; transcript?: string }
-  | { type: 'image'; url: string; downloadUrl: string; caption?: string };
+  | {
+      type: 'image';
+      /** Displayable URL. For our media this is a short-lived Supabase signed URL. */
+      url: string;
+      /** Download-disposition URL. Absent for user uploads (nothing to "save as poster"). */
+      downloadUrl?: string;
+      caption?: string;
+      /** 'upload' = a photo the user attached; 'generated' = an AI poster. Defaults to 'generated'. */
+      kind?: 'upload' | 'generated';
+    };
 
 export type ChatRole = 'user' | 'assistant';
 

@@ -10,10 +10,15 @@ from __future__ import annotations
 import os
 from typing import Any
 
+import httpx
 from supabase import Client, create_client
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", "").strip()
+
+# Bucket holding AI Copilot media (uploads + generated images). Private: every read
+# is RLS-checked against the caller's org (see salon-erp-base/docs/ai_media.sql).
+AI_MEDIA_BUCKET = "ai-media"
 
 # Transient (non-persisted) ADK state keys carrying the caller's identity for
 # the duration of a single run. The `temp:` prefix keeps them out of the
@@ -49,3 +54,74 @@ def client_from_state(state: Any) -> Client:
     if not token:
         raise PermissionError("Missing user auth token in session state; refusing to query tenant data.")
     return tenant_client(str(token))
+
+
+class StorageError(Exception):
+    """Raised when an object fetch/upload against Supabase Storage fails."""
+
+
+def _storage_object_url(path: str) -> str:
+    if not SUPABASE_URL:
+        raise RuntimeError("SUPABASE_URL is not configured.")
+    # Clean, RLS-checked read path for a single object in the private bucket.
+    return f"{SUPABASE_URL}/storage/v1/object/{AI_MEDIA_BUCKET}/{path.lstrip('/')}"
+
+
+def download_media(user_token: str, path: str, *, max_bytes: int = 10 * 1024 * 1024) -> bytes:
+    """Fetch one object from the ai-media bucket AS the given user.
+
+    Deliberately a direct HTTP GET with the user's bearer token rather than the
+    supabase-py storage client: tenant_client only auths PostgREST, and Storage
+    reads are gated by their own RLS policy on storage.objects. Passing the user's
+    JWT here means Postgres enforces org isolation on the object exactly as it does
+    for tabular data — a path outside the caller's org returns 400/404, never bytes.
+
+    `max_bytes` is a defensive ceiling matching the bucket's 10 MB limit.
+    """
+    if not SUPABASE_ANON_KEY:
+        raise RuntimeError("SUPABASE_ANON_KEY is not configured.")
+
+    headers = {"apikey": SUPABASE_ANON_KEY, "Authorization": f"Bearer {user_token}"}
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            resp = client.get(_storage_object_url(path), headers=headers)
+    except httpx.HTTPError as exc:
+        raise StorageError(f"Storage request failed: {exc}") from exc
+
+    if resp.status_code != 200:
+        # 400/404 here is the normal RLS denial for an object outside the caller's org.
+        raise StorageError(f"Could not read media (status {resp.status_code}).")
+
+    data = resp.content
+    if len(data) > max_bytes:
+        raise StorageError(f"Media exceeds the {max_bytes}-byte limit.")
+    return data
+
+
+def upload_media(
+    user_token: str, path: str, data: bytes, content_type: str, *, upsert: bool = False
+) -> None:
+    """Upload one object to the ai-media bucket AS the given user (RLS-enforced).
+
+    Used by the image-generation tool to write results back into the caller's own
+    org/user folder. The Storage insert policy requires the key's first two folders
+    to be the caller's org_id and uid — so this can only ever write where allowed.
+    """
+    if not SUPABASE_ANON_KEY:
+        raise RuntimeError("SUPABASE_ANON_KEY is not configured.")
+
+    headers = {
+        "apikey": SUPABASE_ANON_KEY,
+        "Authorization": f"Bearer {user_token}",
+        "Content-Type": content_type,
+        # Supabase honors x-upsert to allow overwriting an existing key.
+        "x-upsert": "true" if upsert else "false",
+    }
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            resp = client.post(_storage_object_url(path), headers=headers, content=data)
+    except httpx.HTTPError as exc:
+        raise StorageError(f"Storage upload failed: {exc}") from exc
+
+    if resp.status_code not in (200, 201):
+        raise StorageError(f"Could not upload media (status {resp.status_code}): {resp.text[:200]}")

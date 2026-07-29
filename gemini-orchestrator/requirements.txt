@@ -6,6 +6,7 @@ google-adk[db]>=2.4.0,<3     # agent loop, tools, sessions; [db] adds SQLAlchemy
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 supabase>=2.9.0              # tenant data access (postgrest.auth per-request JWT)
+httpx>=0.27.0               # direct RLS-scoped Storage object GET/POST (see app/supa.py)
 pyjwt[crypto]>=2.9.0         # verify the Supabase ES256 JWT via JWKS
 pydantic>=2.8.0
 

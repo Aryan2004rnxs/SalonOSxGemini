@@ -319,6 +319,103 @@
   padding: 0.375rem 0.75rem;
 }
 
+/* ---- Composer: attach button + staged image strip ---- */
+.ai-attach-btn {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.ai-attach-btn:hover:not(:disabled) {
+  border-color: var(--accent-secondary);
+  color: var(--accent-secondary);
+  background: var(--bg-tertiary);
+}
+.ai-attach-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ai-attachment-strip {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.625rem 1rem;
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border-color);
+}
+
+.ai-attachment-thumb {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+  animation: bubbleSlide 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ai-attachment-thumb.is-error {
+  border-color: rgba(239, 68, 68, 0.5);
+}
+.ai-attachment-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ai-attachment-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+}
+.ai-attachment-overlay-error {
+  background: rgba(239, 68, 68, 0.55);
+}
+
+.ai-attachment-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s ease;
+}
+.ai-attachment-remove:hover {
+  background: #ef4444;
+}
+
+.ai-spin {
+  animation: spin 0.8s linear infinite;
+}
+
+/* User-uploaded images sit slightly narrower and lose the poster chrome. */
+.user-sent .ai-image-preview {
+  max-width: 220px;
+}
+
 /* ---- Desktop: sidebar becomes a static column ---- */
 @media (min-width: 860px) {
   .chat-history-toggle {

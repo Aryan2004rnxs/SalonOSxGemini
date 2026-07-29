@@ -6,6 +6,9 @@ import {
   listThreads,
   sendChatMessage,
 } from '../../services/aiService';
+import type { ChatAttachment } from '../../services/aiService';
+import { attachMediaToSession, signedUrl } from '../../services/mediaService';
+import type { UploadedMedia } from '../../services/mediaService';
 import type { ChatMessage, ChatThread, MessagePart } from './types';
 
 function newId(): string {
@@ -29,7 +32,7 @@ export interface UseChat {
   isTyping: boolean;
   threadsLoading: boolean;
   messagesLoading: boolean;
-  send: (text: string) => Promise<void>;
+  send: (text: string, attachments?: UploadedMedia[]) => Promise<void>;
   selectThread: (id: string) => Promise<void>;
   startNewThread: () => void;
   removeThread: (id: string) => Promise<void>;
@@ -78,21 +81,49 @@ export function useChat(): UseChat {
     setMessages([]);
   }, []);
 
-  const send = useCallback(async (text: string) => {
+  const send = useCallback(async (text: string, attachments: UploadedMedia[] = []) => {
     const trimmed = text.trim();
-    if (!trimmed || isTyping) return;
+    // A turn is valid with text OR at least one attached image.
+    if ((!trimmed && attachments.length === 0) || isTyping) return;
+
+    // Resolve signed URLs so the user's own bubble shows the images it sent.
+    // A signing failure must not block the message — we just skip that thumbnail.
+    const imageParts: MessagePart[] = (
+      await Promise.all(
+        attachments.map(async (m): Promise<MessagePart | null> => {
+          try {
+            return { type: 'image', url: await signedUrl(m.storagePath), kind: 'upload' };
+          } catch {
+            return null;
+          }
+        }),
+      )
+    ).filter((p): p is MessagePart => p !== null);
+
+    const userParts: MessagePart[] = [...imageParts];
+    if (trimmed) userParts.push({ type: 'text', text: trimmed });
 
     const userMessage: ChatMessage = {
       id: newId(),
       role: 'user',
-      parts: [{ type: 'text', text: trimmed }],
+      parts: userParts,
       createdAt: new Date().toISOString(),
     };
     setMessages(prev => [...prev, userMessage]);
     setIsTyping(true);
 
+    const wireAttachments: ChatAttachment[] = attachments.map(m => ({
+      media_id: m.mediaId,
+      storage_path: m.storagePath,
+      mime_type: m.mimeType,
+    }));
+
     try {
-      const res = await sendChatMessage({ sessionId: activeRef.current ?? undefined, message: trimmed });
+      const res = await sendChatMessage({
+        sessionId: activeRef.current ?? undefined,
+        message: trimmed,
+        attachments: wireAttachments,
+      });
       const assistantMessage: ChatMessage = {
         id: newId(),
         role: 'assistant',
@@ -101,6 +132,12 @@ export function useChat(): UseChat {
       };
       setMessages(prev => [...prev, assistantMessage]);
       if (!activeRef.current && res.session_id) setActiveThreadId(res.session_id);
+
+      // Bind staged uploads to the (possibly newly-created) thread so history can find them.
+      const threadId = activeRef.current ?? res.session_id;
+      if (threadId && attachments.length) {
+        void attachMediaToSession(attachments.map(m => m.mediaId), threadId);
+      }
       void refreshThreads();
     } catch (err) {
       setMessages(prev => [

@@ -62,11 +62,30 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-/** Send one chat turn. Omit `sessionId` to start a new thread; the backend returns the id. */
-export async function sendChatMessage(params: { sessionId?: string; message: string }): Promise<ChatResponseDTO> {
+/** One image travelling with a chat turn (referenced by its Storage path, not bytes). */
+export interface ChatAttachment {
+  media_id: string;
+  storage_path: string;
+  mime_type: string;
+}
+
+/**
+ * Send one chat turn. Omit `sessionId` to start a new thread; the backend returns the id.
+ * `attachments` reference images already uploaded to Storage; the orchestrator fetches
+ * their bytes under the caller's JWT and shows them to the model (wired in Phase A3).
+ */
+export async function sendChatMessage(params: {
+  sessionId?: string;
+  message: string;
+  attachments?: ChatAttachment[];
+}): Promise<ChatResponseDTO> {
   return request<ChatResponseDTO>('/api/ai/chat', {
     method: 'POST',
-    body: JSON.stringify({ session_id: params.sessionId ?? null, message: params.message }),
+    body: JSON.stringify({
+      session_id: params.sessionId ?? null,
+      message: params.message,
+      attachments: params.attachments ?? [],
+    }),
   });
 }
 

@@ -16,7 +16,7 @@ from google.genai import types
 
 from .agent import get_runner, request_auth_token, request_org_id
 from .auth import AuthContext, AuthError, verify_supabase_jwt
-from .schemas import ChatRequest, ChatResponse, SessionDetail, SessionListResponse
+from .schemas import Attachment, ChatRequest, ChatResponse, SessionDetail, SessionListResponse
 from .session import (
     APP_NAME,
     delete_thread,
@@ -24,6 +24,10 @@ from .session import (
     get_thread,
     list_thread_summaries,
 )
+from .supa import StorageError, download_media
+
+# Image types the model accepts inline; mirrors the bucket's allowed_mime_types.
+_ALLOWED_IMAGE_MIME = {"image/png", "image/jpeg", "image/webp"}
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("hivance.orchestrator")
@@ -54,6 +58,43 @@ def _authenticate(authorization: Optional[str]) -> AuthContext:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
 
+def _build_user_message(
+    text: str, attachments: list[Attachment], auth: AuthContext
+) -> types.Content:
+    """Assemble the user turn: attached images (fetched RLS-scoped) + the text.
+
+    Each object is fetched AS the caller, so Postgres RLS is the real gate. As
+    defense-in-depth we also require the key's first folder to equal the caller's
+    org_id, and skip anything with an unexpected mime — a corrupt/oversized/foreign
+    object is dropped rather than failing the whole turn.
+    """
+    parts: list[types.Part] = []
+    for att in attachments:
+        if att.mime_type not in _ALLOWED_IMAGE_MIME:
+            logger.warning("Skipping attachment with disallowed mime: %s", att.mime_type)
+            continue
+        # Path is {org_id}/{user_id}/... — first segment must be the caller's org.
+        first_folder = att.storage_path.split("/", 1)[0]
+        if not auth.org_id or first_folder != str(auth.org_id):
+            logger.warning("Skipping attachment outside caller org: %s", att.storage_path)
+            continue
+        try:
+            data = download_media(auth.token, att.storage_path)
+        except StorageError:
+            logger.warning("Attachment fetch denied/failed: %s", att.storage_path)
+            continue
+        parts.append(types.Part.from_bytes(data=data, mime_type=att.mime_type))
+
+    # Text after the images so the model reads the instruction in context of them.
+    if text:
+        parts.append(types.Part(text=text))
+    if not parts:
+        # Never send an empty turn to the model.
+        parts.append(types.Part(text="(no message)"))
+
+    return types.Content(role="user", parts=parts)
+
+
 @app.get("/healthz")
 async def healthz() -> dict:
     return {"status": "ok"}
@@ -78,7 +119,7 @@ async def chat(body: ChatRequest, authorization: Optional[str] = Header(default=
     request_auth_token.set(auth.token)
     request_org_id.set(auth.org_id)
 
-    new_message = types.Content(role="user", parts=[types.Part(text=body.message)])
+    new_message = _build_user_message(body.message, body.attachments, auth)
 
     final_text = ""
     cards: list[dict] = []

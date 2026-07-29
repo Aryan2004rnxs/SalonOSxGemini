@@ -4,6 +4,8 @@ import { ArrowLeft, PanelLeft, Sparkles } from 'lucide-react';
 import ChatSidebar from '../components/chat/ChatSidebar';
 import ChatWindow from '../components/chat/ChatWindow';
 import { useChat } from '../components/chat/useChat';
+import { useAttachments } from '../components/chat/useAttachments';
+import { useToast } from '../contexts/ToastContext';
 import './ai-page.css';
 import '../components/chat/chat.css';
 
@@ -28,14 +30,20 @@ export default function AIPage() {
     removeThread,
   } = useChat();
 
+  const { showToast } = useToast();
+  const attachments = useAttachments((msg) => showToast(msg, 'error'));
+
   const [input, setInput] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const handleSend = (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    const ready = attachments.readyMedia();
+    // Nothing to send, or images still uploading — ignore.
+    if ((!trimmed && ready.length === 0) || attachments.hasPending) return;
     setInput('');
-    void send(trimmed);
+    attachments.clear();
+    void send(trimmed, ready);
   };
 
   const handleSelect = (id: string) => {
@@ -87,6 +95,7 @@ export default function AIPage() {
           onInputChange={setInput}
           onSend={handleSend}
           suggestions={SUGGESTIONS}
+          attachments={attachments}
         />
       </div>
     </div>

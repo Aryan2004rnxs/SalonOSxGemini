@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'react';
-import type { FormEvent } from 'react';
-import { Sparkles, Send } from 'lucide-react';
+import type { ChangeEvent, FormEvent } from 'react';
+import { Sparkles, Send, ImagePlus, X, LoaderCircle, AlertTriangle } from 'lucide-react';
 import clsx from 'clsx';
 import MessageRenderer from './messages/MessageRenderer';
+import { ACCEPTED_IMAGE_TYPES } from '../../services/mediaService';
+import type { UseAttachments } from './useAttachments';
 import type { ChatMessage } from './types';
 
 interface ChatWindowProps {
@@ -13,9 +15,10 @@ interface ChatWindowProps {
   onInputChange: (value: string) => void;
   onSend: (text: string) => void;
   suggestions: string[];
+  attachments: UseAttachments;
 }
 
-/** Active messaging window: scrollable message list + typing indicator + input. */
+/** Active messaging window: scrollable message list + typing indicator + composer (text + images). */
 export default function ChatWindow({
   messages,
   isTyping,
@@ -24,19 +27,31 @@ export default function ChatWindow({
   onInputChange,
   onSend,
   suggestions,
+  attachments,
 }: ChatWindowProps) {
   const endRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isTyping]);
+  }, [messages, isTyping, attachments.staged.length]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     onSend(input);
   };
 
+  const onPickFiles = (e: ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files?.length) attachments.add(e.target.files);
+    // Reset so re-picking the same file fires onChange again.
+    e.target.value = '';
+  };
+
   const showEmpty = !loading && messages.length === 0;
+  const hasStaged = attachments.staged.length > 0;
+  // Something to send (text or a ready image) and nothing still uploading.
+  const canSend = (input.trim().length > 0 || attachments.readyMedia().length > 0)
+    && !isTyping && !attachments.hasPending;
 
   return (
     <section className="chat-window">
@@ -52,8 +67,8 @@ export default function ChatWindow({
             <div className="ai-avatar-circle chat-empty-avatar"><Sparkles size={20} /></div>
             <h3 className="h3">How can I help with your salon?</h3>
             <p className="text-small">
-              Ask about today&apos;s numbers, stylist performance, or staff commissions. I read live data
-              scoped to your salon only.
+              Ask about today&apos;s numbers, stylist performance, or staff commissions. Attach a photo to
+              create marketing posters. I read live data scoped to your salon only.
             </p>
           </div>
         ) : (
@@ -96,19 +111,63 @@ export default function ChatWindow({
         </div>
       )}
 
+      {hasStaged && (
+        <div className="ai-attachment-strip">
+          {attachments.staged.map(a => (
+            <div key={a.localId} className={clsx('ai-attachment-thumb', a.status === 'error' && 'is-error')}>
+              <img src={a.previewUrl} alt={a.fileName} />
+              {a.status === 'uploading' && (
+                <div className="ai-attachment-overlay"><LoaderCircle size={18} className="ai-spin" /></div>
+              )}
+              {a.status === 'error' && (
+                <div className="ai-attachment-overlay ai-attachment-overlay-error" title={a.errorMessage}>
+                  <AlertTriangle size={18} />
+                </div>
+              )}
+              <button
+                type="button"
+                className="ai-attachment-remove"
+                onClick={() => attachments.remove(a.localId)}
+                aria-label={`Remove ${a.fileName}`}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       <form className="ai-input-form" onSubmit={submit}>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept={ACCEPTED_IMAGE_TYPES.join(',')}
+          multiple
+          hidden
+          onChange={onPickFiles}
+        />
+        <button
+          type="button"
+          className="ai-attach-btn"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={isTyping || !attachments.canAttachMore}
+          aria-label="Attach image"
+          title={attachments.canAttachMore ? 'Attach image' : 'Attachment limit reached'}
+        >
+          <ImagePlus size={18} />
+        </button>
         <input
           type="text"
           className="ai-chat-input"
           value={input}
           onChange={e => onInputChange(e.target.value)}
-          placeholder="Ask anything about your salon…"
+          placeholder={hasStaged ? 'Describe what to do with your image…' : 'Ask anything about your salon…'}
           disabled={isTyping}
         />
         <button
           type="submit"
           className="btn btn-primary ai-chat-send-btn"
-          disabled={!input.trim() || isTyping}
+          disabled={!canSend}
           aria-label="Send message"
         >
           <Send size={16} />

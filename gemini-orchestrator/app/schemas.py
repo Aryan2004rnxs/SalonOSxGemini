@@ -50,9 +50,25 @@ class ImagePart(BaseModel):
 MessagePart = Union[TextPart, CardPart, AudioPart, ImagePart]
 
 
+class Attachment(BaseModel):
+    """An image the user attached, referenced by its Storage path (not bytes).
+
+    The orchestrator fetches the object AS the caller (RLS-scoped) and shows it to
+    the model. `storage_path` must live under the caller's own org folder or the
+    RLS-checked download simply fails — see app/supa.download_media.
+    """
+
+    media_id: str
+    storage_path: str = Field(max_length=512)
+    mime_type: str = Field(max_length=100)
+
+
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=4000)
+    # min_length=0: a turn may carry only image(s) with no text (e.g. "edit this").
+    message: str = Field(min_length=0, max_length=4000)
     session_id: Optional[str] = None
+    # Capped so one turn can't fan out into an unbounded number of object fetches.
+    attachments: list[Attachment] = Field(default_factory=list, max_length=4)
 
 
 class ChatResponse(BaseModel):
