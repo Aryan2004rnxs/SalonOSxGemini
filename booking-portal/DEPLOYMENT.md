@@ -4,7 +4,7 @@ Vercel + GitHub Actions. Roughly 30 minutes end to end.
 
 Prerequisites: migrations 001 → 003a applied, and `FIREBASE_SETUP.md` completed.
 
----
+--- 
 
 ## Architecture
 
