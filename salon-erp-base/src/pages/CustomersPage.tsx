@@ -85,17 +85,14 @@ export default function CustomersPage() {
   // WhatsApp Settings state
   const [waSettings, setWaSettings] = useState<WhatsAppSettings | null>(null);
   const [waPerms, setWaPerms] = useState<WhatsAppPermissions | null>(null);
-  const [waLoading, setWaLoading] = useState(true);
 
   useEffect(() => {
     async function loadWASetup() {
       if (workspace?.branchId) {
-        setWaLoading(true);
         const perms = await getWhatsAppPermissions(workspace.branchId);
         const settings = await getWhatsAppSettings(workspace.branchId);
         setWaPerms(perms);
         setWaSettings(settings);
-        setWaLoading(false);
       }
     }
     loadWASetup();
