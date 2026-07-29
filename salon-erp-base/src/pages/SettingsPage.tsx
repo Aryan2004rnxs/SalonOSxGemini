@@ -8,7 +8,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { getWhatsAppSettings, updateWhatsAppSettings, getWhatsAppPermissions, requestPrivateNumber, WhatsAppSettings, WhatsAppPermissions } from '../services/whatsappService';
+import { getWhatsAppSettings, updateWhatsAppSettings, getWhatsAppPermissions, requestPrivateNumber, type WhatsAppSettings, type WhatsAppPermissions } from '../services/whatsappService';
 import './auth/auth.css';
 
 interface Branch {
