@@ -104,7 +104,6 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
   const [waSettings, setWaSettings] = useState<WhatsAppSettings | null>(null);
   const [waPerms, setWaPerms] = useState<WhatsAppPermissions | null>(null);
   const [waLoading, setWaLoading] = useState(false);
-  const [waPrivateNumberInput, setWaPrivateNumberInput] = useState('');
   
   const isOwnerOrManager = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
 
@@ -139,20 +138,6 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
     } catch (e) {
       alert('Failed to update setting');
       setWaSettings(waSettings); // Revert
-    }
-  }
-
-  async function handleRequestPrivateWaNumber() {
-    if (!workspace?.branchId || !waPrivateNumberInput.trim()) return;
-    setWaLoading(true);
-    try {
-      await requestPrivateNumber(workspace.branchId, waPrivateNumberInput.trim());
-      const perms = await getWhatsAppPermissions(workspace.branchId);
-      setWaPerms(perms);
-    } catch (e) {
-      alert('Failed to request private number.');
-    } finally {
-      setWaLoading(false);
     }
   }
 
