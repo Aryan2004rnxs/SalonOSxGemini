@@ -20,23 +20,31 @@ async function generateReply(text, customer, conversation) {
     }
 
     try {
-        const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
-        const isUnknown = !customer.org_id;
-        
+        // Customer booking lives on its own domain now (separate Next.js app), and is
+        // addressed by slug rather than branch UUID.
+        const bookingUrl = (process.env.BOOKING_PORTAL_URL || 'https://booking.hivance.app')
+            .replace(/\/+$/, '');
+        // A slug is required to deep-link a specific salon; without one, send them to
+        // the portal home so they can search.
+        const isUnknown = !customer.org_id || !customer.branch_slug;
+
         let systemPrompt = '';
-        
-        if (isUnknown || !customer.branch_id) {
+
+        if (isUnknown) {
             systemPrompt = `You are a helpful assistant for Hivance, a salon booking platform.
-The customer's phone number is ${customer.phone_number || ''}. 
+The customer's phone number is ${customer.phone_number || ''}.
 They just said: "${text}"
 
-Provide a brief, friendly response. If they want to book an appointment, DO NOT ask for date and time. Instead, tell them to easily find a salon and book by clicking this link: ${frontendUrl}/booking - Keep the response under 2 sentences.`;
+Provide a brief, friendly response. If they want to book an appointment, DO NOT ask for date and time. Instead, tell them to easily find a salon and book by clicking this link: ${bookingUrl} - Keep the response under 2 sentences.`;
         } else {
+            const phoneQuery = customer.phone_number
+                ? `?phone=${encodeURIComponent(customer.phone_number)}`
+                : '';
             systemPrompt = `You are a helpful assistant for a salon named ${customer.org_name || 'our salon'}.
-The customer's name is ${customer.full_name || 'there'}. 
+The customer's name is ${customer.full_name || 'there'}.
 They just said: "${text}"
 
-Provide a brief, friendly, and helpful response. If they want to book an appointment, DO NOT ask for date and time. Instead, tell them to easily book by clicking this link: ${frontendUrl}/book/${customer.branch_id}?phone=${customer.phone_number || ''} - Keep the response under 2 sentences.`;
+Provide a brief, friendly, and helpful response. If they want to book an appointment, DO NOT ask for date and time. Instead, tell them to easily book by clicking this link: ${bookingUrl}/${customer.branch_slug}${phoneQuery} - Keep the response under 2 sentences.`;
         }
 
         const response = await ai.models.generateContent({

@@ -18,7 +18,9 @@ async function findCustomerByPhone(phoneNumber) {
     const strippedPhone = phoneNumber.replace('+', '');
     const { data, error } = await supabase
         .from('customers')
-        .select('*, organizations(name)')
+        // branches(slug) is needed to build a booking.hivance.app link: the new portal
+        // is slug-addressed, not UUID-addressed.
+        .select('*, organizations(name, slug), branches(slug)')
         .or(`phone_number.eq.${strippedPhone},phone_number.eq.+${strippedPhone}`)
         .limit(1)
         .maybeSingle();
@@ -34,13 +36,17 @@ async function findCustomerByPhone(phoneNumber) {
             org_id: null,
             org_name: null,
             branch_id: null,
+            branch_slug: null,
             phone_number: strippedPhone
         };
     }
-    
+
     return {
         ...data,
-        org_name: data.organizations?.name || null
+        org_name: data.organizations?.name || null,
+        // Prefer the branch slug (books directly); fall back to the org slug, which
+        // renders a branch picker for multi-branch salons.
+        branch_slug: data.branches?.slug || data.organizations?.slug || null
     };
 }
 

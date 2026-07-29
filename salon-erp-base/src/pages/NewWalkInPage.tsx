@@ -218,18 +218,23 @@ export default function NewWalkInPage() {
   // Load Catalog items and Staff members
   useEffect(() => {
     async function fetchCatalog() {
-      if (!workspace?.orgId || !workspace?.branchId) {
+      if (!workspace?.orgId) {
         setLoadingCatalog(false);
         return;
       }
-      const { data } = await supabase
+      let query = supabase
         .from('catalog_items')
         .select('id, name, default_price')
         .eq('org_id', workspace.orgId)
-        .eq('branch_id', workspace.branchId)
         .eq('is_active', true)
         .eq('type', 'SERVICE')
         .order('name');
+
+      if (workspace.branchId) {
+        query = query.or(`branch_id.eq.${workspace.branchId},branch_id.is.null`);
+      }
+
+      const { data } = await query;
 
       if (data) setCatalog(data);
       setLoadingCatalog(false);

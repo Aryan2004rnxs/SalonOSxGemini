@@ -280,19 +280,14 @@ export default function OrgSetupPage() {
     })));
 
     // Copy services to all indexes
-    setBranchServices(() => {
-      const updated: Record<string, ServiceItem[]> = {};
-      multiBranches.forEach((_, idx) => {
-        // Deep copy the services array
-        updated[idx.toString()] = activeServices.map(s => ({ ...s, id: generateId() }));
-      });
-      return updated;
+    const updatedServices: Record<string, ServiceItem[]> = {};
+    multiBranches.forEach((_, idx) => {
+      updatedServices[idx.toString()] = activeServices.map(s => ({ ...s, id: generateId() }));
     });
+    setBranchServices(updatedServices);
 
-    // Automatically submit & trigger creation since everything is identical
-    setTimeout(() => {
-      handleCreateSalonDirectly();
-    }, 500);
+    // Submit directly with fresh services map to prevent stale closure issues
+    handleCreateSalonDirectly(updatedServices);
   }
 
   function handleUpdateBranchConfig(idx: number, updates: Partial<BranchConfig>) {
@@ -405,64 +400,46 @@ export default function OrgSetupPage() {
 
   // ─── Creation Action & API Submit ─────────────────────────────
 
-  // Direct submit helper for apply-all settings
-  async function handleCreateSalonDirectly() {
+  // Direct submit helper for apply-all settings or wizard finish
+  async function handleCreateSalonDirectly(customServicesMap?: Record<string, ServiceItem[]>) {
     setStep('creating_loading');
     setLoadingStage(0);
     setDbCallComplete(false);
 
-    // Format branches payload
-    const branchesPayload = multiBranches.map(b => ({
-      name: b.name.trim(),
-      salon_type: b.salonType.toUpperCase(),
-      workflow_mode: b.workflowMode,
-      enable_wallets: b.enableWallets,
-    }));
+    const servicesToUse = customServicesMap || branchServices;
 
-    const { data, error: rpcError } = await supabase.rpc('create_new_salon_v2', {
+    // Format branches payload with embedded services for atomic DB insertion
+    const branchesPayload = multiBranches.map((b, idx) => {
+      const branchServicesList = servicesToUse[idx.toString()] || [];
+      const enabledServices = branchServicesList
+        .filter(s => s.enabled && s.name.trim())
+        .map(s => ({
+          name: s.name.trim(),
+          price: s.price || 0,
+          duration: s.duration || 30,
+        }));
+
+      return {
+        name: b.name.trim(),
+        salon_type: b.salonType.toUpperCase(),
+        workflow_mode: b.workflowMode,
+        enable_wallets: b.enableWallets,
+        services: enabledServices,
+      };
+    });
+
+    const { error: rpcError } = await supabase.rpc('create_new_salon_v2', {
       p_salon_name: salonName.trim(),
       p_branches: branchesPayload,
     });
 
     if (rpcError) {
-      setError(rpcError.message);
+      setError(rpcError.message || 'Failed to create salon organization.');
       setStep('services');
       return;
     }
 
-    const orgId = (data as any)?.org_id;
-    const createdBranches = (data as any)?.branches || [];
-
     await refreshSupabaseToken();
-
-    if (orgId && createdBranches.length > 0) {
-      const insertRows: any[] = [];
-      multiBranches.forEach((branch, idx) => {
-        const branchUuid = createdBranches.find((cb: any) => cb.name === branch.name.trim())?.id || createdBranches[idx]?.id;
-        if (branchUuid) {
-          const enabledServices = (branchServices[idx.toString()] || []).filter(s => s.enabled && s.name.trim());
-          enabledServices.forEach(s => {
-            insertRows.push({
-              org_id: orgId,
-              branch_id: branchUuid,
-              name: s.name.trim(),
-              type: 'SERVICE' as const,
-              default_price: s.price,
-              duration_minutes: s.duration,
-              default_commission_percent: 0,
-            });
-          });
-        }
-      });
-
-      if (insertRows.length > 0) {
-        const { error: insertError } = await supabase.from('catalog_items').insert(insertRows);
-        if (insertError) {
-          console.error("Error inserting catalog items:", insertError);
-        }
-      }
-    }
-
     setDbCallComplete(true);
   }
 

@@ -1,0 +1,41 @@
+{
+  "name": "hivance-booking-portal",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Customer-facing booking portal for Hivance salons — booking.hivance.app/[slug]",
+  "scripts": {
+    "dev": "next dev -p 3100",
+    "build": "next build",
+    "start": "next start -p 3100",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.4",
+    "firebase": "^12.16.0",
+    "firebase-admin": "^14.2.0",
+    "next": "^16.2.12",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "@types/react": "^19.0.7",
+    "@types/react-dom": "^19.0.3",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.2.12",
+    "typescript": "^5.7.3"
+  },
+  "overridesComment": "Transitive deps of Next 16 and firebase-admin that ship known-vulnerable versions. Each pin below is the patched release and is API-compatible with how its parent uses it. Re-check on every major upgrade of next/firebase-admin and drop pins once upstream ships them. Do NOT run `npm audit fix --force`: it 'resolves' these by downgrading next to v9 and firebase-admin to v10.",
+  "overrides": {
+    "postcss": "^8.5.24",
+    "sharp": "^0.35.3",
+    "uuid": "^11.1.1",
+    "gaxios": "^7.1.4",
+    "teeny-request": "^10.1.1",
+    "google-gax": {
+      "brace-expansion": "^5.0.8"
+    }
+  }
+}

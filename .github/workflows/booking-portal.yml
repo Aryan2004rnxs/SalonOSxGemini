@@ -1,0 +1,228 @@
+name: Booking Portal
+
+# Deploys booking.hivance.app (the Next.js customer portal).
+#
+# Only runs when booking-portal/** changes, so edits to salon-erp-base or the migrations
+# do not trigger a portal deploy.
+#
+# Flow:
+#   PR              → verify + build + deploy a Preview URL, commented on the PR
+#   push to main    → verify + build + deploy to Production
+#
+# The verify job is a hard gate: typecheck, lint, audit and build all run BEFORE any
+# deploy step, so a broken commit never reaches customers.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'booking-portal/**'
+      - '.github/workflows/booking-portal.yml'
+  pull_request:
+    paths:
+      - 'booking-portal/**'
+      - '.github/workflows/booking-portal.yml'
+  # Manual trigger, for redeploying without a code change.
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: booking-portal
+
+concurrency:
+  # A newer push supersedes an in-flight run on the same ref.
+  group: booking-portal-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+jobs:
+  # ==================================================================================
+  # VERIFY — must pass before anything deploys
+  # ==================================================================================
+  verify:
+    name: Typecheck, lint, audit, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: booking-portal/package-lock.json
+
+      - name: Install dependencies
+        # `npm ci` respects package-lock.json exactly, including the `overrides` that
+        # pin patched transitive deps. Never use `npm install` in CI.
+        run: npm ci
+
+      - name: Audit production dependencies
+        # --omit=dev is the meaningful gate: it audits only what actually ships to the
+        # server and browser. This must stay at zero.
+        #
+        # The full tree (including devDependencies) still reports a brace-expansion
+        # advisory reachable only through ESLint's own minimatch@3. Nothing in that path
+        # is deployed, and the patched brace-expansion@5 changes its export shape in a
+        # way that breaks ESLint, so it is pinned only under google-gax (see the
+        # `overrides` block in package.json).
+        #
+        # If this fails, add a scoped override — do NOT run `npm audit fix --force`,
+        # which "resolves" things by downgrading next to v9 and firebase-admin to v10.
+        run: npm audit --omit=dev --audit-level=low
+
+      - name: Audit full tree (advisory only)
+        continue-on-error: true
+        run: npm audit --audit-level=high
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        # Placeholders only. The build must never depend on real secrets — if it does,
+        # something is being read at module scope that should be read per-request.
+        env:
+          SUPABASE_URL: https://placeholder.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: placeholder-service-role-key
+          PHONE_SESSION_SECRET: ci-placeholder-secret-at-least-32-characters-long
+          FIREBASE_ADMIN_CREDENTIALS: '{"project_id":"ci-placeholder","client_email":"ci@example.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----\nCI\n-----END PRIVATE KEY-----\n"}'
+          NEXT_PUBLIC_FIREBASE_API_KEY: ci-placeholder
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ci-placeholder.firebaseapp.com
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: ci-placeholder
+          NEXT_PUBLIC_FIREBASE_APP_ID: '1:1:web:1'
+          NEXT_PUBLIC_SITE_URL: https://booking.hivance.app
+        run: npm run build
+
+      - name: Guard against leaked server secrets in the client bundle
+        # Belt and braces on the NEXT_PUBLIC_ rule: scan the built client chunks for the
+        # names of server-only variables. A hit means one of them was imported into a
+        # Client Component and inlined into JavaScript the browser downloads.
+        run: |
+          set -euo pipefail
+          if grep -rIl --include='*.js' \
+               -e 'SUPABASE_SERVICE_ROLE_KEY' \
+               -e 'FIREBASE_ADMIN_CREDENTIALS' \
+               -e 'PHONE_SESSION_SECRET' \
+               .next/static 2>/dev/null; then
+            echo "::error::A server-only secret name appears in the client bundle."
+            exit 1
+          fi
+          echo "No server secret names found in .next/static"
+
+  # ==================================================================================
+  # PREVIEW — every pull request gets its own URL
+  # ==================================================================================
+  preview:
+    name: Deploy preview
+    needs: verify
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: booking-portal-preview
+      url: ${{ steps.deploy.outputs.url }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: booking-portal/package-lock.json
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull Vercel environment
+        run: vercel pull --yes --environment=preview --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Build
+        run: vercel build --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Deploy
+        id: deploy
+        run: |
+          url=$(vercel deploy --prebuilt --token=${{ secrets.VERCEL_TOKEN }})
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Preview: $url"
+
+      - name: Comment the preview URL on the PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const url = '${{ steps.deploy.outputs.url }}';
+            const marker = '<!-- booking-portal-preview -->';
+            const body = `${marker}\n**Booking portal preview**\n\n${url}\n\nTry \`${url}/rockys-salon\`.`;
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner, repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find(c => c.body?.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                comment_id: existing.id, body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: context.issue.number, body,
+              });
+            }
+
+  # ==================================================================================
+  # PRODUCTION — main only
+  # ==================================================================================
+  production:
+    name: Deploy production
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: booking-portal-production
+      url: https://booking.hivance.app
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: booking-portal/package-lock.json
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull Vercel environment
+        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Build
+        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Deploy
+        run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Smoke test
+        # Confirms the deployment actually serves. A published salon page is a better
+        # signal than the home page, because it exercises Supabase and the RPCs.
+        run: |
+          set -euo pipefail
+          for path in / /rockys-salon; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+              "https://booking.hivance.app${path}")
+            echo "GET ${path} → ${code}"
+            if [ "$code" != "200" ]; then
+              echo "::error::Smoke test failed for ${path} (HTTP ${code})"
+              exit 1
+            fi
+          done

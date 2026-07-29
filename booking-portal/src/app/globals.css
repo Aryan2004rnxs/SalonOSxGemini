@@ -1,0 +1,1261 @@
+/* ====================================================================================
+   HIVANCE BOOKING PORTAL — MARIGOLD
+   ====================================================================================
+   Design intent: the warmth of a neighbourhood parlour, not a SaaS form. Marigold and
+   deep leaf green are the colours of a shop-doorway garland. One calm sheet, generous
+   type, and exactly one flourish (the garland strand) so the boldness sits in a single
+   place and everything else stays quiet.
+
+   Structure of this file:
+     1. Tokens
+     2. Reset + base
+     3. Layout primitives
+     4. Garland (signature)
+     5. Salon header
+     6. Sheet + blocks
+     7. Services
+     8. Days
+     9. Times
+    10. Notices (closed / empty / error)
+    11. Summary bar
+    12. Sheet modal (details + OTP)
+    13. Confirmation
+    14. Branch picker
+    15. Home / directory
+    16. Utilities + motion
+
+   Selector discipline: every block owns a single class prefix and sets its own spacing.
+   No element-type selectors for layout, so nothing cancels out later.
+   ==================================================================================== */
+
+/* ---------- 1. TOKENS ---------- */
+:root {
+  /* Surface */
+  --bg: #fff9ef;
+  --bg-warm: #fdf3e3;
+  --card: #ffffff;
+  --card-soft: #fffdfa;
+  --card-sunk: #f7f2ea;
+
+  /* Ink */
+  --ink: #231b12;
+  --ink-2: #574f47;
+  --muted: #8a7a66;
+  --faint: #b0a490;
+
+  /* Brand */
+  --green: #0f4632;
+  --green-2: #165c43;
+  --green-lt: #e7f0ea;
+  --marigold: #e8862b;
+  --marigold-2: #d2761f;
+  --marigold-lt: #fdefd9;
+  --rose: #b2415c;
+
+  /* Lines */
+  --line: #efe4d2;
+  --line-2: #e0d0b6;
+
+  /* Type */
+  --display: var(--font-alegreya), Georgia, 'Times New Roman', serif;
+  --body: var(--font-karla), system-ui, -apple-system, sans-serif;
+
+  /* Scale */
+  --step--1: 0.8125rem;
+  --step-0: 0.96875rem;
+  --step-1: 1.0625rem;
+  --step-2: 1.3125rem;
+  --step-3: 1.625rem;
+  --step-4: clamp(2.125rem, 9vw, 3.125rem);
+
+  /* Space */
+  --sp-1: 0.25rem;
+  --sp-2: 0.5rem;
+  --sp-3: 0.75rem;
+  --sp-4: 1rem;
+  --sp-5: 1.25rem;
+  --sp-6: 1.5rem;
+  --sp-8: 2rem;
+  --sp-10: 2.75rem;
+
+  /* Shape */
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-pill: 100px;
+
+  --shadow-sheet: 0 14px 40px -32px rgba(35, 27, 18, 0.5);
+  --shadow-bar: 0 -10px 30px -24px rgba(35, 27, 18, 0.55);
+  --shadow-modal: 0 -8px 60px -12px rgba(35, 27, 18, 0.35);
+
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  /* Height reserved for the fixed summary bar. Measured against the bar's real content
+     (two stacked lines + padding), with headroom so the footer never slides under it. */
+  --bar-h: 6.5rem;
+}
+
+/* ---------- 2. RESET + BASE ---------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: var(--step-0);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--green);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+:focus-visible {
+  outline: 2.5px solid var(--green);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* Screen-reader-only, still focusable. */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- 3. LAYOUT ---------- */
+.shell {
+  min-height: 100dvh;
+  padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px));
+}
+
+.wrap {
+  max-width: 35rem;
+  margin: 0 auto;
+  padding: 0 var(--sp-4);
+}
+
+/* ---------- 4. GARLAND — the one flourish ---------- */
+/* A strand of marigold and leaf beads, as hung over a shop door. Purely decorative,
+   hidden from assistive tech, and the only ornament in the whole design. */
+.garland {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4375rem;
+  height: 1.625rem;
+  padding-top: 0.875rem;
+}
+
+.garland__bead {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--marigold);
+  opacity: 0.85;
+  animation: bead-in 0.5s var(--ease) backwards;
+}
+
+.garland__bead:nth-child(even) {
+  width: 5px;
+  height: 5px;
+  background: var(--green);
+  opacity: 0.7;
+}
+
+@keyframes bead-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+/* ---------- 5. SALON HEADER ---------- */
+.salon {
+  text-align: center;
+  padding: var(--sp-4) var(--sp-2) var(--sp-6);
+}
+
+.salon__locality {
+  margin: 0 0 0.625rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--marigold);
+}
+
+.salon__name {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: var(--step-4);
+  line-height: 1.02;
+  letter-spacing: -0.015em;
+  color: var(--green);
+  text-wrap: balance;
+}
+
+.salon__tagline {
+  margin: 0.5625rem 0 0;
+  font-family: var(--display);
+  font-style: italic;
+  font-size: var(--step-1);
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.salon__meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-5);
+}
+
+.pill {
+  padding: 0.375rem 0.8125rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--card);
+  font-size: var(--step--1);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.pill--rating {
+  border-color: var(--green);
+  background: var(--green);
+  color: #fff;
+  font-weight: 600;
+}
+
+.pill--link {
+  text-decoration: none;
+  transition: border-color 0.16s var(--ease);
+}
+
+.pill--link:hover {
+  border-color: var(--line-2);
+}
+
+/* ---------- 6. SHEET + BLOCKS ---------- */
+.sheet {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-sheet);
+  overflow: hidden;
+}
+
+.block {
+  padding: var(--sp-6) var(--sp-5);
+  border-top: 1px solid var(--line);
+}
+
+.block:first-child {
+  border-top: none;
+}
+
+/* A block the customer cannot act on yet: visible, so they can see what is coming,
+   but clearly not the current task. */
+.block--waiting {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.block__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin: 0 0 var(--sp-4);
+}
+
+.block__title {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: var(--step-2);
+  letter-spacing: -0.01em;
+}
+
+.block__hint {
+  font-size: var(--step--1);
+  color: var(--muted);
+  text-align: right;
+  flex-shrink: 0;
+}
+
+/* ---------- 7. SERVICES ---------- */
+.services {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.service {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  width: 100%;
+  padding: 0.9375rem var(--sp-4);
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--card-soft);
+  text-align: left;
+  transition: border-color 0.16s var(--ease), background 0.16s var(--ease);
+}
+
+.service:hover {
+  border-color: var(--line-2);
+}
+
+.service[aria-pressed='true'] {
+  border-color: var(--green);
+  background: var(--green-lt);
+}
+
+.service__mark {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1.5px solid #cdbea8;
+  border-radius: 50%;
+  color: transparent;
+  font-size: 0.75rem;
+  font-weight: 700;
+  transition: background 0.16s var(--ease), border-color 0.16s var(--ease),
+    color 0.16s var(--ease);
+}
+
+.service[aria-pressed='true'] .service__mark {
+  border-color: var(--green);
+  background: var(--green);
+  color: #fff;
+}
+
+.service__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.service__name {
+  display: block;
+  font-weight: 600;
+  font-size: var(--step-1);
+}
+
+.service__duration {
+  display: block;
+  margin-top: 1px;
+  font-size: var(--step--1);
+  color: var(--muted);
+}
+
+.service__price {
+  flex-shrink: 0;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: var(--step-1);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------- 8. DAYS ---------- */
+.days {
+  display: flex;
+  gap: 0.5625rem;
+  overflow-x: auto;
+  padding: 2px 0 var(--sp-2);
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+.day {
+  flex-shrink: 0;
+  width: 3.875rem;
+  padding: 0.6875rem 0;
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--card-soft);
+  text-align: center;
+  transition: border-color 0.16s var(--ease), background 0.16s var(--ease);
+}
+
+.day:hover:not(:disabled) {
+  border-color: var(--line-2);
+}
+
+.day__weekday {
+  display: block;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.day__date {
+  display: block;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: var(--step-2);
+  line-height: 1.28;
+}
+
+.day__month {
+  display: block;
+  font-size: 0.65625rem;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.day[aria-pressed='true'] {
+  border-color: var(--marigold);
+  background: var(--marigold);
+}
+
+.day[aria-pressed='true'] .day__weekday,
+.day[aria-pressed='true'] .day__month {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.day[aria-pressed='true'] .day__date {
+  color: #fff;
+}
+
+.day:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.day:disabled .day__date {
+  text-decoration: line-through;
+}
+
+/* ---------- 9. TIMES ---------- */
+.part + .part {
+  margin-top: var(--sp-5);
+}
+
+.part__label {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin: 0 0 0.6875rem;
+  font-size: 0.71875rem;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--marigold);
+}
+
+.part__label::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr));
+  gap: 0.5625rem;
+}
+
+.slot {
+  padding: 0.75rem 0.25rem;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: var(--card-soft);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 0.14s var(--ease), background 0.14s var(--ease),
+    color 0.14s var(--ease);
+}
+
+.slot:hover:not(:disabled) {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.slot[aria-pressed='true'] {
+  border-color: var(--green);
+  background: var(--green);
+  color: #fff;
+  font-weight: 700;
+}
+
+.slot:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+  background: var(--card-sunk);
+}
+
+.slot__scarce {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--rose);
+}
+
+.slot[aria-pressed='true'] .slot__scarce {
+  color: #ffd9c2;
+}
+
+/* ---------- 10. NOTICES ---------- */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8125rem;
+  padding: var(--sp-4) var(--sp-5);
+  border-radius: var(--r-md);
+  background: var(--marigold-lt);
+}
+
+.notice--error {
+  background: #fdeaee;
+}
+
+.notice--quiet {
+  background: var(--card-sunk);
+}
+
+.notice__glyph {
+  flex-shrink: 0;
+  font-size: 1.25rem;
+  line-height: 1.3;
+  color: var(--marigold);
+}
+
+.notice--error .notice__glyph {
+  color: var(--rose);
+}
+
+.notice__title {
+  display: block;
+  margin-bottom: 2px;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: var(--step-1);
+}
+
+.notice__text {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #7a6448;
+}
+
+.notice--error .notice__text {
+  color: #8a3049;
+}
+
+.notice--quiet .notice__text {
+  color: var(--muted);
+}
+
+/* ---------- 11. SUMMARY BAR ---------- */
+.bar {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 40;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+  box-shadow: var(--shadow-bar);
+  padding: 0.875rem var(--sp-4) calc(0.875rem + env(safe-area-inset-bottom, 0px));
+}
+
+.bar__inner {
+  display: flex;
+  align-items: center;
+  gap: 0.9375rem;
+  max-width: 35rem;
+  margin: 0 auto;
+}
+
+.bar__info {
+  flex: 1;
+  min-width: 0;
+}
+
+.bar__when {
+  font-size: var(--step--1);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar__amount {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: var(--step-2);
+  /* line-height 1 on a display serif clips the rupee glyph's descender. */
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- BUTTONS ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.875rem 1.625rem;
+  border: none;
+  border-radius: var(--r-pill);
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: var(--step-0);
+  text-decoration: none;
+  transition: background 0.16s var(--ease), transform 0.1s var(--ease);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn--primary {
+  background: var(--marigold);
+  color: #fff;
+}
+
+.btn--primary:hover:not(:disabled) {
+  background: var(--marigold-2);
+}
+
+.btn--green {
+  background: var(--green);
+  color: #fff;
+}
+
+.btn--green:hover:not(:disabled) {
+  background: var(--green-2);
+}
+
+.btn--ghost {
+  background: transparent;
+  border: 1.5px solid var(--line-2);
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.btn--ghost:hover:not(:disabled) {
+  background: var(--card-sunk);
+}
+
+.btn--block {
+  width: 100%;
+}
+
+.btn:disabled {
+  background: #e2d6c4;
+  color: #fff;
+  cursor: not-allowed;
+}
+
+.btn--ghost:disabled {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--faint);
+}
+
+.btn__spinner {
+  width: 15px;
+  height: 15px;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- 12. MODAL (details + OTP) ---------- */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(35, 27, 18, 0.42);
+  backdrop-filter: blur(2px);
+  animation: fade 0.2s var(--ease);
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.modal {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 51;
+  max-height: 92dvh;
+  overflow-y: auto;
+  background: var(--card);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  box-shadow: var(--shadow-modal);
+  padding: var(--sp-5) var(--sp-5) calc(var(--sp-6) + env(safe-area-inset-bottom, 0px));
+  animation: rise 0.28s var(--ease);
+}
+
+@keyframes rise {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@media (min-width: 36rem) {
+  .modal {
+    inset: 50% 0 auto 50%;
+    transform: translate(-50%, -50%);
+    max-width: 27rem;
+    border-radius: var(--r-lg);
+    animation: pop 0.24s var(--ease);
+  }
+
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -46%) scale(0.97);
+    }
+  }
+}
+
+.modal__grip {
+  width: 2.25rem;
+  height: 4px;
+  margin: 0 auto var(--sp-4);
+  border-radius: 2px;
+  background: var(--line-2);
+}
+
+@media (min-width: 36rem) {
+  .modal__grip {
+    display: none;
+  }
+}
+
+.modal__title {
+  margin: 0 0 var(--sp-1);
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: var(--step-3);
+  letter-spacing: -0.015em;
+  color: var(--green);
+}
+
+.modal__lede {
+  margin: 0 0 var(--sp-5);
+  font-size: 0.9375rem;
+  color: var(--muted);
+}
+
+/* ---------- FIELDS ---------- */
+.field {
+  margin-bottom: var(--sp-4);
+}
+
+.field__label {
+  display: block;
+  margin-bottom: 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.field__optional {
+  font-weight: 400;
+  color: var(--faint);
+}
+
+/* "· verified" beside the phone label for a returning customer. Green because it is
+   reassurance, not a warning. */
+.field__verified {
+  font-weight: 600;
+  color: var(--green);
+}
+
+.field__control {
+  display: flex;
+  align-items: center;
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--card-soft);
+  transition: border-color 0.16s var(--ease);
+}
+
+.field__control:focus-within {
+  border-color: var(--green);
+}
+
+.field__prefix {
+  padding-left: 0.875rem;
+  font-size: var(--step-0);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.field__input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.8125rem 0.875rem;
+  border: none;
+  background: none;
+  outline: none;
+  font-size: var(--step-1);
+}
+
+.field__input::placeholder {
+  color: var(--faint);
+}
+
+.field__error {
+  margin: 0.375rem 0 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--rose);
+}
+
+.field__help {
+  margin: 0.375rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+/* OTP boxes: one input, styled as six cells via letter-spacing. Keeps mobile keyboards
+   and autofill working, which a six-input version breaks. */
+.otp {
+  width: 100%;
+  padding: 0.875rem;
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--card-soft);
+  font-family: var(--display);
+  font-size: 1.75rem;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.5em;
+  text-indent: 0.5em;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  transition: border-color 0.16s var(--ease);
+}
+
+.otp:focus {
+  border-color: var(--green);
+}
+
+.otp::placeholder {
+  color: #ddd2c0;
+  letter-spacing: 0.5em;
+}
+
+/* ---------- RECAP ---------- */
+.recap {
+  margin-bottom: var(--sp-5);
+  padding: var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--card-sunk);
+}
+
+.recap__row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 0.1875rem 0;
+  font-size: 0.9375rem;
+}
+
+.recap__row--total {
+  margin-top: 0.5rem;
+  padding-top: 0.625rem;
+  border-top: 1px solid var(--line);
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: var(--step-1);
+  color: var(--green);
+}
+
+.recap__value {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.recap__label {
+  color: var(--ink-2);
+}
+
+/* ---------- 13. CONFIRMATION ---------- */
+.done {
+  text-align: center;
+  padding: var(--sp-10) var(--sp-5) var(--sp-8);
+}
+
+/* The bloom: a marigold opening. Signature moment, shown once, on success only. */
+.bloom {
+  position: relative;
+  width: 5.5rem;
+  height: 5.5rem;
+  margin: 0 auto var(--sp-6);
+}
+
+.bloom__petal {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 1.375rem;
+  height: 2.5rem;
+  border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+  background: var(--marigold);
+  opacity: 0;
+  transform-origin: 50% 100%;
+  animation: petal 0.5s var(--ease) forwards;
+}
+
+@keyframes petal {
+  from {
+    opacity: 0;
+    transform: rotate(var(--rot)) translateY(0) scale(0.3);
+  }
+  to {
+    opacity: 0.9;
+    transform: rotate(var(--rot)) translateY(-1.0625rem) scale(1);
+  }
+}
+
+.bloom__core {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: var(--green);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 700;
+  opacity: 0;
+  animation: core 0.36s var(--ease) 0.42s forwards;
+}
+
+@keyframes core {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.done__title {
+  margin: 0 0 0.5rem;
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: var(--step-3);
+  letter-spacing: -0.015em;
+  color: var(--green);
+}
+
+.done__lede {
+  margin: 0 auto var(--sp-6);
+  max-width: 26rem;
+  color: var(--ink-2);
+}
+
+.ticket {
+  max-width: 22rem;
+  margin: 0 auto var(--sp-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--card);
+  overflow: hidden;
+  text-align: left;
+}
+
+.ticket__ref {
+  padding: 0.875rem var(--sp-4);
+  background: var(--green);
+  color: #fff;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.ticket__ref-label {
+  font-size: 0.6875rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.ticket__ref-code {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: var(--step-1);
+  letter-spacing: 0.04em;
+}
+
+.ticket__body {
+  padding: var(--sp-4);
+}
+
+.ticket__row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 0.3125rem 0;
+  font-size: 0.9375rem;
+}
+
+.ticket__row + .ticket__row {
+  border-top: 1px solid #f6f0e7;
+}
+
+.ticket__key {
+  color: var(--muted);
+}
+
+.ticket__val {
+  font-weight: 600;
+  text-align: right;
+}
+
+.done__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  max-width: 22rem;
+  margin: 0 auto;
+}
+
+/* ---------- 14. BRANCH PICKER ---------- */
+.branches {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.branch {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5);
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--card);
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.16s var(--ease), transform 0.12s var(--ease);
+}
+
+.branch:hover {
+  border-color: var(--green);
+  transform: translateY(-1px);
+}
+
+.branch__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.branch__name {
+  display: block;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: var(--step-1);
+}
+
+.branch__where {
+  display: block;
+  margin-top: 1px;
+  font-size: var(--step--1);
+  color: var(--muted);
+}
+
+.branch__go {
+  flex-shrink: 0;
+  color: var(--marigold);
+  font-weight: 700;
+  font-size: 1.125rem;
+}
+
+/* ---------- 15. HOME ---------- */
+.home {
+  padding: var(--sp-8) 0 var(--sp-10);
+  text-align: center;
+}
+
+.home__title {
+  margin: 0 0 var(--sp-3);
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: var(--step-4);
+  line-height: 1.03;
+  letter-spacing: -0.02em;
+  color: var(--green);
+  text-wrap: balance;
+}
+
+.home__lede {
+  margin: 0 auto var(--sp-8);
+  max-width: 28rem;
+  font-size: var(--step-1);
+  color: var(--muted);
+}
+
+.home__card {
+  padding: var(--sp-6) var(--sp-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--shadow-sheet);
+  text-align: left;
+}
+
+.home__how {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.home__step {
+  display: flex;
+  gap: 0.875rem;
+  align-items: flex-start;
+}
+
+.home__num {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: 50%;
+  background: var(--marigold-lt);
+  color: #7a5720;
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.home__step-text {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--ink-2);
+}
+
+/* ---------- 16. UTILITIES + MOTION ---------- */
+.footer {
+  margin: var(--sp-8) 0 0;
+  padding-bottom: var(--sp-6);
+  text-align: center;
+  font-size: 0.6875rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.footer a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.skeleton {
+  border-radius: 12px;
+  background: linear-gradient(90deg, var(--card-sunk) 25%, #fbf6ee 50%, var(--card-sunk) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.3s linear infinite;
+}
+
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.slots--loading {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr));
+  gap: 0.5625rem;
+}
+
+.slots--loading .skeleton {
+  height: 2.875rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  /* The bloom must still resolve to its final state, not vanish. */
+  .bloom__petal {
+    opacity: 0.9;
+    transform: rotate(var(--rot)) translateY(-1.0625rem);
+  }
+
+  .bloom__core {
+    opacity: 1;
+    transform: none;
+  }
+}

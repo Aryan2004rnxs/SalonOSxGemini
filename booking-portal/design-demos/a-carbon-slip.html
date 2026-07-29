@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Direction A · Carbon Slip — Trance Salon</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=Sometype+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* ============================================================
+   DIRECTION A — CARBON SLIP
+   Idea: Indian salons run on carbon-copy receipt books. The whole
+   booking is one slip that fills in as you go, in duplicate-book
+   violet ink, and the confirmation is a rubber stamp.
+   ============================================================ */
+:root{
+  --newsprint:#DDD9D0;      /* the desk the slip sits on */
+  --slip:#F8F6F1;           /* the slip itself */
+  --slip-edge:#EDE9E1;
+  --carbon:#2E2A6B;         /* duplicate-book violet ink */
+  --carbon-soft:#6F6BA8;
+  --stamp:#C0342A;          /* rubber stamp red */
+  --graphite:#3A3733;
+  --rule:#C9C4B8;
+  --ok:#1F6B4A;
+  --display:'Bricolage Grotesque',system-ui,sans-serif;
+  --mono:'Sometype Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--newsprint);color:var(--graphite);
+  font-family:var(--mono);font-size:15px;line-height:1.55;
+  /* faint ruled-desk texture */
+  background-image:repeating-linear-gradient(0deg,transparent 0 27px,rgba(0,0,0,.022) 27px 28px);
+  padding:20px 14px 64px;
+}
+.wrap{max-width:520px;margin:0 auto}
+
+/* ---------- the slip ---------- */
+.slip{
+  background:var(--slip);
+  border:1px solid var(--rule);
+  box-shadow:0 1px 0 #fff inset, 0 10px 24px -18px rgba(0,0,0,.5);
+  position:relative;
+}
+.slip + .slip{margin-top:0;border-top:none}
+
+/* perforation between slip sections */
+.perf{
+  height:0;border-top:1.5px dashed var(--rule);
+  position:relative;background:var(--slip);
+}
+.perf::before,.perf::after{
+  content:"";position:absolute;top:-7px;width:13px;height:13px;
+  border-radius:50%;background:var(--newsprint);
+  box-shadow:0 0 0 1px var(--rule) inset;
+}
+.perf::before{left:-7px}
+.perf::after{right:-7px}
+
+/* ---------- masthead ---------- */
+.head{padding:20px 20px 16px}
+.book-no{
+  display:flex;justify-content:space-between;align-items:baseline;
+  font-size:11px;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--carbon-soft);margin-bottom:14px;
+}
+.salon{
+  font-family:var(--display);font-weight:800;font-size:clamp(30px,8.5vw,42px);
+  line-height:.95;letter-spacing:-.025em;color:var(--carbon);margin:0;
+}
+.place{
+  margin:6px 0 0;font-size:13px;color:var(--graphite);
+}
+.rating{
+  margin-top:12px;display:inline-flex;gap:8px;align-items:center;
+  border:1px solid var(--rule);padding:5px 10px;
+  font-size:12px;letter-spacing:.04em;
+}
+.rating b{color:var(--carbon);font-weight:700}
+
+/* ---------- section scaffolding ---------- */
+.sec{padding:18px 20px 20px}
+.sec-h{
+  display:flex;align-items:baseline;gap:10px;
+  font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--carbon-soft);margin:0 0 14px;
+}
+.sec-h::after{content:"";flex:1;border-bottom:1px solid var(--rule)}
+
+/* ---------- services: written into the slip ---------- */
+.lines{list-style:none;margin:0;padding:0}
+.line{
+  display:grid;grid-template-columns:26px 1fr auto;gap:12px;align-items:center;
+  padding:11px 0;border-bottom:1px solid var(--rule);
+  cursor:pointer;background:none;border-left:0;border-right:0;border-top:0;
+  width:100%;text-align:left;font:inherit;color:inherit;
+}
+.line:last-child{border-bottom:none}
+.tick{
+  width:22px;height:22px;border:1.5px solid var(--carbon-soft);
+  display:grid;place-items:center;color:transparent;
+  font-size:14px;font-weight:700;transition:.16s;
+}
+.line[aria-pressed="true"] .tick{background:var(--carbon);border-color:var(--carbon);color:var(--slip)}
+.line[aria-pressed="true"] .nm{color:var(--carbon);font-weight:700}
+.nm{display:block;font-size:15px}
+.dur{display:block;font-size:12px;color:var(--carbon-soft);letter-spacing:.03em}
+.amt{font-variant-numeric:tabular-nums;font-weight:500;white-space:nowrap}
+
+/* ---------- dates ---------- */
+.days{display:flex;gap:7px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}
+.day{
+  flex:0 0 auto;width:54px;padding:9px 0;text-align:center;
+  border:1px solid var(--rule);background:var(--slip);cursor:pointer;
+  font:inherit;color:inherit;transition:.14s;
+}
+.day span{display:block}
+.day .dw{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--carbon-soft)}
+.day .dd{font-size:19px;font-weight:700;line-height:1.35}
+.day[aria-pressed="true"]{background:var(--carbon);border-color:var(--carbon)}
+.day[aria-pressed="true"] .dw{color:rgba(255,255,255,.7)}
+.day[aria-pressed="true"] .dd{color:#fff}
+.day[disabled]{opacity:.34;cursor:not-allowed;text-decoration:line-through}
+
+/* ---------- times: stamped in a grid ---------- */
+.times{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:7px}
+.t{
+  padding:10px 4px;text-align:center;border:1px solid var(--rule);
+  background:var(--slip);cursor:pointer;font:inherit;font-size:13px;
+  font-variant-numeric:tabular-nums;color:inherit;transition:.14s;
+}
+.t:hover:not([disabled]){border-color:var(--carbon);color:var(--carbon)}
+.t[aria-pressed="true"]{background:var(--carbon);border-color:var(--carbon);color:#fff;font-weight:700}
+.t[disabled]{
+  opacity:.4;cursor:not-allowed;
+  background-image:repeating-linear-gradient(135deg,transparent 0 4px,var(--rule) 4px 5px);
+}
+.note{margin:12px 0 0;font-size:12px;color:var(--carbon-soft)}
+
+/* ---------- total block ---------- */
+.total{padding:18px 20px 22px;background:var(--slip-edge)}
+.trow{display:flex;justify-content:space-between;padding:5px 0;font-size:14px}
+.trow.big{
+  margin-top:8px;padding-top:12px;border-top:1.5px solid var(--carbon);
+  font-family:var(--display);font-size:22px;font-weight:800;color:var(--carbon);
+  letter-spacing:-.01em;
+}
+.trow .v{font-variant-numeric:tabular-nums}
+.empty{font-size:13px;color:var(--carbon-soft);font-style:italic}
+
+/* ---------- the stamp ---------- */
+.stamp-area{padding:20px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.go{
+  flex:1 1 190px;padding:15px 22px;border:none;cursor:pointer;
+  background:var(--carbon);color:#fff;font-family:var(--display);
+  font-weight:800;font-size:16px;letter-spacing:.01em;
+  transition:transform .12s, background .16s;
+}
+.go:hover{background:#231F58}
+.go:active{transform:translateY(1px)}
+.go[disabled]{background:#B6B2AA;cursor:not-allowed}
+.stamp{
+  flex:0 0 auto;border:2.5px solid var(--stamp);color:var(--stamp);
+  padding:8px 14px;font-family:var(--display);font-weight:800;
+  font-size:14px;letter-spacing:.1em;text-transform:uppercase;
+  transform:rotate(-7deg) scale(.9);opacity:0;transition:.32s cubic-bezier(.2,1.5,.4,1);
+  text-align:center;line-height:1.15;
+}
+.stamp.on{opacity:.92;transform:rotate(-7deg) scale(1)}
+.stamp small{display:block;font-family:var(--mono);font-size:10px;font-weight:400;letter-spacing:.06em}
+
+.foot{
+  margin-top:18px;text-align:center;font-size:11px;
+  letter-spacing:.1em;text-transform:uppercase;color:#9A958A;
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+:focus-visible{outline:2.5px solid var(--stamp);outline-offset:2px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="slip">
+    <div class="head">
+      <div class="book-no">
+        <span>Booking slip</span>
+        <span>No. HV-104829</span>
+      </div>
+      <h1 class="salon">Trance Salon</h1>
+      <p class="place">Kothrud, Pune · Unisex</p>
+      <div class="rating">★ <b>4.6</b> <span>312 Google reviews</span></div>
+    </div>
+  </div>
+
+  <div class="perf"></div>
+
+  <div class="slip">
+    <div class="sec">
+      <p class="sec-h">Services</p>
+      <ul class="lines" id="svc">
+        <li><button class="line" aria-pressed="false" data-p="300"  data-m="30"><span class="tick">✓</span><span><span class="nm">Haircut</span><span class="dur">30 min</span></span><span class="amt">₹300</span></button></li>
+        <li><button class="line" aria-pressed="false" data-p="1500" data-m="90"><span class="tick">✓</span><span><span class="nm">Hair colour</span><span class="dur">90 min</span></span><span class="amt">₹1,500</span></button></li>
+        <li><button class="line" aria-pressed="false" data-p="800"  data-m="60"><span class="tick">✓</span><span><span class="nm">Hair spa</span><span class="dur">60 min</span></span><span class="amt">₹800</span></button></li>
+        <li><button class="line" aria-pressed="false" data-p="100"  data-m="15"><span class="tick">✓</span><span><span class="nm">Beard trim</span><span class="dur">15 min</span></span><span class="amt">₹100</span></button></li>
+        <li><button class="line" aria-pressed="false" data-p="50"   data-m="10"><span class="tick">✓</span><span><span class="nm">Eyebrow threading</span><span class="dur">10 min</span></span><span class="amt">₹50</span></button></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="perf"></div>
+
+  <div class="slip">
+    <div class="sec">
+      <p class="sec-h">Day</p>
+      <div class="days" id="days"></div>
+      <p class="sec-h" style="margin-top:22px">Time</p>
+      <div class="times" id="times"></div>
+      <p class="note" id="note">Two chairs free at each time. Struck-through times are taken.</p>
+    </div>
+  </div>
+
+  <div class="perf"></div>
+
+  <div class="slip">
+    <div class="total" id="total">
+      <p class="empty" style="margin:0">Pick a service to start the slip.</p>
+    </div>
+    <div class="stamp-area">
+      <button class="go" id="go" disabled>Confirm booking</button>
+      <div class="stamp" id="stamp">Confirmed<small>HV-38FGER</small></div>
+    </div>
+  </div>
+
+  <p class="foot">Direction A · Carbon Slip</p>
+</div>
+
+<script>
+const rupee = n => '₹' + n.toLocaleString('en-IN');
+const state = {svc:[], day:null, time:null};
+
+/* ---- services ---- */
+document.querySelectorAll('#svc .line').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    const on = btn.getAttribute('aria-pressed')==='true';
+    btn.setAttribute('aria-pressed', String(!on));
+    const rec = {name:btn.querySelector('.nm').textContent, p:+btn.dataset.p, m:+btn.dataset.m};
+    if(on) state.svc = state.svc.filter(s=>s.name!==rec.name);
+    else state.svc.push(rec);
+    renderTimes(); renderTotal();
+  });
+});
+
+/* ---- days ---- */
+const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const daysEl=document.getElementById('days');
+for(let i=0;i<10;i++){
+  const d=new Date(); d.setDate(d.getDate()+i);
+  const closed = d.getDay()===1;               // Monday is the weekly off
+  const b=document.createElement('button');
+  b.className='day'; b.setAttribute('aria-pressed','false');
+  if(closed){b.disabled=true; b.title='Closed on Mondays';}
+  b.innerHTML=`<span class="dw">${DAYS[d.getDay()]}</span><span class="dd">${d.getDate()}</span>`;
+  b.addEventListener('click',()=>{
+    daysEl.querySelectorAll('.day').forEach(x=>x.setAttribute('aria-pressed','false'));
+    b.setAttribute('aria-pressed','true');
+    state.day=`${DAYS[d.getDay()]} ${d.getDate()}`; state.time=null;
+    renderTimes(); renderTotal();
+  });
+  daysEl.appendChild(b);
+  if(!closed && !state.day){ b.click(); }
+}
+
+/* ---- times ---- */
+const TAKEN=['11:30','12:00','15:00','15:30','18:30'];
+function renderTimes(){
+  const mins = state.svc.reduce((a,s)=>a+s.m,0) || 30;
+  const el=document.getElementById('times'); el.innerHTML='';
+  for(let m=600;m+mins<=1200;m+=30){
+    const hh=String(Math.floor(m/60)).padStart(2,'0'), mm=String(m%60).padStart(2,'0');
+    const key=`${hh}:${mm}`;
+    const b=document.createElement('button');
+    b.className='t'; b.setAttribute('aria-pressed', String(state.time===key));
+    b.textContent=fmt(m);
+    if(TAKEN.includes(key)) b.disabled=true;
+    b.addEventListener('click',()=>{state.time=key;renderTimes();renderTotal();});
+    el.appendChild(b);
+  }
+  document.getElementById('note').textContent = state.svc.length
+    ? `Showing times with ${mins} minutes free. Struck-through times are taken.`
+    : 'Two chairs free at each time. Struck-through times are taken.';
+}
+function fmt(m){
+  let h=Math.floor(m/60), s=h>=12?'pm':'am', h12=h%12===0?12:h%12;
+  return `${h12}:${String(m%60).padStart(2,'0')} ${s}`;
+}
+
+/* ---- total ---- */
+function renderTotal(){
+  const t=document.getElementById('total'), go=document.getElementById('go');
+  if(!state.svc.length){
+    t.innerHTML='<p class="empty" style="margin:0">Pick a service to start the slip.</p>';
+    go.disabled=true; return;
+  }
+  const sum=state.svc.reduce((a,s)=>a+s.p,0), mins=state.svc.reduce((a,s)=>a+s.m,0);
+  t.innerHTML =
+    state.svc.map(s=>`<div class="trow"><span>${s.name}</span><span class="v">${rupee(s.p)}</span></div>`).join('')
+    + `<div class="trow"><span>Time needed</span><span class="v">${mins} min</span></div>`
+    + `<div class="trow"><span>${state.day||'—'}${state.time?' · '+fmt(+state.time.split(':')[0]*60+ +state.time.split(':')[1]):''}</span><span class="v"></span></div>`
+    + `<div class="trow big"><span>Total</span><span class="v">${rupee(sum)}</span></div>`;
+  go.disabled = !state.time;
+}
+document.getElementById('go').addEventListener('click',e=>{
+  document.getElementById('stamp').classList.add('on');
+  e.target.textContent='Booked'; e.target.disabled=true;
+});
+renderTimes(); renderTotal();
+</script>
+</body>
+</html>

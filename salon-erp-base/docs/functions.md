@@ -156,7 +156,7 @@ $$;
 
 CREATE OR REPLACE FUNCTION public.create_new_salon_v2(
     p_salon_name TEXT,
-    p_branches JSONB -- e.g. [{"name": "Branch A", "salon_type": "UNISEX", "workflow_mode": "BILLING_FIRST", "enable_wallets": true}]
+    p_branches JSONB -- e.g. [{"name": "Branch A", "salon_type": "UNISEX", "workflow_mode": "BILLING_FIRST", "enable_wallets": true, "services": [{"name": "Haircut", "price": 200, "duration": 30}]}]
 )
 RETURNS JSONB
 LANGUAGE plpgsql SECURITY DEFINER AS $$
@@ -164,6 +164,7 @@ DECLARE
   new_org_id UUID;
   first_branch_id UUID;
   branch_record RECORD;
+  service_record RECORD;
   v_branch_id UUID;
   is_first BOOLEAN := TRUE;
   v_first_salon_type public.salon_type;
@@ -194,12 +195,13 @@ BEGIN
   -- 4. Create Membership (Owner)
   INSERT INTO public.memberships (user_id, org_id, role) 
   VALUES (auth.uid(), new_org_id, 'OWNER');
-  -- 5. Create Branches loop
+  -- 5. Create Branches & Catalog Services loop
   FOR branch_record IN SELECT * FROM jsonb_to_recordset(p_branches) AS x(
     name TEXT, 
     salon_type public.salon_type, 
     workflow_mode public.billing_workflow_mode, 
-    enable_wallets BOOLEAN
+    enable_wallets BOOLEAN,
+    services JSONB
   ) LOOP
     INSERT INTO public.branches (org_id, name, salon_type, workflow_mode, enable_wallets, enable_whatsapp)
     VALUES (
@@ -222,6 +224,37 @@ BEGIN
       v_first_workflow := COALESCE(branch_record.workflow_mode, 'BILLING_FIRST');
       v_first_wallets := COALESCE(branch_record.enable_wallets, FALSE);
       is_first := FALSE;
+    END IF;
+
+    -- 5b. Insert catalog items / services if provided for this branch
+    IF branch_record.services IS NOT NULL AND jsonb_typeof(branch_record.services) = 'array' AND jsonb_array_length(branch_record.services) > 0 THEN
+      FOR service_record IN SELECT * FROM jsonb_to_recordset(branch_record.services) AS s(
+        name TEXT,
+        price NUMERIC,
+        duration INTEGER
+      ) LOOP
+        IF service_record.name IS NOT NULL AND trim(service_record.name) <> '' THEN
+          INSERT INTO public.catalog_items (
+            org_id,
+            branch_id,
+            name,
+            type,
+            default_price,
+            duration_minutes,
+            default_commission_percent,
+            is_active
+          ) VALUES (
+            new_org_id,
+            v_branch_id,
+            trim(service_record.name),
+            'SERVICE'::public.catalog_type,
+            COALESCE(service_record.price, 0),
+            COALESCE(service_record.duration, 30),
+            0.00,
+            TRUE
+          );
+        END IF;
+      END LOOP;
     END IF;
   END LOOP;
   

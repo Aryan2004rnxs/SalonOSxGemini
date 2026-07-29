@@ -10,8 +10,7 @@ import NewWalkInPage from './pages/NewWalkInPage';
 import AIPage from './pages/AIPage';
 import ExternalRedirect from './pages/public/ExternalRedirect';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
-import SalonDirectoryPage from './pages/public/SalonDirectoryPage';
-import BookingPage from './pages/public/BookingPage';
+import BookingPortalRedirect from './pages/public/BookingPortalRedirect';
 import './App.css';
 
 // Public paths that do not require authentication
@@ -48,9 +47,11 @@ export default function App() {
         <Route path="/refunds" element={<ExternalRedirect />} />
         <Route path="/contact" element={<ExternalRedirect />} />
         
-        {/* Public Booking Pages */}
-        <Route path="/booking" element={<SalonDirectoryPage />} />
-        <Route path="/book/:branchId" element={<BookingPage />} />
+        {/* Customer booking moved to booking.hivance.app (separate Next.js app).
+            These routes only redirect legacy links that are already in the wild —
+            WhatsApp messages sent by services/whatsapp-bridge pointed here. */}
+        <Route path="/booking" element={<BookingPortalRedirect />} />
+        <Route path="/book/:branchId" element={<BookingPortalRedirect />} />
 
         {workspaceState === 'no_session' && (
           <>

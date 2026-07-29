@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hivance Booking — Design Directions</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,600;9..144,900&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#16130F;--paper:#F7F4EF;--line:#E2DBD1;--muted:#7C7268;--accent:#B08341}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:'Inter Tight',system-ui,sans-serif;line-height:1.55;padding:40px 20px 80px}
+.w{max-width:960px;margin:0 auto}
+h1{font-family:'Fraunces',serif;font-weight:900;font-size:clamp(30px,5vw,44px);letter-spacing:-.02em;margin:0 0 10px;line-height:1.03}
+.lede{font-size:17px;color:var(--muted);max-width:60ch;margin:0 0 8px}
+.note{font-size:14px;color:var(--muted);max-width:70ch;margin:0 0 36px;padding-left:14px;border-left:2px solid var(--accent)}
+.grid{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(270px,1fr))}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+.sw{height:82px;display:flex}
+.sw i{flex:1}
+.cb{padding:20px;display:flex;flex-direction:column;gap:9px;flex:1}
+.tag{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:600}
+.cb h2{font-family:'Fraunces',serif;font-weight:600;font-size:22px;margin:0;letter-spacing:-.01em}
+.cb p{margin:0;font-size:14.5px;color:#574F47}
+.cb ul{margin:4px 0 0;padding-left:17px;font-size:13.5px;color:var(--muted)}
+.cb ul li{margin-bottom:3px}
+.open{margin-top:auto;padding:12px 18px;border-radius:10px;background:var(--ink);color:#fff;text-decoration:none;font-weight:600;font-size:14.5px;text-align:center;transition:.15s}
+.open:hover{background:#000}
+.foot{margin-top:44px;padding-top:22px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+.foot strong{color:var(--ink)}
+code{background:#EDE8E0;padding:1px 6px;border-radius:4px;font-size:13px}
+</style>
+</head>
+<body>
+<div class="w">
+  <h1>Three directions for booking.hivance.app</h1>
+  <p class="lede">Same content, same flow, three different points of view. All are mobile-first, keyboard-accessible, and respect reduced-motion.</p>
+  <p class="note">These are clickable prototypes with fake data — select services and watch the time grid react. The slot logic mirrors the real engine: a 90-minute service blocks every overlapping slot, Mondays are the weekly off, and capacity is finite.</p>
+
+  <div class="grid">
+
+    <div class="card">
+      <div class="sw"><i style="background:#DDD9D0"></i><i style="background:#F8F6F1"></i><i style="background:#2E2A6B"></i><i style="background:#C0342A"></i></div>
+      <div class="cb">
+        <span class="tag">Direction A</span>
+        <h2>Carbon Slip</h2>
+        <p>The booking is a carbon-copy receipt slip that fills in as you go. Duplicate-book violet ink, perforated sections, and a rubber stamp on confirm.</p>
+        <ul>
+          <li>Bricolage Grotesque + Sometype Mono</li>
+          <li>Most distinctive; least conventional</li>
+          <li>Risk: reads "paperwork" to some</li>
+        </ul>
+        <a class="open" href="./a-carbon-slip.html">Open Direction A</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="sw"><i style="background:#1E1815"></i><i style="background:#FBF9F7"></i><i style="background:#B08341"></i><i style="background:#186B52"></i></div>
+      <div class="cb">
+        <span class="tag">Direction B</span>
+        <h2>Chair Clock</h2>
+        <p>The booking surface is the day itself — a timeline showing each chair's occupancy. You book a length of time in a specific chair, not an abstract slot.</p>
+        <ul>
+          <li>Fraunces + Inter Tight</li>
+          <li>Most honest about capacity</li>
+          <li>Risk: denser; needs care on small screens</li>
+        </ul>
+        <a class="open" href="./b-chair-clock.html">Open Direction B</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="sw"><i style="background:#FFF9EF"></i><i style="background:#0F4632"></i><i style="background:#E8862B"></i><i style="background:#B2415C"></i></div>
+      <div class="cb">
+        <span class="tag">Direction C</span>
+        <h2>Marigold</h2>
+        <p>The warmth of a neighbourhood parlour. Marigold and deep leaf green, times grouped into morning/afternoon/evening, one calm sheet.</p>
+        <ul>
+          <li>Alegreya + Karla</li>
+          <li>Safest; broadest appeal</li>
+          <li>Risk: closest to conventional</li>
+        </ul>
+        <a class="open" href="./c-marigold.html">Open Direction C</a>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="foot">
+    <p><strong>How to view:</strong> open <code>booking-portal/design-demos/index.html</code> in your browser, or run <code>npx serve booking-portal/design-demos</code> from the repo root.</p>
+    <p>Nothing here is wired to Supabase — these are static HTML files for judging look and feel. Once you pick one, I'll build it as real Next.js components against the API layer that's already done.</p>
+  </div>
+</div>
+</body>
+</html>

@@ -152,15 +152,21 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
   }
 
   async function fetchBranchServices() {
-    if (!workspace?.branchId) return;
+    if (!workspace?.orgId) return;
     setLoadingServices(true);
     try {
-      const { data, error } = await supabase
+      let query = supabase
         .from('catalog_items')
         .select('id, name, default_price, is_active')
-        .eq('branch_id', workspace.branchId)
+        .eq('org_id', workspace.orgId)
         .eq('type', 'SERVICE')
         .order('name');
+
+      if (workspace.branchId) {
+        query = query.or(`branch_id.eq.${workspace.branchId},branch_id.is.null`);
+      }
+
+      const { data, error } = await query;
       if (error) throw error;
       setBranchServices((data as any[]) ?? []);
     } catch (err) {
@@ -206,9 +212,10 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
           .from('catalog_items')
           .insert({
             org_id: workspace!.orgId,
-            branch_id: workspace!.branchId,
+            branch_id: workspace!.branchId || null,
             name,
             default_price: price,
+            duration_minutes: 30,
             type: 'SERVICE',
             is_active: true
           });

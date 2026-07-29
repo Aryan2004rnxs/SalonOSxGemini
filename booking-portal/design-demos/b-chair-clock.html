@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Direction B · Chair Clock — Trance Salon</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,900&family=Inter+Tight:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* ============================================================
+   DIRECTION B — CHAIR CLOCK
+   Idea: the salon's real constraint is chairs × time. So the
+   booking surface IS the day, shown as a vertical timeline with
+   each chair's occupancy visible. You book a length of time,
+   not an abstract "slot".
+   ============================================================ */
+:root{
+  --ink:#14100E;
+  --deep:#1E1815;            /* espresso, not black */
+  --paper:#FBF9F7;
+  --card:#FFFFFF;
+  --brass:#B08341;           /* warm brass, salon fittings */
+  --brass-lt:#F0E4D0;
+  --jade:#186B52;            /* free */
+  --jade-lt:#E4F0EA;
+  --taken:#E8E2DC;
+  --line:#E6DFD8;
+  --muted:#7E736B;
+  --display:'Fraunces',Georgia,serif;
+  --body:'Inter Tight',system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font-family:var(--body);font-size:15px;line-height:1.5;
+  padding:0 0 80px;
+}
+.wrap{max-width:540px;margin:0 auto;padding:0 16px}
+
+/* ---------- hero: the salon, big ---------- */
+.hero{
+  background:var(--deep);color:var(--paper);
+  padding:30px 22px 26px;margin:0 -16px 0;
+  position:relative;overflow:hidden;
+}
+.hero::after{ /* brass hairline arc, a barber-pole nod without the cliché */
+  content:"";position:absolute;right:-70px;top:-70px;width:220px;height:220px;
+  border:1px solid rgba(176,131,65,.4);border-radius:50%;
+}
+.eyebrow{
+  font-size:11px;letter-spacing:.2em;text-transform:uppercase;
+  color:var(--brass);margin:0 0 12px;
+}
+.hero h1{
+  font-family:var(--display);font-weight:900;
+  font-size:clamp(32px,9vw,46px);line-height:.98;letter-spacing:-.02em;
+  margin:0;font-variation-settings:'opsz' 96;
+}
+.hero .sub{margin:10px 0 0;color:#C9BFB6;font-size:14px}
+.chips{display:flex;gap:8px;margin-top:18px;flex-wrap:wrap}
+.chip{
+  font-size:12px;padding:5px 11px;border-radius:100px;
+  border:1px solid rgba(255,255,255,.2);color:#E5DDD5;
+}
+.chip.star{border-color:var(--brass);color:var(--brass)}
+
+/* ---------- steps ---------- */
+.step{margin-top:26px}
+.step-h{display:flex;align-items:center;gap:11px;margin:0 0 14px}
+.step-n{
+  flex:0 0 auto;width:23px;height:23px;border-radius:50%;
+  background:var(--brass-lt);color:#7A5720;font-size:12px;font-weight:700;
+  display:grid;place-items:center;
+}
+.step-t{font-family:var(--display);font-weight:600;font-size:19px;margin:0;letter-spacing:-.01em}
+.step-c{margin-left:auto;font-size:12px;color:var(--muted)}
+
+/* ---------- services ---------- */
+.svc{display:flex;flex-direction:column;gap:9px}
+.s{
+  display:flex;align-items:center;gap:13px;padding:14px 15px;
+  background:var(--card);border:1px solid var(--line);border-radius:13px;
+  cursor:pointer;font:inherit;color:inherit;text-align:left;width:100%;
+  transition:border-color .15s, box-shadow .15s, transform .12s;
+}
+.s:hover{border-color:#CFC6BD}
+.s[aria-pressed="true"]{
+  border-color:var(--brass);box-shadow:0 0 0 1px var(--brass) inset;
+  background:linear-gradient(0deg,rgba(176,131,65,.05),rgba(176,131,65,.05)),var(--card);
+}
+.s .box{
+  flex:0 0 auto;width:20px;height:20px;border-radius:6px;
+  border:1.5px solid #C6BCB2;display:grid;place-items:center;
+  color:transparent;font-size:12px;font-weight:700;transition:.15s;
+}
+.s[aria-pressed="true"] .box{background:var(--brass);border-color:var(--brass);color:#fff}
+.s .g{flex:1;min-width:0}
+.s .n{display:block;font-weight:600;font-size:15px}
+.s .m{display:block;font-size:12.5px;color:var(--muted);margin-top:1px}
+.s .p{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* ---------- day strip ---------- */
+.dstrip{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px}
+.d{
+  flex:0 0 auto;width:58px;padding:10px 0;border-radius:12px;
+  border:1px solid var(--line);background:var(--card);cursor:pointer;
+  font:inherit;color:inherit;text-align:center;transition:.15s;
+}
+.d .w{display:block;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.d .n{display:block;font-family:var(--display);font-size:21px;font-weight:600;line-height:1.3}
+.d[aria-pressed="true"]{background:var(--deep);border-color:var(--deep)}
+.d[aria-pressed="true"] .w{color:var(--brass)}
+.d[aria-pressed="true"] .n{color:#fff}
+.d[disabled]{opacity:.4;cursor:not-allowed}
+.d[disabled] .n{text-decoration:line-through}
+
+/* ---------- THE SIGNATURE: chair-clock timeline ---------- */
+.clock{
+  margin-top:16px;background:var(--card);border:1px solid var(--line);
+  border-radius:15px;overflow:hidden;
+}
+.clock-h{
+  display:grid;grid-template-columns:62px 1fr;
+  border-bottom:1px solid var(--line);background:#FDFCFB;
+}
+.clock-h .lab{
+  padding:10px 12px;font-size:10.5px;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--muted);
+}
+.chairs{display:flex}
+.chairs span{
+  flex:1;padding:10px 6px;text-align:center;font-size:10.5px;
+  letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
+  border-left:1px solid var(--line);
+}
+.row{display:grid;grid-template-columns:62px 1fr;border-bottom:1px solid #F1ECE7}
+.row:last-child{border-bottom:none}
+.time{
+  padding:0 12px;font-size:12.5px;color:var(--muted);
+  font-variant-numeric:tabular-nums;display:flex;align-items:center;
+  height:42px;
+}
+.cells{display:flex}
+.cell{
+  flex:1;border-left:1px solid #F1ECE7;height:42px;
+  display:grid;place-items:center;cursor:pointer;transition:.13s;
+  background:none;border-top:0;border-right:0;border-bottom:0;
+  font:inherit;color:inherit;padding:0;position:relative;
+}
+.cell .dot{width:7px;height:7px;border-radius:50%;background:var(--jade);opacity:.5}
+.cell:hover:not([disabled]){background:var(--jade-lt)}
+.cell:hover:not([disabled]) .dot{opacity:1}
+.cell[disabled]{cursor:not-allowed;background:var(--taken)}
+.cell[disabled] .dot{background:#B3A9A0;opacity:.55}
+.cell[aria-pressed="true"]{background:var(--jade)}
+.cell[aria-pressed="true"] .dot{background:#fff;opacity:1;width:9px;height:9px}
+/* the selected block spans its whole duration */
+.cell.span{background:rgba(24,107,82,.16)}
+.cell.span .dot{background:var(--jade);opacity:.85}
+.legend{
+  display:flex;gap:16px;padding:11px 14px;background:#FDFCFB;
+  border-top:1px solid var(--line);font-size:12px;color:var(--muted);flex-wrap:wrap;
+}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+
+/* ---------- summary bar ---------- */
+.bar{
+  position:fixed;left:0;right:0;bottom:0;background:var(--card);
+  border-top:1px solid var(--line);padding:13px 16px;
+  box-shadow:0 -8px 24px -20px rgba(0,0,0,.4);
+}
+.bar-in{max-width:540px;margin:0 auto;display:flex;align-items:center;gap:14px}
+.bar .info{flex:1;min-width:0}
+.bar .k{font-size:11.5px;color:var(--muted);letter-spacing:.03em}
+.bar .v{font-family:var(--display);font-weight:600;font-size:17px;letter-spacing:-.01em}
+.cta{
+  flex:0 0 auto;padding:13px 24px;border:none;border-radius:11px;
+  background:var(--deep);color:#fff;font-family:var(--body);
+  font-weight:600;font-size:15px;cursor:pointer;transition:.15s;
+}
+.cta:hover{background:#0D0A08}
+.cta[disabled]{background:#CDC5BD;cursor:not-allowed}
+.foot{text-align:center;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#A79E96;margin:30px 0 0}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+:focus-visible{outline:2.5px solid var(--brass);outline-offset:2px}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap" style="padding:0">
+    <p class="eyebrow">Kothrud · Pune</p>
+    <h1>Trance Salon</h1>
+    <p class="sub">Unisex salon · Open till 8pm today</p>
+    <div class="chips">
+      <span class="chip star">★ 4.6 · 312 reviews</span>
+      <span class="chip">3 chairs</span>
+      <span class="chip">AC</span>
+      <span class="chip">Card &amp; UPI</span>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <section class="step">
+    <div class="step-h"><span class="step-n">1</span><h2 class="step-t">What are you here for?</h2></div>
+    <div class="svc" id="svc">
+      <button class="s" aria-pressed="false" data-p="300"  data-m="30"><span class="box">✓</span><span class="g"><span class="n">Haircut</span><span class="m">30 minutes</span></span><span class="p">₹300</span></button>
+      <button class="s" aria-pressed="false" data-p="1500" data-m="90"><span class="box">✓</span><span class="g"><span class="n">Hair colour</span><span class="m">1 hour 30 minutes</span></span><span class="p">₹1,500</span></button>
+      <button class="s" aria-pressed="false" data-p="800"  data-m="60"><span class="box">✓</span><span class="g"><span class="n">Hair spa</span><span class="m">1 hour</span></span><span class="p">₹800</span></button>
+      <button class="s" aria-pressed="false" data-p="100"  data-m="15"><span class="box">✓</span><span class="g"><span class="n">Beard trim</span><span class="m">15 minutes</span></span><span class="p">₹100</span></button>
+    </div>
+  </section>
+
+  <section class="step">
+    <div class="step-h">
+      <span class="step-n">2</span><h2 class="step-t">Which day?</h2>
+      <span class="step-c">Closed Mondays</span>
+    </div>
+    <div class="dstrip" id="days"></div>
+  </section>
+
+  <section class="step">
+    <div class="step-h">
+      <span class="step-n">3</span><h2 class="step-t">Pick a chair and time</h2>
+      <span class="step-c" id="need">30 min</span>
+    </div>
+    <div class="clock">
+      <div class="clock-h">
+        <div class="lab">Time</div>
+        <div class="chairs"><span>Chair 1</span><span>Chair 2</span><span>Chair 3</span></div>
+      </div>
+      <div id="rows"></div>
+      <div class="legend">
+        <span><i style="background:var(--jade)"></i>Free</span>
+        <span><i style="background:#B3A9A0"></i>Taken</span>
+        <span>Your booking blocks the full time it needs.</span>
+      </div>
+    </div>
+  </section>
+
+  <p class="foot">Direction B · Chair Clock</p>
+</div>
+
+<div class="bar">
+  <div class="bar-in">
+    <div class="info">
+      <div class="k" id="bk">Nothing picked yet</div>
+      <div class="v" id="bv">₹0</div>
+    </div>
+    <button class="cta" id="cta" disabled>Continue</button>
+  </div>
+</div>
+
+<script>
+const rupee=n=>'₹'+n.toLocaleString('en-IN');
+const st={svc:[],day:null,slot:null};
+const OPEN=600, CLOSE=1200, STEP=30, CHAIRS=3;
+/* pre-taken: "HH:MM|chairIndex" */
+const TAKEN=new Set(['11:00|0','11:30|0','12:00|0','15:00|1','15:30|1','18:00|2','10:30|2']);
+
+document.querySelectorAll('#svc .s').forEach(b=>{
+  b.addEventListener('click',()=>{
+    const on=b.getAttribute('aria-pressed')==='true';
+    b.setAttribute('aria-pressed',String(!on));
+    const r={name:b.querySelector('.n').textContent,p:+b.dataset.p,m:+b.dataset.m};
+    if(on) st.svc=st.svc.filter(s=>s.name!==r.name); else st.svc.push(r);
+    st.slot=null; rows(); bar();
+  });
+});
+
+const W=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'], dEl=document.getElementById('days');
+for(let i=0;i<10;i++){
+  const d=new Date(); d.setDate(d.getDate()+i);
+  const closed=d.getDay()===1;
+  const b=document.createElement('button');
+  b.className='d'; b.setAttribute('aria-pressed','false'); if(closed)b.disabled=true;
+  b.innerHTML=`<span class="w">${W[d.getDay()]}</span><span class="n">${d.getDate()}</span>`;
+  b.onclick=()=>{
+    dEl.querySelectorAll('.d').forEach(x=>x.setAttribute('aria-pressed','false'));
+    b.setAttribute('aria-pressed','true');
+    st.day=`${W[d.getDay()]} ${d.getDate()}`; st.slot=null; rows(); bar();
+  };
+  dEl.appendChild(b);
+  if(!closed&&!st.day) b.click();
+}
+
+function key(m){return `${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`}
+function fmt(m){let h=Math.floor(m/60),s=h>=12?'pm':'am',t=h%12===0?12:h%12;return `${t}:${String(m%60).padStart(2,'0')} ${s}`}
+function need(){return st.svc.reduce((a,s)=>a+s.m,0)||30}
+
+function rows(){
+  const box=document.getElementById('rows'); box.innerHTML='';
+  document.getElementById('need').textContent = need()+' min';
+  const blocks=Math.ceil(need()/STEP);
+  for(let m=OPEN;m<CLOSE;m+=STEP){
+    const row=document.createElement('div'); row.className='row';
+    row.innerHTML=`<div class="time">${fmt(m)}</div>`;
+    const cells=document.createElement('div'); cells.className='cells';
+    for(let c=0;c<CHAIRS;c++){
+      const b=document.createElement('button');
+      b.className='cell';
+      // a booking needs `blocks` consecutive free cells in this chair
+      let ok = m+need()<=CLOSE;
+      for(let k=0;k<blocks&&ok;k++) if(TAKEN.has(`${key(m+k*STEP)}|${c}`)) ok=false;
+      if(TAKEN.has(`${key(m)}|${c}`)||!ok) b.disabled=true;
+      const sel = st.slot && st.slot.c===c && m>=st.slot.m && m<st.slot.m+need();
+      b.setAttribute('aria-pressed', String(Boolean(st.slot&&st.slot.c===c&&st.slot.m===m)));
+      if(sel && st.slot.m!==m) b.classList.add('span');
+      b.innerHTML='<span class="dot"></span>';
+      b.onclick=()=>{st.slot={m,c};rows();bar()};
+      cells.appendChild(b);
+    }
+    row.appendChild(cells); box.appendChild(row);
+  }
+}
+
+function bar(){
+  const k=document.getElementById('bk'), v=document.getElementById('bv'), c=document.getElementById('cta');
+  if(!st.svc.length){k.textContent='Nothing picked yet';v.textContent='₹0';c.disabled=true;return}
+  const sum=st.svc.reduce((a,s)=>a+s.p,0);
+  k.textContent = st.slot
+    ? `${st.day} · ${fmt(st.slot.m)} · Chair ${st.slot.c+1} · ${need()} min`
+    : `${st.svc.length} service${st.svc.length>1?'s':''} · ${need()} min · pick a time`;
+  v.textContent=rupee(sum);
+  c.disabled=!st.slot;
+}
+document.getElementById('cta').onclick=e=>{e.target.textContent='Booked ✓';e.target.disabled=true};
+rows(); bar();
+</script>
+</body>
+</html>
