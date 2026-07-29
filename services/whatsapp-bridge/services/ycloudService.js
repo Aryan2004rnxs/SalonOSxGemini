@@ -22,10 +22,17 @@ async function sendWhatsAppMessage(to, text) {
         console.warn('YCLOUD_API_KEY not set. Mocking send message:', text);
         return { id: `mock-${Date.now()}`, status: 'sent' };
     }
+    
+    // Automatically prepend India country code if it's a 10-digit number
+    let formattedTo = to.replace(/\D/g, '');
+    if (formattedTo.length === 10) {
+        formattedTo = '91' + formattedTo;
+    }
+
     try {
         const response = await ycloudApi.post('/whatsapp/messages', {
             from: YCLOUD_WABA_NUMBER,
-            to: to,
+            to: formattedTo,
             type: 'text',
             text: {
                 body: text

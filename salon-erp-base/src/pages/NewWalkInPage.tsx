@@ -1147,7 +1147,7 @@ export default function NewWalkInPage() {
       const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
       if (cleanPhone.length === 10) {
         try {
-          const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL;
+          const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
           if (bridgeUrl) {
             const serviceNames = selectedServices.map(s => s.name).join(', ');
             const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace?.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
@@ -1265,7 +1265,7 @@ export default function NewWalkInPage() {
       // Send automated WhatsApp Receipt if phone exists
       if (cleanPhone.length === 10) {
         try {
-          const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL;
+          const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
           if (bridgeUrl) {
             const serviceNames = selectedServices.map(s => s.name).join(', ');
             const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;

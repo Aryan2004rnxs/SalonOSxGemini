@@ -722,7 +722,7 @@ export default function CustomersPage() {
 
     if (deliveryChannel === 'AUTOMATED') {
       try {
-        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL;
+        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
         if (bridgeUrl) {
           const res = await fetch(`${bridgeUrl}/campaign/send`, {
             method: 'POST',
