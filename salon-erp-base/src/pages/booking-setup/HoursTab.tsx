@@ -64,40 +64,43 @@ export default function HoursTab({ hours, onChange }: Props) {
         <div className="bset-hours-list">
           {sorted.map((row) => (
             <div className="bset-hours-row" key={row.id}>
-              <span className="bset-hours-day">{weekdayLabel(row.day_of_week)}</span>
-
-              {row.is_closed ? (
-                <span className="bset-hours-closed">Closed</span>
-              ) : (
-                <div className="bset-hours-times">
-                  <input
-                    type="time"
-                    value={row.open_time.slice(0, 5)}
-                    onChange={(e) => save(row, { open_time: `${e.target.value}:00` })}
+              <div className="bset-hours-header">
+                <span className="bset-hours-day">{weekdayLabel(row.day_of_week)}</span>
+                <div className="bset-hours-action">
+                  {savingId === row.id && <Loader2 size={14} className="auth-spinner" />}
+                  {savedId === row.id && <Check size={14} color="#22c55e" />}
+                  <button
+                    className={`bset-switch ${!row.is_closed ? 'on' : ''}`}
+                    onClick={() => save(row, { is_closed: !row.is_closed })}
                     disabled={savingId === row.id}
-                  />
-                  <span>to</span>
-                  <input
-                    type="time"
-                    value={row.close_time.slice(0, 5)}
-                    onChange={(e) => save(row, { close_time: `${e.target.value}:00` })}
-                    disabled={savingId === row.id}
+                    role="switch"
+                    aria-checked={!row.is_closed}
+                    aria-label={`${weekdayLabel(row.day_of_week)} open`}
+                    title={row.is_closed ? 'Mark open' : 'Mark closed'}
                   />
                 </div>
-              )}
+              </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                {savingId === row.id && <Loader2 size={14} className="auth-spinner" />}
-                {savedId === row.id && <Check size={14} color="#22c55e" />}
-                <button
-                  className={`bset-switch ${!row.is_closed ? 'on' : ''}`}
-                  onClick={() => save(row, { is_closed: !row.is_closed })}
-                  disabled={savingId === row.id}
-                  role="switch"
-                  aria-checked={!row.is_closed}
-                  aria-label={`${weekdayLabel(row.day_of_week)} open`}
-                  title={row.is_closed ? 'Mark open' : 'Mark closed'}
-                />
+              <div className="bset-hours-body">
+                {row.is_closed ? (
+                  <span className="bset-hours-closed">Closed</span>
+                ) : (
+                  <div className="bset-hours-times">
+                    <input
+                      type="time"
+                      value={row.open_time.slice(0, 5)}
+                      onChange={(e) => save(row, { open_time: `${e.target.value}:00` })}
+                      disabled={savingId === row.id}
+                    />
+                    <span>to</span>
+                    <input
+                      type="time"
+                      value={row.close_time.slice(0, 5)}
+                      onChange={(e) => save(row, { close_time: `${e.target.value}:00` })}
+                      disabled={savingId === row.id}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           ))}

@@ -159,7 +159,7 @@ function PauseCard({ branchId, settings, onChange, disabled }: CardProps) {
               </div>
             </div>
             {error && <p className="bset-error-text">{error}</p>}
-            <button className="btn btn-secondary btn-sm" onClick={pause} disabled={busy} style={{ marginTop: '0.5rem' }}>
+            <button className="btn btn-secondary btn-sm" onClick={pause} disabled={busy} style={{ marginTop: '0.75rem', width: '100%', justifyContent: 'center' }}>
               {busy ? <Loader2 size={14} className="auth-spinner" /> : <PauseCircle size={14} />}
               Pause bookings
             </button>

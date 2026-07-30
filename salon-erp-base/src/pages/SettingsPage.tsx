@@ -1118,7 +1118,7 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
                 disabled={switchLoading !== null}
               >
                 <MapPin size={14} />
-                <span>{b.name}</span>
+                <span className="settings-branch-name">{b.name}</span>
                 {switchLoading === b.id && <Loader2 size={14} className="auth-spinner" />}
                 {b.id === workspace?.branchId && <span className="settings-branch-active">Active</span>}
               </button>
@@ -1261,8 +1261,8 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
                     disabled={switchLoading !== null}
                   >
                     <Building2 size={14} />
-                    <span>{m.org_name}</span>
-                    <span className="text-small">{m.role}</span>
+                    <span className="settings-branch-name">{m.org_name}</span>
+                    <span className="text-small" style={{ marginLeft: 'auto', flex: 'none' }}>{m.role}</span>
                     {switchLoading === m.org_id && <Loader2 size={14} className="auth-spinner" />}
                   </button>
                 ))}

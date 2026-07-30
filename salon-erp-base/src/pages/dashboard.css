@@ -394,8 +394,12 @@
   cursor: not-allowed;
 }
 
-.settings-branch-item span {
+.settings-branch-name {
   flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .settings-branch-active {
@@ -403,4 +407,7 @@
   font-weight: 600;
   color: var(--accent-primary);
   text-transform: uppercase;
+  margin-left: auto;
+  flex: none;
+  text-align: right;
 }

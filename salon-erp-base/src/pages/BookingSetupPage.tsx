@@ -146,6 +146,10 @@ export default function BookingSetupPage({ onBack }: { onBack: () => void }) {
   return (
     <div className="bset animate-slide-up">
       <div className="bset-header">
+        <button className="bset-back-btn" onClick={onBack} aria-label="Back to settings">
+          <ArrowLeft size={18} />
+          <span>Back to Settings</span>
+        </button>
         <div className="bset-header-text">
           <h2 className="h2 text-gradient">Booking Setup</h2>
           <p className="text-body text-small">Manage your public booking page and rules.</p>
