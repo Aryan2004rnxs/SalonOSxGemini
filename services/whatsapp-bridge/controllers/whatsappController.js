@@ -127,7 +127,7 @@ exports.handleSendMessage = async (req, res) => {
         // Send via YCloud
         let ycloudRes;
         if (req.body.messageType === 'billing' && req.body.templateVariables) {
-            ycloudRes = await ycloud.sendWhatsAppTemplate(to, 'salon_walkin_receipt', 'en_US', req.body.templateVariables);
+            ycloudRes = await ycloud.sendWhatsAppTemplate(to, 'salon_walkin_receipt', 'en_IN', req.body.templateVariables);
         } else {
             ycloudRes = await ycloud.sendWhatsAppMessage(to, text);
         }
@@ -187,7 +187,7 @@ exports.handleSendBulkCampaign = async (req, res) => {
             try {
                 // Send via YCloud
                 if (target.templateVariables) {
-                    await ycloud.sendWhatsAppTemplate(target.phoneNumber, 'salon_marketing_offer', 'en_US', target.templateVariables);
+                    await ycloud.sendWhatsAppTemplate(target.phoneNumber, 'salon_marketing_offer', 'en', target.templateVariables);
                 } else {
                     await ycloud.sendWhatsAppMessage(target.phoneNumber, target.message);
                 }
