@@ -3,12 +3,13 @@ import { createPortal } from 'react-dom';
 import {
   LogOut, Building2, MapPin, Plus, Ticket, ChevronRight, Loader2,
   X, RefreshCw, PlusCircle, Sun, Moon, ArrowRight, CheckCircle2,
-  Sliders, Edit, User, Lock, Store
+  Sliders, Edit, User, Lock, Store, CalendarDays
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { getWhatsAppSettings, updateWhatsAppSettings, getWhatsAppPermissions, type WhatsAppSettings, type WhatsAppPermissions } from '../services/whatsappService';
+import BookingSetupPage from './BookingSetupPage';
 import './auth/auth.css';
 
 interface Branch {
@@ -94,6 +95,7 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
 
   // Salon details modal (Owner only)
   const [showSalonDetails, setShowSalonDetails] = useState(false);
+  const [showBookingSetup, setShowBookingSetup] = useState(false);
   const [salonName, setSalonName] = useState('');
   const [salonDetailsLoading, setSalonDetailsLoading] = useState(false);
   const [salonDetailsError, setSalonDetailsError] = useState('');
@@ -727,6 +729,10 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
     setTimeout(() => setSalonDetailsSuccess(''), 2000);
   }
 
+  if (showBookingSetup) {
+    return <BookingSetupPage onBack={() => setShowBookingSetup(false)} />;
+  }
+
   return (
     <div className="animate-slide-up">
       <h2 className="h2">Settings</h2>
@@ -773,6 +779,17 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
           >
             <Store size={18} />
             <span>Salon Details</span>
+            <ChevronRight size={16} className="text-tertiary" />
+          </button>
+        )}
+        {(workspace?.role === 'OWNER' || workspace?.role === 'MANAGER') && (
+          <button
+            className="settings-action-btn"
+            onClick={() => setShowBookingSetup(true)}
+            style={{ width: '100%', marginTop: '0.75rem' }}
+          >
+            <CalendarDays size={18} />
+            <span>Booking Setup</span>
             <ChevronRight size={16} className="text-tertiary" />
           </button>
         )}

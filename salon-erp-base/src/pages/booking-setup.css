@@ -1,0 +1,669 @@
+/* ====================================================================================
+   BOOKING SETUP — owner/manager control panel for the public booking page
+   ====================================================================================
+   Follows the app's existing token system (src/index.css: --bg-*, --text-*, --accent-*,
+   --radius-*, --border-color) rather than introducing a parallel palette. The only new
+   primitives are a toggle switch and a status pill, because nothing like them exists
+   yet in dashboard.css.
+   ==================================================================================== */
+
+/* ---------- Shell ---------- */
+.bset {
+  padding-bottom: 5rem;
+}
+
+.bset-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.bset-header-text h2 {
+  margin: 0;
+}
+
+.bset-header-text p {
+  margin-top: 0.25rem;
+}
+
+/* Live link + status, shown once published */
+.bset-live-card {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border-radius: var(--radius-md);
+  background: var(--accent-secondary-light);
+  border: 1px solid var(--border-color);
+  margin-bottom: 1.5rem;
+}
+
+.bset-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18);
+}
+
+.bset-live-dot.draft {
+  background: var(--text-tertiary);
+  box-shadow: none;
+}
+
+.bset-live-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.bset-live-url {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.bset-live-label {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+  margin-top: 1px;
+}
+
+/* ---------- Tabs (sub-navigation within Booking Setup) ---------- */
+.bset-tabs {
+  display: flex;
+  gap: 0.375rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+  margin-bottom: 1.5rem;
+  scrollbar-width: none;
+}
+
+.bset-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.bset-tab {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.bset-tab:hover {
+  border-color: var(--text-tertiary);
+}
+
+.bset-tab.active {
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  border-color: var(--accent-primary);
+}
+
+.bset-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 50%;
+  background: #ef4444;
+  color: #fff;
+  font-size: 0.625rem;
+  font-weight: 700;
+}
+
+/* ---------- Sections ---------- */
+.bset-section {
+  margin-bottom: 1.5rem;
+}
+
+.bset-section-title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 0.625rem;
+  padding-left: 0.125rem;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.bset-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 1rem;
+}
+
+.bset-card + .bset-card {
+  margin-top: 0.75rem;
+}
+
+/* ---------- Fields ---------- */
+.bset-field {
+  margin-bottom: 1rem;
+}
+
+.bset-field:last-child {
+  margin-bottom: 0;
+}
+
+.bset-field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.bset-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 0.375rem;
+}
+
+.bset-label-optional {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
+.bset-input,
+.bset-textarea,
+.bset-select {
+  width: 100%;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-family: inherit;
+  transition: border-color 0.15s;
+}
+
+.bset-input:focus,
+.bset-textarea:focus,
+.bset-select:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+}
+
+.bset-input:disabled,
+.bset-textarea:disabled,
+.bset-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.bset-textarea {
+  resize: vertical;
+  min-height: 4.5rem;
+}
+
+.bset-hint {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+  margin-top: 0.375rem;
+}
+
+.bset-error-text {
+  font-size: 0.75rem;
+  color: #ef4444;
+  margin-top: 0.375rem;
+  font-weight: 500;
+}
+
+.bset-prefix-input {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  overflow: hidden;
+  transition: border-color 0.15s;
+}
+
+.bset-prefix-input:focus-within {
+  border-color: var(--accent-primary);
+}
+
+.bset-prefix-input span {
+  padding: 0.625rem 0 0.625rem 0.75rem;
+  font-size: 0.875rem;
+  color: var(--text-tertiary);
+  user-select: none;
+}
+
+.bset-prefix-input input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.625rem 0.75rem 0.625rem 0.375rem;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  outline: none;
+}
+
+/* ---------- Toggle row (setting + switch) ---------- */
+.bset-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.25rem 0;
+}
+
+.bset-toggle-row + .bset-toggle-row {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-color);
+}
+
+.bset-toggle-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.bset-toggle-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bset-toggle-desc {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+  margin-top: 1px;
+}
+
+/* Toggle switch — no equivalent exists elsewhere in the app, built to the same tokens */
+.bset-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 44px;
+  height: 26px;
+  border-radius: var(--radius-full);
+  background: var(--border-color);
+  cursor: pointer;
+  transition: background 0.2s;
+  border: none;
+  padding: 0;
+}
+
+.bset-switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s;
+}
+
+.bset-switch.on {
+  background: var(--accent-primary);
+}
+
+.bset-switch.on::after {
+  transform: translateX(18px);
+}
+
+.bset-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ---------- Stepper (numeric +/-) ---------- */
+.bset-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.bset-stepper-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.bset-stepper-btn:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+}
+
+.bset-stepper-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bset-stepper-value {
+  min-width: 2.5rem;
+  text-align: center;
+  font-size: 1rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Capacity explainer ---------- */
+.bset-capacity-note {
+  display: flex;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  border-radius: var(--radius-md);
+  background: var(--accent-secondary-light);
+  margin-top: 0.75rem;
+}
+
+.bset-capacity-note svg {
+  flex-shrink: 0;
+  color: var(--accent-secondary);
+  margin-top: 1px;
+}
+
+.bset-capacity-note p {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* ---------- Weekly hours grid ---------- */
+.bset-hours-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.bset-hours-row {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 0;
+}
+
+.bset-hours-row + .bset-hours-row {
+  border-top: 1px solid var(--border-color);
+}
+
+.bset-hours-day {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bset-hours-times {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.bset-hours-times input[type='time'] {
+  padding: 0.4375rem 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-family: inherit;
+  width: 6.5rem;
+}
+
+.bset-hours-times span {
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+}
+
+.bset-hours-closed {
+  font-size: 0.8125rem;
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+
+/* ---------- Amenity chips ---------- */
+.bset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.bset-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.3125rem;
+  padding: 0.4375rem 0.75rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.bset-chip:hover {
+  border-color: var(--text-tertiary);
+}
+
+.bset-chip.selected {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary-fg);
+}
+
+/* ---------- Service pause/close bar (Bookings tab quick actions) ---------- */
+.bset-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border-radius: var(--radius-md);
+  margin-bottom: 1rem;
+}
+
+.bset-alert.warn {
+  background: rgba(234, 179, 8, 0.1);
+  border: 1px solid rgba(234, 179, 8, 0.25);
+}
+
+.bset-alert.danger {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+}
+
+.bset-alert svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.bset-alert.warn svg {
+  color: #ca8a04;
+}
+
+.bset-alert.danger svg {
+  color: #ef4444;
+}
+
+.bset-alert-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.bset-alert-title {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.bset-alert-text {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+/* ---------- Photo gallery grid ---------- */
+.bset-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+}
+
+.bset-gallery-item {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg-tertiary);
+}
+
+.bset-gallery-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.bset-gallery-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  border: none;
+  cursor: pointer;
+}
+
+.bset-gallery-add {
+  aspect-ratio: 1;
+  border-radius: var(--radius-md);
+  border: 1.5px dashed var(--border-color);
+  background: var(--bg-primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.bset-gallery-add:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+.bset-gallery-add span {
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+/* ---------- Save bar (sticky, appears when there are unsaved changes) ---------- */
+.bset-savebar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--bottom-nav-height, 64px) + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border-color);
+  box-shadow: 0 -8px 24px -18px rgba(0, 0, 0, 0.3);
+  animation: bset-savebar-in 0.2s ease-out;
+}
+
+@keyframes bset-savebar-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.bset-savebar span {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.bset-savebar-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* ---------- Closures list ---------- */
+.bset-closure-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0;
+}
+
+.bset-closure-item + .bset-closure-item {
+  border-top: 1px solid var(--border-color);
+}
+
+.bset-closure-dates {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bset-closure-reason {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+  margin-top: 1px;
+}
+
+.bset-closure-badge {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.1875rem 0.5rem;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bset-savebar {
+    animation: none;
+  }
+}
