@@ -1283,7 +1283,7 @@ export default function NewWalkInPage() {
                 to: cleanPhone,
                 text: receiptMessage, // Fallback
                 templateVariables: [
-                  walkInName.trim() || 'Customer', // {{1}}
+                  name.trim() || 'Customer', // {{1}}
                   workspace.orgName || 'SalonOS', // {{2}}
                   serviceNames, // {{3}}
                   totalAmount // {{4}}
