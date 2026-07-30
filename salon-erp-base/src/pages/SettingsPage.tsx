@@ -719,9 +719,6 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
 
     const { error } = await supabase
       .from('organizations')
-      .update({ name })
-      .eq('id', workspace!.orgId);
-
     setSalonDetailsLoading(false);
     if (error) { setSalonDetailsError(error.message); return; }
     setSalonDetailsSuccess('Salon details updated');
@@ -734,398 +731,378 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
   }
 
   return (
-    <div className="animate-slide-up">
-      <h2 className="h2">Settings</h2>
-      <p className="text-body" style={{ marginTop: '0.25rem', marginBottom: '1.5rem' }}>
-        Manage your salon workspace
-      </p>
-
-      {/* Profile */}
-      <div className="settings-section">
-        <h3 className="settings-section-title">Profile</h3>
-        <button
-          className="settings-action-btn"
-          onClick={handleOpenProfile}
-          style={{ width: '100%' }}
-        >
-          <User size={18} />
-          <span>My Profile</span>
-          <ChevronRight size={16} className="text-tertiary" />
-        </button>
-      </div>
-
-      {/* Workspace Info */}
-      <div className="settings-section">
-        <h3 className="settings-section-title">Current Workspace</h3>
-        <div className="glass-panel settings-info-card">
-          <div className="settings-info-row">
-            <Building2 size={16} className="text-secondary" />
-            <div className="settings-org-name">
-              <span>{workspace?.orgName ?? '—'}</span>
-              {workspace?.branchName && (
-                <span style={{ marginLeft: '8px', color: 'var(--text-secondary)' }}>[{workspace.branchName}]</span>
-              )}
+    <div className="page-container animate-fade-in" style={{ paddingBottom: '5rem' }}>
+      
+      {/* 1. SALON & USER HEADER CARD */}
+      <div className="settings-hub-card animate-slide-up" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.875rem' }}>
+            <div style={{
+              width: '48px', height: '48px', borderRadius: 'var(--radius-md)',
+              background: 'linear-gradient(135deg, var(--accent-primary), var(--accent-secondary))',
+              color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: '1.25rem'
+            }}>
+              {(workspace?.orgName || 'S').charAt(0).toUpperCase()}
+            </div>
+            <div>
+              <h2 className="h2" style={{ margin: 0, fontSize: '1.125rem', fontWeight: 700 }}>
+                {workspace?.orgName ?? 'My Salon'}
+              </h2>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
+                <MapPin size={12} className="text-tertiary" />
+                <span style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
+                  {workspace?.branchName ?? 'Main Branch'}
+                </span>
+                <span className="settings-badge settings-badge-gold" style={{ marginLeft: '4px' }}>
+                  {workspace?.role ?? 'STAFF'}
+                </span>
+              </div>
             </div>
           </div>
-          <div className="settings-info-row">
-            <span className="settings-role-badge">{workspace?.role}</span>
-          </div>
         </div>
-        {workspace?.role === 'OWNER' && (
+
+        <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem', paddingTop: '0.875rem', borderTop: '1px solid var(--border-color)' }}>
           <button
-            className="settings-action-btn"
-            onClick={handleOpenSalonDetails}
-            style={{ width: '100%', marginTop: '0.75rem' }}
+            className="btn btn-secondary btn-sm"
+            onClick={handleOpenProfile}
+            style={{ flex: 1, justifyContent: 'center', borderRadius: 'var(--radius-md)' }}
           >
-            <Store size={18} />
-            <span>Salon Details</span>
-            <ChevronRight size={16} className="text-tertiary" />
+            <User size={14} /> My Profile
           </button>
-        )}
-        {(workspace?.role === 'OWNER' || workspace?.role === 'MANAGER') && (
-          <button
-            className="settings-action-btn"
-            onClick={() => setShowBookingSetup(true)}
-            style={{ width: '100%', marginTop: '0.75rem' }}
-          >
-            <CalendarDays size={18} />
-            <span>Booking Setup</span>
-            <ChevronRight size={16} className="text-tertiary" />
-          </button>
-        )}
+
+          {workspace?.role === 'OWNER' && (
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={handleOpenSalonDetails}
+              style={{ flex: 1, justifyContent: 'center', borderRadius: 'var(--radius-md)' }}
+            >
+              <Store size={14} /> Salon Details
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Appearance */}
-      <div className="settings-section">
-        <h3 className="settings-section-title">Theme</h3>
-        <div className="settings-actions">
-          <button 
-            className="settings-action-btn" 
-            onClick={toggleTheme}
-            style={{ 
-              background: theme === 'light' ? 'var(--bg-tertiary)' : 'rgba(255, 255, 255, 0.05)', 
-              border: '1px solid var(--border-color)', 
-              fontWeight: 600,
-              padding: '1rem',
-              borderRadius: 'var(--radius-md)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between'
+      {/* 2. ✂️ RATE CARD & SERVICE MENU */}
+      <div className="settings-hub-card animate-slide-up">
+        <div className="settings-hub-header">
+          <div className="settings-hub-icon">
+            <Sliders size={20} />
+          </div>
+          <div className="settings-hub-title-text">
+            <h3 className="settings-hub-title">✂️ Rate Card & Service Menu</h3>
+            <p className="settings-hub-desc">Manage service catalog, prices, and checkout style</p>
+          </div>
+        </div>
+
+        <div className="settings-hub-body">
+          <button
+            type="button"
+            className="settings-nav-btn"
+            onClick={() => {
+              fetchBranchServices();
+              setShowServiceListModal(true);
             }}
           >
+            <span>Manage Services & Prices</span>
+            <ChevronRight size={16} className="text-tertiary" />
+          </button>
+
+          {workspace?.role === 'OWNER' && (
+            <>
+              <hr className="settings-hub-divider" />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <label style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-secondary)' }}>Billing Counter Style</label>
+                <div className="selector-tab-group" style={{ margin: 0, display: 'flex', gap: '2px', background: 'var(--bg-tertiary)', padding: '2px', borderRadius: 'var(--radius-sm)' }}>
+                  <button
+                    type="button"
+                    className={`selector-tab ${workflowModeState === 'BILLING_FIRST' ? 'active' : ''}`}
+                    onClick={() => handleUpdateWorkflow('BILLING_FIRST')}
+                    style={{ flex: 1, padding: '0.5rem', fontSize: '0.8125rem', display: 'flex', justifyContent: 'center' }}
+                  >
+                    Quick Counter Billing
+                  </button>
+                  <button
+                    type="button"
+                    className={`selector-tab ${workflowModeState === 'CUSTOMER_FIRST' ? 'active' : ''}`}
+                    onClick={() => handleUpdateWorkflow('CUSTOMER_FIRST')}
+                    style={{ flex: 1, padding: '0.5rem', fontSize: '0.8125rem', display: 'flex', justifyContent: 'center' }}
+                  >
+                    Full Customer Checkout
+                  </button>
+                </div>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
+                  {workflowModeState === 'BILLING_FIRST' 
+                    ? 'Quick Counter Billing: Fast 1-tap checkout screen for busy counters.' 
+                    : 'Full Customer Checkout: Step-by-step wizard (Check-in → Add services → Payment).'}
+                </span>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* 3. 📱 ONLINE BOOKING & WHATSAPP MESSAGES */}
+      <div className="settings-hub-card animate-slide-up">
+        <div className="settings-hub-header">
+          <div className="settings-hub-icon" style={{ color: 'var(--accent-primary)', background: 'var(--accent-primary-light)' }}>
+            <Globe size={20} />
+          </div>
+          <div className="settings-hub-title-text">
+            <h3 className="settings-hub-title">📱 Online Booking & WhatsApp Messages</h3>
+            <p className="settings-hub-desc">Public booking website link, hours, closures & automated WhatsApp SMS</p>
+          </div>
+        </div>
+
+        <div className="settings-hub-body">
+          {isOwnerOrManager && (
+            <button
+              type="button"
+              className="settings-nav-btn"
+              onClick={() => setShowBookingSetup(true)}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <CalendarDays size={18} className="text-secondary" />
+                <span>Setup Customer Booking Page</span>
+              </div>
+              <ChevronRight size={16} className="text-tertiary" />
+            </button>
+          )}
+
+          {workspace?.role === 'OWNER' && (
+            <>
+              <hr className="settings-hub-divider" />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <div>
+                    <div style={{ fontSize: '0.875rem', fontWeight: 650, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      WhatsApp Digital Receipts & Reminders <span className="settings-badge settings-badge-gold">PREMIUM</span>
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>Automated receipts, booking alerts and campaign messages on WhatsApp.</div>
+                  </div>
+                  <button 
+                    className="btn btn-outline btn-sm" 
+                    style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem', borderRadius: 'var(--radius-md)' }}
+                    onClick={() => setShowWASetup(!showWASetup)}
+                  >
+                    {showWASetup ? 'Close' : 'Configure'}
+                  </button>
+                </div>
+
+                {showWASetup && (
+                  <div style={{ background: 'var(--bg-tertiary)', padding: '1rem', borderRadius: 'var(--radius-md)', marginTop: '0.5rem' }}>
+                    {waLoading ? (
+                      <div style={{ display: 'flex', justifyContent: 'center', padding: '1rem' }}><Loader2 className="animate-spin text-tertiary" size={20} /></div>
+                    ) : !waPerms?.is_premium_enabled ? (
+                      <div style={{ textAlign: 'center', padding: '1rem 0' }}>
+                        <Lock size={32} color="var(--text-tertiary)" style={{ margin: '0 auto 0.5rem auto' }} />
+                        <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>Premium Feature</div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: '0.25rem' }}>Upgrade your plan to unlock WhatsApp automation.</div>
+                        <button className="btn btn-primary" style={{ marginTop: '1rem' }} onClick={() => alert('Contact Support to upgrade!')}>Upgrade Plan</button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                        <div style={{ background: 'var(--bg-primary)', padding: '0.75rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)' }}>
+                          <div style={{ fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.5rem' }}>Sender Identity</div>
+                          
+                          {waPerms.setup_type === 'UNIVERSAL' && waPerms.private_status === 'NONE' && (
+                            <div>
+                              <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginBottom: '0.5rem' }}>
+                                Currently using our <b>Universal Hivance Number</b>.
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', opacity: 0.6 }}>
+                                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Private Number Setup</div>
+                                <span className="settings-badge settings-badge-blue">COMING SOON</span>
+                              </div>
+                            </div>
+                          )}
+
+                          {waPerms.private_status === 'PENDING' && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent-secondary)', fontSize: '0.75rem', fontWeight: 600 }}>
+                              <Loader2 className="animate-spin" size={16} /> 
+                              Setting up your private number: {waPerms.private_number}. Please wait.
+                            </div>
+                          )}
+
+                          {waPerms.private_status === 'APPROVED' && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--success-color)', fontSize: '0.75rem', fontWeight: 600 }}>
+                              <CheckCircle2 size={16} /> 
+                              Private Number Active: {waPerms.private_number}
+                            </div>
+                          )}
+                          
+                          {waPerms.private_status === 'REJECTED' && (
+                            <div style={{ color: 'var(--danger-color)', fontSize: '0.75rem' }}>
+                              Private number request was rejected. Please contact support.
+                            </div>
+                          )}
+                        </div>
+
+                        {waSettings && waPerms.private_status !== 'PENDING' && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                            <div style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Message Preferences</div>
+                            
+                            {[
+                              { key: 'is_enabled', label: 'Enable All WhatsApp Features' },
+                              { key: 'enable_billing_messages', label: 'Send Digital Receipts' },
+                              { key: 'enable_booking_messages', label: 'Send Booking Confirmations' },
+                              { key: 'enable_campaign_messages', label: 'Allow Bulk Campaigns' },
+                            ].map((setting) => (
+                              <div key={setting.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{setting.label}</span>
+                                <label className="switch" style={{ position: 'relative', display: 'inline-block', width: '38px', height: '22px', flexShrink: 0 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean((waSettings as any)[setting.key])}
+                                    onChange={(e) => handleToggleWASetting(setting.key as keyof WhatsAppSettings, e.target.checked)}
+                                    style={{ opacity: 0, width: 0, height: 0 }}
+                                  />
+                                  <span className="slider" style={{
+                                    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+                                    backgroundColor: (waSettings as any)[setting.key] ? 'var(--accent-primary)' : 'var(--bg-tertiary)',
+                                    border: '1px solid var(--border-color)',
+                                    borderRadius: '22px', transition: '0.4s'
+                                  }}>
+                                    <span style={{
+                                      position: 'absolute', content: '""', height: '16px', width: '16px', left: (waSettings as any)[setting.key] ? '20px' : '2px', bottom: '2px',
+                                      backgroundColor: 'white', borderRadius: '50%', transition: '0.4s'
+                                    }} />
+                                  </span>
+                                </label>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* 4. 👥 STYLISTS & STAFF MANAGEMENT */}
+      <div className="settings-hub-card animate-slide-up">
+        <div className="settings-hub-header">
+          <div className="settings-hub-icon">
+            <User size={20} />
+          </div>
+          <div className="settings-hub-title-text">
+            <h3 className="settings-hub-title">👥 Stylists & Staff Management</h3>
+            <p className="settings-hub-desc">Staff roster, roles, invite codes, and salon joining</p>
+          </div>
+        </div>
+
+        <div className="settings-hub-body">
+          {isOwnerOrManager && setActiveTab && (
+            <button className="settings-nav-btn" onClick={() => setActiveTab('staff')}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <User size={18} className="text-secondary" />
+                <span>Manage Staff & Team Roles</span>
+              </div>
+              <ChevronRight size={16} className="text-tertiary" />
+            </button>
+          )}
+
+          {isOwnerOrManager && (
+            <button className="settings-nav-btn" onClick={handleLoadMyInvites}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Ticket size={18} className="text-secondary" />
+                <span>View Active Staff Invites</span>
+              </div>
+              <ChevronRight size={16} className="text-tertiary" />
+            </button>
+          )}
+
+          <button className="settings-nav-btn" onClick={() => setShowJoinInvite(true)}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Ticket size={18} className="text-secondary" />
+              <span>Join a Salon Team</span>
+            </div>
+            <ChevronRight size={16} className="text-tertiary" />
+          </button>
+        </div>
+      </div>
+
+      {/* 5. 🏢 MY SALON BRANCHES */}
+      <div className="settings-hub-card animate-slide-up">
+        <div className="settings-hub-header">
+          <div className="settings-hub-icon">
+            <Building2 size={20} />
+          </div>
+          <div className="settings-hub-title-text">
+            <h3 className="settings-hub-title">🏢 My Salon Branches</h3>
+            <p className="settings-hub-desc">Switch between operating branches or add a new branch</p>
+          </div>
+        </div>
+
+        <div className="settings-hub-body">
+          {branches.length > 0 && (
+            <div className="settings-branch-list">
+              {branches.map(b => (
+                <button
+                  key={b.id}
+                  className={`settings-branch-item ${b.id === workspace?.branchId ? 'active' : ''}`}
+                  onClick={() => handleSwitchBranch(b.id)}
+                  disabled={switchLoading !== null}
+                >
+                  <MapPin size={14} />
+                  <span className="settings-branch-name">{b.name}</span>
+                  {switchLoading === b.id && <Loader2 size={14} className="auth-spinner" />}
+                  {b.id === workspace?.branchId && <span className="settings-branch-active">Active</span>}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {workspace?.role === 'OWNER' && (
+            <button
+              className="settings-nav-btn"
+              onClick={() => setShowAddBranch(true)}
+              style={{ marginTop: branches.length > 0 ? '0.5rem' : 0 }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Plus size={18} className="text-secondary" />
+                <span>Add New Salon Branch</span>
+              </div>
+              <ChevronRight size={16} className="text-tertiary" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 6. ⚙️ APP THEME & ACCOUNT */}
+      <div className="settings-hub-card animate-slide-up">
+        <div className="settings-hub-header">
+          <div className="settings-hub-icon">
+            <Sun size={20} />
+          </div>
+          <div className="settings-hub-title-text">
+            <h3 className="settings-hub-title">⚙️ App Theme & Account</h3>
+            <p className="settings-hub-desc">Appearance preferences and account security</p>
+          </div>
+        </div>
+
+        <div className="settings-hub-body">
+          <button 
+            className="settings-nav-btn" 
+            onClick={toggleTheme}
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              {theme === 'light' ? <Moon size={20} color="var(--accent-secondary)" /> : <Sun size={20} color="var(--accent-primary)" />}
+              {theme === 'light' ? <Moon size={18} color="var(--accent-secondary)" /> : <Sun size={18} color="var(--accent-primary)" />}
               <span>{theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}</span>
             </div>
             <div style={{ 
-              width: '40px', height: '24px', borderRadius: '12px', background: theme === 'light' ? 'var(--border-color)' : 'var(--accent-secondary)',
+              width: '38px', height: '22px', borderRadius: '11px', background: theme === 'light' ? 'var(--border-color)' : 'var(--accent-secondary)',
               position: 'relative', transition: 'all 0.3s'
             }}>
               <div style={{
-                position: 'absolute', top: '2px', left: theme === 'light' ? '2px' : '18px', width: '20px', height: '20px',
+                position: 'absolute', top: '2px', left: theme === 'light' ? '2px' : '18px', width: '18px', height: '18px',
                 background: 'white', borderRadius: '50%', transition: 'all 0.3s'
               }} />
             </div>
           </button>
-        </div>
-      </div>
-
-      {/* Salon & Branch Setup (Owner) */}
-      {workspace?.role === 'OWNER' && (
-        <div className="settings-section animate-slide-up">
-          <button 
-            className="settings-section-title" 
-            onClick={() => setShowSalonSetup(!showSalonSetup)}
-            style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'transparent', border: 'none', cursor: 'pointer', padding: '0', textAlign: 'left', color: 'var(--text-secondary)', fontSize: '0.8125rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}
-          >
-            <span>Salon & Branch Setup (Owner Only)</span>
-            <ChevronRight size={16} style={{ transform: showSalonSetup ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
-          </button>
-          
-          {showSalonSetup && (
-            <div className="glass-panel animate-slide-up" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1.25rem', border: '1px solid var(--border-color)', marginBottom: '1.5rem', marginTop: '1rem' }}>
-            
-            {/* Workflow Mode Selector */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              <label style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-secondary)' }}>Branch Billing Workflow</label>
-              <div className="selector-tab-group" style={{ margin: 0, display: 'flex', gap: '2px', background: 'var(--bg-tertiary)', padding: '2px', borderRadius: 'var(--radius-sm)' }}>
-                <button
-                  type="button"
-                  className={`selector-tab ${workflowModeState === 'BILLING_FIRST' ? 'active' : ''}`}
-                  onClick={() => handleUpdateWorkflow('BILLING_FIRST')}
-                  style={{ flex: 1, padding: '0.5rem', fontSize: '0.8125rem', display: 'flex', justifyContent: 'center' }}
-                >
-                  Billing First
-                </button>
-                <button
-                  type="button"
-                  className={`selector-tab ${workflowModeState === 'CUSTOMER_FIRST' ? 'active' : ''}`}
-                  onClick={() => handleUpdateWorkflow('CUSTOMER_FIRST')}
-                  style={{ flex: 1, padding: '0.5rem', fontSize: '0.8125rem', display: 'flex', justifyContent: 'center' }}
-                >
-                  Customer First
-                </button>
-              </div>
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
-                {workflowModeState === 'BILLING_FIRST' 
-                  ? 'Billing First: Check out walk-ins on a single quick billing screen.' 
-                  : 'Customer First: 3-step checkout wizard with check-in, services, and payments.'}
-              </span>
-            </div>
-
-            <hr style={{ border: 'none', borderTop: '1px solid var(--border-color)', margin: '0.25rem 0' }} />
-
-            {/* Wallets Toggle (Coming Soon) */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', opacity: 0.65 }}>
-              <div>
-                <div style={{ fontSize: '0.875rem', fontWeight: 650, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  Customer Wallet Module <span style={{ fontSize: '0.625rem', fontWeight: 700, padding: '1px 5px', borderRadius: '3px', color: 'var(--accent-secondary)', background: 'var(--accent-secondary-light)' }}>COMING SOON</span>
-                </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>Enable payment collection via customer digital wallets.</div>
-              </div>
-              <label className="switch" style={{ position: 'relative', display: 'inline-block', width: '38px', height: '22px', flexShrink: 0, cursor: 'not-allowed' }}>
-                <input
-                  type="checkbox"
-                  disabled
-                  checked={enableWalletsState}
-                  onChange={(e) => handleToggleWallets(e.target.checked)}
-                  style={{ opacity: 0, width: 0, height: 0 }}
-                />
-                <span className="slider" style={{
-                  position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-                  backgroundColor: 'var(--bg-tertiary)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '22px'
-                }}>
-                  <span style={{
-                    position: 'absolute', content: '""', height: '16px', width: '16px', left: '2px', bottom: '2px',
-                    backgroundColor: 'white', borderRadius: '50%'
-                  }} />
-                </span>
-              </label>
-            </div>
-
-            <hr style={{ border: 'none', borderTop: '1px solid var(--border-color)', margin: '0.25rem 0' }} />
-
-            {/* WhatsApp Premium Feature Toggle */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', opacity: 1 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <div>
-                  <div style={{ fontSize: '0.875rem', fontWeight: 650, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    WhatsApp Setup <span style={{ fontSize: '0.625rem', fontWeight: 700, padding: '1px 5px', borderRadius: '3px', color: 'var(--accent-primary)', background: 'var(--accent-primary-light)' }}>PREMIUM</span>
-                  </div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>Send automated reminders, recalls, and digital receipts on WhatsApp.</div>
-                </div>
-                <button 
-                  className="btn btn-outline" 
-                  style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem', borderRadius: 'var(--radius-md)' }}
-                  onClick={() => setShowWASetup(!showWASetup)}
-                >
-                  {showWASetup ? 'Close' : 'Configure'}
-                </button>
-              </div>
-
-              {showWASetup && (
-                <div style={{ background: 'var(--bg-tertiary)', padding: '1rem', borderRadius: 'var(--radius-md)', marginTop: '0.5rem' }}>
-                  {waLoading ? (
-                    <div style={{ display: 'flex', justifyContent: 'center', padding: '1rem' }}><Loader2 className="animate-spin text-tertiary" size={20} /></div>
-                  ) : !waPerms?.is_premium_enabled ? (
-                    <div style={{ textAlign: 'center', padding: '1rem 0' }}>
-                      <Lock size={32} color="var(--text-tertiary)" style={{ margin: '0 auto 0.5rem auto' }} />
-                      <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>Premium Feature</div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: '0.25rem' }}>Upgrade your plan to unlock WhatsApp automation.</div>
-                      <button className="btn btn-primary" style={{ marginTop: '1rem' }} onClick={() => alert('Contact Support to upgrade!')}>Upgrade Plan</button>
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                      
-                      {/* Universal vs Private Selection (Visual only, changes based on status) */}
-                      <div style={{ background: 'var(--bg-primary)', padding: '0.75rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)' }}>
-                        <div style={{ fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.5rem' }}>Sender Identity</div>
-                        
-                        {waPerms.setup_type === 'UNIVERSAL' && waPerms.private_status === 'NONE' && (
-                          <div>
-                            <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginBottom: '0.5rem' }}>
-                              Currently using our <b>Universal Hivance Number</b>.
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', opacity: 0.6 }}>
-                              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Private Number Setup</div>
-                              <span style={{ fontSize: '0.625rem', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', color: 'var(--text-primary)', background: 'var(--bg-secondary)' }}>
-                                COMING SOON
-                              </span>
-                            </div>
-                          </div>
-                        )}
-
-                        {waPerms.private_status === 'PENDING' && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent-secondary)', fontSize: '0.75rem', fontWeight: 600 }}>
-                            <Loader2 className="animate-spin" size={16} /> 
-                            Setting up your private number: {waPerms.private_number}. Please wait.
-                          </div>
-                        )}
-
-                        {waPerms.private_status === 'APPROVED' && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--success-color)', fontSize: '0.75rem', fontWeight: 600 }}>
-                            <CheckCircle2 size={16} /> 
-                            Private Number Active: {waPerms.private_number}
-                          </div>
-                        )}
-                        
-                        {waPerms.private_status === 'REJECTED' && (
-                          <div style={{ color: 'var(--danger-color)', fontSize: '0.75rem' }}>
-                            Private number request was rejected. Please contact support.
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Granular Toggles (Only show if not pending) */}
-                      {waSettings && waPerms.private_status !== 'PENDING' && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                          <div style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Message Preferences</div>
-                          
-                          {[
-                            { key: 'is_enabled', label: 'Enable All WhatsApp Features' },
-                            { key: 'enable_billing_messages', label: 'Send Digital Receipts' },
-                            { key: 'enable_booking_messages', label: 'Send Booking Confirmations' },
-                            { key: 'enable_campaign_messages', label: 'Allow Bulk Campaigns' },
-                          ].map((setting) => (
-                            <div key={setting.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                              <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{setting.label}</span>
-                              <label className="switch" style={{ position: 'relative', display: 'inline-block', width: '38px', height: '22px', flexShrink: 0 }}>
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean((waSettings as any)[setting.key])}
-                                  onChange={(e) => handleToggleWASetting(setting.key as keyof WhatsAppSettings, e.target.checked)}
-                                  style={{ opacity: 0, width: 0, height: 0 }}
-                                />
-                                <span className="slider" style={{
-                                  position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-                                  backgroundColor: (waSettings as any)[setting.key] ? 'var(--accent-primary)' : 'var(--bg-tertiary)',
-                                  border: '1px solid var(--border-color)',
-                                  borderRadius: '22px', transition: '0.4s'
-                                }}>
-                                  <span style={{
-                                    position: 'absolute', content: '""', height: '16px', width: '16px', left: (waSettings as any)[setting.key] ? '20px' : '2px', bottom: '2px',
-                                    backgroundColor: 'white', borderRadius: '50%', transition: '0.4s'
-                                  }} />
-                                </span>
-                              </label>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <hr style={{ border: 'none', borderTop: '1px solid var(--border-color)', margin: '0.25rem 0' }} />
-
-            {/* Edit Service List Button */}
-            <button
-              type="button"
-              onClick={() => {
-                fetchBranchServices();
-                setShowServiceListModal(true);
-              }}
-              className="btn btn-secondary"
-              style={{ padding: '0.75rem', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem', width: '100%', borderRadius: 'var(--radius-md)', fontWeight: 600 }}
-            >
-              <span>Manage Service List</span>
-              <ChevronRight size={16} />
-            </button>
-
-          </div>
-          )}
-        </div>
-      )}
-
-      {/* Actions */}
-      <div className="settings-section">
-        <h3 className="settings-section-title">Actions</h3>
-        <div className="settings-actions">
-
-          {/* Switch Workspace — everyone */}
-          <button className="settings-action-btn" onClick={handleLoadWorkspaces} style={{ display: 'none' }}>
-            <RefreshCw size={18} />
-            <span>Switch Workspace</span>
-            <ChevronRight size={16} className="text-tertiary" />
-          </button>
-
-          {/* Create New Organization — everyone (they become owner of the new org) */}
-          <button className="settings-action-btn" onClick={() => setShowCreateOrg(true)} style={{ display: 'none' }}>
-            <PlusCircle size={18} />
-            <span>Create New Organization</span>
-            <ChevronRight size={16} className="text-tertiary" />
-          </button>
-
-          {/* Join with Invite Code — everyone can join another salon */}
-          <button className="settings-action-btn" onClick={() => setShowJoinInvite(true)}>
-            <Ticket size={18} />
-            <span>Join with Invite Code</span>
-            <ChevronRight size={16} className="text-tertiary" />
-          </button>
-
-          {/* Add Branch — Owner only */}
-          {workspace?.role === 'OWNER' && (
-            <button className="settings-action-btn" onClick={() => setShowAddBranch(true)}>
-              <Plus size={18} />
-              <span>Add New Branch</span>
-              <ChevronRight size={16} className="text-tertiary" />
-            </button>
-          )}
-
-
-
-          {/* Manage Staff — Owner/Manager only */}
-          {isOwnerOrManager && setActiveTab && (
-            <button className="settings-action-btn" onClick={() => setActiveTab('staff')}>
-              <User size={18} />
-              <span>Manage Staff</span>
-              <ChevronRight size={16} className="text-tertiary" />
-            </button>
-          )}
-
-          {/* View Active Invites — Owner/Manager only */}
-          {isOwnerOrManager && (
-            <button className="settings-action-btn" onClick={handleLoadMyInvites}>
-              <Ticket size={18} />
-              <span>View Active Invites</span>
-              <ChevronRight size={16} className="text-tertiary" />
-            </button>
-          )}
-
-          {/* Sign out */}
-          <button className="settings-action-btn settings-action-danger" onClick={signOut}>
-            <LogOut size={18} />
-            <span>Sign Out</span>
-            <ChevronRight size={16} className="text-tertiary" />
-          </button>
-        </div>
-      </div>
-
-      {/* Branches list */}
-      {branches.length > 0 && (
-        <div className="settings-section">
-          <h3 className="settings-section-title">Branches</h3>
-          <div className="settings-branch-list">
-            {branches.map(b => (
-              <button
-                key={b.id}
-                className={`settings-branch-item ${b.id === workspace?.branchId ? 'active' : ''}`}
-                onClick={() => handleSwitchBranch(b.id)}
-                disabled={switchLoading !== null}
-              >
-                <MapPin size={14} />
-                <span className="settings-branch-name">{b.name}</span>
-                {switchLoading === b.id && <Loader2 size={14} className="auth-spinner" />}
-                {b.id === workspace?.branchId && <span className="settings-branch-active">Active</span>}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Create Organization Modal */}
       {showCreateOrg && createPortal(
