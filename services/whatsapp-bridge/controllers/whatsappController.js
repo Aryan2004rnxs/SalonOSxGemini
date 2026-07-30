@@ -125,7 +125,12 @@ exports.handleSendMessage = async (req, res) => {
         }
 
         // Send via YCloud
-        const ycloudRes = await ycloud.sendWhatsAppMessage(to, text);
+        let ycloudRes;
+        if (req.body.messageType === 'billing' && req.body.templateVariables) {
+            ycloudRes = await ycloud.sendWhatsAppTemplate(to, 'salon_walkin_receipt', 'en_US', req.body.templateVariables);
+        } else {
+            ycloudRes = await ycloud.sendWhatsAppMessage(to, text);
+        }
 
         // Save in DB if it's part of a conversation
         let savedMessage = null;
@@ -181,7 +186,11 @@ exports.handleSendBulkCampaign = async (req, res) => {
         for (const target of targets) {
             try {
                 // Send via YCloud
-                await ycloud.sendWhatsAppMessage(target.phoneNumber, target.message);
+                if (target.templateVariables) {
+                    await ycloud.sendWhatsAppTemplate(target.phoneNumber, 'salon_marketing_offer', 'en_US', target.templateVariables);
+                } else {
+                    await ycloud.sendWhatsAppMessage(target.phoneNumber, target.message);
+                }
                 
                 // If we want to log these to whatsapp_messages, we need the conversation_id
                 // For now, campaigns are treated as broadcasts and tracked in active_campaigns

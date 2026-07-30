@@ -1156,7 +1156,13 @@ export default function NewWalkInPage() {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 to: cleanPhone,
-                text: receiptMessage,
+                text: receiptMessage, // Fallback for manual routes if needed
+                templateVariables: [
+                  name.trim() || 'Customer', // {{1}}
+                  workspace?.orgName || 'SalonOS', // {{2}}
+                  serviceNames, // {{3}}
+                  totalAmount // {{4}}
+                ],
                 branchId: workspace?.branchId,
                 messageType: 'billing'
               })
@@ -1275,7 +1281,13 @@ export default function NewWalkInPage() {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 to: cleanPhone,
-                text: receiptMessage,
+                text: receiptMessage, // Fallback
+                templateVariables: [
+                  walkInName.trim() || 'Customer', // {{1}}
+                  workspace.orgName || 'SalonOS', // {{2}}
+                  serviceNames, // {{3}}
+                  totalAmount // {{4}}
+                ],
                 branchId: workspace.branchId,
                 messageType: 'billing'
               })

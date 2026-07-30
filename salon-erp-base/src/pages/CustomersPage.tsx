@@ -671,11 +671,18 @@ export default function CustomersPage() {
           .replace(/{offer}/g, customCampaignOffer || 'special discount');
       }
 
+      const templateBody = customizedMsg.replace(/^Hi\s+[^!\n,]+[!\n,]\s*(?:🎉)?\s*/i, '').trim();
+
       return {
         customerId: id,
         customerName: fullName,
         phoneNumber: cust.phone_number,
         message: customizedMsg,
+        templateVariables: [
+           firstName,
+           templateBody,
+           `https://hub.hivance.app/book/${orgId}`
+        ],
         sent: false
       };
     });

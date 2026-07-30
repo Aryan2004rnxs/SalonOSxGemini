@@ -45,6 +45,46 @@ async function sendWhatsAppMessage(to, text) {
     }
 }
 
+async function sendWhatsAppTemplate(to, templateName, languageCode, variables) {
+    if (!YCLOUD_API_KEY) {
+        console.warn('YCLOUD_API_KEY not set. Mocking send template:', templateName);
+        return { id: `mock-${Date.now()}`, status: 'sent' };
+    }
+
+    let formattedTo = to.replace(/\D/g, '');
+    if (formattedTo.length === 10) {
+        formattedTo = '91' + formattedTo;
+    }
+
+    const parameters = variables.map(val => ({
+        type: 'text',
+        text: String(val)
+    }));
+
+    try {
+        const response = await ycloudApi.post('/whatsapp/messages', {
+            from: YCLOUD_WABA_NUMBER,
+            to: formattedTo,
+            type: 'template',
+            template: {
+                name: templateName,
+                language: { code: languageCode },
+                components: [
+                    {
+                        type: 'body',
+                        parameters: parameters
+                    }
+                ]
+            }
+        });
+        return response.data;
+    } catch (error) {
+        console.error('Error sending WhatsApp template via YCloud:', error.response?.data || error.message);
+        throw error;
+    }
+}
+
 module.exports = {
-    sendWhatsAppMessage
+    sendWhatsAppMessage,
+    sendWhatsAppTemplate
 };
