@@ -2,8 +2,8 @@ import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   LogOut, Building2, MapPin, Plus, Ticket, ChevronRight, Loader2,
-  X, RefreshCw, PlusCircle, Sun, Moon, ArrowRight, CheckCircle2,
-  Sliders, Edit, User, Lock, Store, CalendarDays
+  X, RefreshCw, Sun, Moon, ArrowRight, CheckCircle2,
+  Sliders, Edit, User, Lock, Store, CalendarDays, Globe
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -36,7 +36,6 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
 
   // Setup panel states
   const [workflowModeState, setWorkflowModeState] = useState<'BILLING_FIRST' | 'CUSTOMER_FIRST'>('BILLING_FIRST');
-  const [enableWalletsState, setEnableWalletsState] = useState(false);
 
   // Manage Service list states
   const [showServiceListModal, setShowServiceListModal] = useState(false);
@@ -83,8 +82,6 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
   const [allMemberships, setAllMemberships] = useState<{ org_id: string; org_name: string; role: string }[]>([]);
   const [switchLoading, setSwitchLoading] = useState<string | null>(null);
 
-  const [showSalonSetup, setShowSalonSetup] = useState(false);
-
   // Profile modal
   const [showProfile, setShowProfile] = useState(false);
   const [profileName, setProfileName] = useState('');
@@ -112,7 +109,6 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
   useEffect(() => {
     if (workspace) {
       setWorkflowModeState(workspace.workflowMode);
-      setEnableWalletsState(workspace.enableWallets);
     }
   }, [workspace]);
 
@@ -162,28 +158,6 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
       await refreshSession();
     } catch (err) {
       console.error('Failed to update workflow mode:', err);
-    }
-  }
-
-  async function handleToggleWallets(checked: boolean) {
-    if (!workspace?.branchId || !workspace?.orgId) return;
-    setEnableWalletsState(checked);
-    try {
-      const { error: updateError } = await supabase
-        .from('branches')
-        .update({ enable_wallets: checked })
-        .eq('id', workspace.branchId);
-
-      if (updateError) throw updateError;
-
-      const { error: rpcErr } = await supabase.rpc('set_user_context', {
-        target_org_id: workspace.orgId,
-        target_branch_id: workspace.branchId
-      });
-      if (rpcErr) throw rpcErr;
-      await refreshSession();
-    } catch (err) {
-      console.error('Failed to toggle wallets:', err);
     }
   }
 
@@ -719,6 +693,8 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
 
     const { error } = await supabase
       .from('organizations')
+      .update({ name })
+      .eq('id', workspace!.orgId);
     setSalonDetailsLoading(false);
     if (error) { setSalonDetailsError(error.message); return; }
     setSalonDetailsSuccess('Salon details updated');
@@ -1056,11 +1032,19 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
             </div>
           )}
 
+          <button className="settings-nav-btn" onClick={handleLoadWorkspaces} style={{ marginTop: branches.length > 0 ? '0.5rem' : 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <RefreshCw size={18} className="text-secondary" />
+              <span>Switch Organization / Salon</span>
+            </div>
+            <ChevronRight size={16} className="text-tertiary" />
+          </button>
+
           {workspace?.role === 'OWNER' && (
             <button
               className="settings-nav-btn"
               onClick={() => setShowAddBranch(true)}
-              style={{ marginTop: branches.length > 0 ? '0.5rem' : 0 }}
+              style={{ marginTop: '0.5rem' }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <Plus size={18} className="text-secondary" />
@@ -1103,6 +1087,18 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
               }} />
             </div>
           </button>
+
+          <hr className="settings-hub-divider" />
+
+          <button className="settings-nav-btn settings-action-danger" onClick={signOut}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#ef4444' }}>
+              <LogOut size={18} />
+              <span>Sign Out</span>
+            </div>
+            <ChevronRight size={16} className="text-tertiary" />
+          </button>
+        </div>
+      </div>
 
       {/* Create Organization Modal */}
       {showCreateOrg && createPortal(
