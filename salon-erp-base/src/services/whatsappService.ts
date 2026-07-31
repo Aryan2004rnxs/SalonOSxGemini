@@ -212,10 +212,10 @@ export async function sendInvoiceUpdateNotification(invoiceId: string, actionTyp
             return;
         }
 
-        // 2. Fetch branch name
+        // 2. Fetch branch and organization name
         const { data: branch, error: branchError } = await supabase
             .from('branches')
-            .select('name')
+            .select('name, organizations(name)')
             .eq('id', invoice.branch_id)
             .single();
             
@@ -223,7 +223,11 @@ export async function sendInvoiceUpdateNotification(invoiceId: string, actionTyp
             console.error('Error fetching branch:', branchError);
         }
             
-        const salonName = branch?.name || 'Our Salon';
+        const branchData = branch as any;
+        const orgName = branchData?.organizations?.name;
+        const branchName = branchData?.name;
+        // If they have multiple branches, it's nice to show both, else just the org name
+        const salonName = orgName ? (orgName === branchName ? orgName : `${orgName}`) : 'Our Salon';
         const customerName = customerInfo?.full_name || 'Customer';
         const totalAmount = Number(invoice.total_amount).toLocaleString('en-IN');
 
