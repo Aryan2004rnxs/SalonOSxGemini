@@ -2,7 +2,7 @@
 import { supabase } from '../lib/supabase';
 
 // URL of the new whatsapp-bridge service (adjust for production)
-const WHATSAPP_API_URL = import.meta.env.VITE_WHATSAPP_API_URL || 'http://localhost:3001/api/whatsapp';
+const WHATSAPP_API_URL = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'http://localhost:3001/api/whatsapp';
 
 export interface WhatsAppConversation {
     id: string;
@@ -215,7 +215,7 @@ export async function sendInvoiceUpdateNotification(invoiceId: string, actionTyp
         // 2. Fetch branch name
         const { data: branch, error: branchError } = await supabase
             .from('branches')
-            .select('branch_name')
+            .select('name')
             .eq('id', invoice.branch_id)
             .single();
             
@@ -223,7 +223,7 @@ export async function sendInvoiceUpdateNotification(invoiceId: string, actionTyp
             console.error('Error fetching branch:', branchError);
         }
             
-        const salonName = branch?.branch_name || 'Our Salon';
+        const salonName = branch?.name || 'Our Salon';
         const customerName = customerInfo?.full_name || 'Customer';
         const totalAmount = Number(invoice.total_amount).toLocaleString('en-IN');
 
