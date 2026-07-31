@@ -178,10 +178,11 @@ export async function POST(request: Request) {
   //  whole point of remembering it. Abuse is bounded by create_booking()'s per-phone
   //  daily and active-booking limits instead.)
 
-  // 6. Confirmation WhatsApp. Best-effort by design: the booking already exists, and a
-  //    messaging failure must not surface as a booking failure.
+  // 6. Confirmation WhatsApp.
+  // We MUST await this because Vercel serverless functions instantly freeze execution
+  // when the response is returned, which kills fire-and-forget promises.
   const salonName = salonDisplayName(branch);
-  void sendConfirmation({
+  await sendConfirmation({
     phone,
     customerName: customerName?.trim() || null,
     salonName,
