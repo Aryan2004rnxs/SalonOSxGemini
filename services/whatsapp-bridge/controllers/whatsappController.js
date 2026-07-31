@@ -102,7 +102,8 @@ async function handleStatusUpdate(statusData) {
  */
 exports.handleSendMessage = async (req, res) => {
     try {
-        const { conversationId, to, text, staffUserId, branchId } = req.body;
+        const { conversationId, to, text, staffUserId, branchId, messageType, templateVariables } = req.body;
+        console.log(`[whatsappController] Received send message request for ${to}, messageType: ${messageType}`);
 
         if (!to || !text) {
             return res.status(400).json({ error: 'Missing required fields (to, text)' });
