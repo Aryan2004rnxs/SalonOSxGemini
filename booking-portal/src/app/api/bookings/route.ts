@@ -182,7 +182,7 @@ export async function POST(request: Request) {
   // We MUST await this because Vercel serverless functions instantly freeze execution
   // when the response is returned, which kills fire-and-forget promises.
   const salonName = salonDisplayName(branch);
-  await sendConfirmation({
+  const whatsappStatus = await sendConfirmation({
     phone,
     customerName: customerName?.trim() || null,
     salonName,
@@ -206,6 +206,7 @@ export async function POST(request: Request) {
     referenceCode: result.out_reference_code,
     needsApproval,
     message: needsApproval ? result.out_error_message : null,
+    whatsappDebug: whatsappStatus,
   });
 }
 
@@ -222,9 +223,9 @@ async function sendConfirmation(args: {
   appointmentId: string | null;
   googleMapsUrl?: string | null;
   contactNumber?: string | null;
-}): Promise<void> {
+}): Promise<any> {
   const bridgeUrl = process.env.WHATSAPP_BRIDGE_URL;
-  if (!bridgeUrl) return;
+  if (!bridgeUrl) return { success: false, error: 'NO_BRIDGE_URL' };
 
   const greeting = args.customerName ? `Hi ${args.customerName}` : 'Hi';
   let text =
@@ -272,7 +273,7 @@ async function sendConfirmation(args: {
       console.error('[sendConfirmation] bridge returned', res.status, {
         appointmentId: args.appointmentId,
       });
-      return;
+      return { success: false, error: `HTTP ${res.status}` };
     }
 
     // Record that the customer was notified, so staff can see it and the reminder job
@@ -282,7 +283,9 @@ async function sendConfirmation(args: {
       .from('appointments')
       .update({ confirmation_sent_at: new Date().toISOString() })
       .eq('id', args.appointmentId);
-  } catch (err) {
+  } catch (err: any) {
     console.error('[sendConfirmation] failed', err);
+    return { success: false, error: err.message || String(err) };
   }
+  return { success: true };
 }
