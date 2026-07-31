@@ -1151,7 +1151,8 @@ export default function NewWalkInPage() {
           if (bridgeUrl) {
             const serviceNames = selectedServices.map(s => s.name).join(', ');
             const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace?.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
-            await fetch(`${bridgeUrl}/send`, {
+            // Fire-and-forget to prevent UI stall during cold starts
+            fetch(`${bridgeUrl}/send`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -1166,10 +1167,10 @@ export default function NewWalkInPage() {
                 branchId: workspace?.branchId,
                 messageType: 'billing'
               })
-            });
+            }).catch(e => console.error('Failed to send receipt via WhatsApp', e));
           }
         } catch (e) {
-          console.error('Failed to send receipt via WhatsApp', e);
+          console.error('Failed to setup WhatsApp receipt', e);
         }
       }
 
@@ -1276,7 +1277,8 @@ export default function NewWalkInPage() {
           if (bridgeUrl) {
             const serviceNames = selectedServices.map(s => s.name).join(', ');
             const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
-            await fetch(`${bridgeUrl}/send`, {
+            // Fire-and-forget to prevent UI stall during cold starts
+            fetch(`${bridgeUrl}/send`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -1291,10 +1293,10 @@ export default function NewWalkInPage() {
                 branchId: workspace.branchId,
                 messageType: 'billing'
               })
-            });
+            }).catch(e => console.error('Failed to send receipt via WhatsApp', e));
           }
         } catch (e) {
-          console.error('Failed to send receipt via WhatsApp', e);
+          console.error('Failed to setup WhatsApp receipt', e);
         }
       }
 
