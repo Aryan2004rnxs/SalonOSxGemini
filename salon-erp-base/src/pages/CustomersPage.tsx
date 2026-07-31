@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { getWhatsAppSettings, getWhatsAppPermissions, type WhatsAppSettings, type WhatsAppPermissions } from '../services/whatsappService';
-import { fetchBranchSlug, fetchSalonProfile } from '../services/bookingSetupService';
+import { fetchBranchSlug } from '../services/bookingSetupService';
 import './customers.css';
 
 interface InvoiceLineItem {
@@ -86,7 +86,7 @@ export default function CustomersPage() {
   const [waSettings, setWaSettings] = useState<WhatsAppSettings | null>(null);
   const [waPerms, setWaPerms] = useState<WhatsAppPermissions | null>(null);
   const [branchSlug, setBranchSlug] = useState<string | null>(null);
-  const [isBookingPublished, setIsBookingPublished] = useState(false);
+  
 
   useEffect(() => {
     async function loadWASetup() {
@@ -109,8 +109,6 @@ export default function CustomersPage() {
         try {
           const slug = await fetchBranchSlug(targetBranchId);
           setBranchSlug(slug);
-          const profile = await fetchSalonProfile(targetBranchId);
-          setIsBookingPublished(profile?.is_published === 'PUBLISHED');
         } catch (e) {
           console.error("Failed to load booking info:", e);
         }
@@ -692,7 +690,14 @@ export default function CustomersPage() {
           .replace(/{offer}/g, customCampaignOffer || 'special discount');
       }
 
-      const templateBody = customizedMsg.replace(/^Hi\s+[^!\n,]+[!\n,]\s*(?:🎉)?\s*/i, '').trim();
+      let templateBody = customizedMsg
+        .replace(/^Hi\s+[^!\n,]+[!\n,]\s*(?:🎉)?\s*/i, '') // strip "Hi Name! "
+        .replace(/Book your appointment here:[\s\S]*/i, '') // strip trailing link
+        .replace(/See you soon![\s\S]*/i, '') // strip trailing sign-off
+        .trim();
+        
+      // WhatsApp template variables usually reject literal newlines
+      templateBody = templateBody.replace(/\n/g, ' ');
 
       const bookingLink = branchSlug 
         ? `https://booking.hivance.app/${branchSlug}`
