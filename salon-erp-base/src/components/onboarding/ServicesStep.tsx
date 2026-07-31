@@ -189,6 +189,7 @@ export const ServicesStep: React.FC<ServicesStepProps> = ({
               className="btn btn-secondary onboard-add-btn"
               onClick={onAddService}
               disabled={!newServiceName.trim()}
+              title={!newServiceName.trim() ? 'Enter a service name first' : 'Add service'}
             >
               <Plus size={16} />
             </button>

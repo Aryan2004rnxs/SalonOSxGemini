@@ -137,8 +137,9 @@ export default function StaffProfilePanel({ member, onClose, onStatusChange }: P
   const fetchServices = useCallback(async () => {
     const { data: lineItems } = await supabase
       .from('invoice_line_items')
-      .select('item_name, unit_price, quantity, created_at')
+      .select('item_name, unit_price, quantity, created_at, invoices!inner(status)')
       .eq('staff_user_id', member.user_id)
+      .not('invoices.status', 'in', '(CANCELLED,REFUNDED)')
       .order('created_at', { ascending: false });
     if (!lineItems) return;
     setServedServices(lineItems);
@@ -150,11 +151,12 @@ export default function StaffProfilePanel({ member, onClose, onStatusChange }: P
 
     const [startISO, endISO] = getDateRange(filter, customStart, customEnd);
 
-    // Line items for this staff in range
+    // Line items for this staff in range (exclude voided/refunded invoices)
     const { data: lineItems } = await supabase
       .from('invoice_line_items')
-      .select('item_name, unit_price, quantity, invoice_id, created_at')
+      .select('item_name, unit_price, quantity, invoice_id, created_at, invoices!inner(status)')
       .eq('staff_user_id', member.user_id)
+      .not('invoices.status', 'in', '(CANCELLED,REFUNDED)')
       .gte('created_at', startISO)
       .lte('created_at', endISO)
       .order('created_at', { ascending: false });

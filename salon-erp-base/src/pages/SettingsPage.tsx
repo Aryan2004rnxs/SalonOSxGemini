@@ -22,6 +22,7 @@ interface CatalogItem {
   id: string;
   name: string;
   default_price: number;
+  duration_minutes: number;
   is_active: boolean;
 }
 
@@ -47,6 +48,7 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
   const [editingService, setEditingService] = useState<CatalogItem | null>(null);
   const [serviceNameInput, setServiceNameInput] = useState('');
   const [servicePriceInput, setServicePriceInput] = useState('');
+  const [serviceDurationInput, setServiceDurationInput] = useState('');
   const [serviceError, setServiceError] = useState('');
   const [serviceLoading, setServiceLoading] = useState(false);
 
@@ -94,9 +96,6 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
   const [showSalonDetails, setShowSalonDetails] = useState(false);
   const [showBookingSetup, setShowBookingSetup] = useState(false);
   const [salonName, setSalonName] = useState('');
-  const [salonDetailsLoading, setSalonDetailsLoading] = useState(false);
-  const [salonDetailsError, setSalonDetailsError] = useState('');
-  const [salonDetailsSuccess, setSalonDetailsSuccess] = useState('');
 
   // WhatsApp Settings state
   const [showWASetup, setShowWASetup] = useState(false);
@@ -167,7 +166,7 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
     try {
       let query = supabase
         .from('catalog_items')
-        .select('id, name, default_price, is_active')
+        .select('id, name, default_price, duration_minutes, is_active')
         .eq('org_id', workspace.orgId)
         .eq('type', 'SERVICE')
         .order('name');
@@ -203,9 +202,11 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
     e.preventDefault();
     const name = serviceNameInput.trim();
     const price = parseFloat(servicePriceInput);
+    const duration = parseInt(serviceDurationInput, 10);
 
     if (!name) { setServiceError('Service name is required'); return; }
     if (isNaN(price) || price < 0) { setServiceError('Please enter a valid price'); return; }
+    if (isNaN(duration) || duration <= 0) { setServiceError('Please enter a valid duration'); return; }
 
     setServiceLoading(true);
     setServiceError('');
@@ -214,7 +215,7 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
       if (editingService) {
         const { error } = await supabase
           .from('catalog_items')
-          .update({ name, default_price: price })
+          .update({ name, default_price: price, duration_minutes: duration })
           .eq('id', editingService.id);
         if (error) throw error;
       } else {
@@ -225,7 +226,7 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
             branch_id: workspace!.branchId || null,
             name,
             default_price: price,
-            duration_minutes: 30,
+            duration_minutes: duration,
             type: 'SERVICE',
             is_active: true
           });
@@ -235,6 +236,7 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
       setEditingService(null);
       setServiceNameInput('');
       setServicePriceInput('');
+      setServiceDurationInput('');
       fetchBranchServices();
     } catch (err: any) {
       setServiceError(err.message || 'An error occurred while saving the service.');
@@ -247,6 +249,7 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
     setEditingService(null);
     setServiceNameInput('');
     setServicePriceInput('');
+    setServiceDurationInput('');
     setServiceError('');
     setShowAddEditServiceModal(true);
   }
@@ -255,6 +258,7 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
     setEditingService(service);
     setServiceNameInput(service.name);
     setServicePriceInput(service.default_price.toString());
+    setServiceDurationInput(service.duration_minutes ? service.duration_minutes.toString() : '');
     setServiceError('');
     setShowAddEditServiceModal(true);
   }
@@ -423,6 +427,20 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
               />
             </div>
 
+            <div className="auth-field" style={{ margin: 0 }}>
+              <label className="auth-label">Duration (minutes)</label>
+              <input
+                type="number"
+                placeholder="e.g. 30"
+                className="auth-input"
+                value={serviceDurationInput}
+                onChange={e => { setServiceDurationInput(e.target.value); setServiceError(''); }}
+                disabled={serviceLoading}
+                min="1"
+                step="5"
+              />
+            </div>
+
             <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
               <button
                 type="button"
@@ -436,7 +454,7 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={serviceLoading || !serviceNameInput.trim()}
+                disabled={serviceLoading || !serviceNameInput.trim() || !serviceDurationInput.trim()}
                 style={{ flex: 1, padding: '0.75rem', borderRadius: 'var(--radius-md)', justifyContent: 'center' }}
               >
                 {serviceLoading ? <Loader2 size={16} className="auth-spinner" /> : 'Save Service'}
@@ -675,31 +693,9 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
     }, 1000);
   }
 
-  async function handleOpenSalonDetails() {
+  function handleOpenSalonDetails() {
     setShowSalonDetails(true);
-    setSalonDetailsError('');
-    setSalonDetailsSuccess('');
     setSalonName(workspace?.orgName || '');
-  }
-
-  async function handleSaveSalonDetails(e: React.FormEvent) {
-    e.preventDefault();
-    const name = salonName.trim();
-    if (!name || name.length < 2) { setSalonDetailsError('Salon name must be at least 2 characters'); return; }
-
-    setSalonDetailsLoading(true);
-    setSalonDetailsError('');
-    setSalonDetailsSuccess('');
-
-    const { error } = await supabase
-      .from('organizations')
-      .update({ name })
-      .eq('id', workspace!.orgId);
-    setSalonDetailsLoading(false);
-    if (error) { setSalonDetailsError(error.message); return; }
-    setSalonDetailsSuccess('Salon details updated');
-    await refreshSession();
-    setTimeout(() => setSalonDetailsSuccess(''), 2000);
   }
 
   if (showBookingSetup) {
@@ -1389,22 +1385,17 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
               <button className="modal-close" onClick={() => setShowSalonDetails(false)}><X size={20} /></button>
             </div>
 
-            <form className="modal-form" onSubmit={handleSaveSalonDetails} noValidate>
-              {salonDetailsError && <div className="auth-error"><span>{salonDetailsError}</span></div>}
-              {salonDetailsSuccess && <div style={{ padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-sm)', background: 'var(--accent-secondary-light)', color: 'var(--accent-secondary)', fontSize: '0.8125rem', fontWeight: 600 }}>{salonDetailsSuccess}</div>}
-
-              <div className="auth-field">
+            <div className="modal-form">
+              <div className="auth-field" style={{ opacity: 0.5 }}>
                 <label className="auth-label">Salon Name</label>
                 <input
                   type="text"
                   className="auth-input"
-                  placeholder="Your salon name"
                   value={salonName}
-                  onChange={e => { setSalonName(e.target.value); setSalonDetailsError(''); }}
-                  disabled={salonDetailsLoading}
-                  autoFocus
-                  maxLength={100}
+                  disabled
+                  style={{ cursor: 'not-allowed' }}
                 />
+                <span className="auth-hint">Contact Admin to update your salon name</span>
               </div>
 
               <div className="auth-field" style={{ opacity: 0.5 }}>
@@ -1430,11 +1421,7 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
                 />
                 <span className="auth-hint">Billing & plan management coming soon</span>
               </div>
-
-              <button type="submit" className="btn btn-primary auth-btn" disabled={salonDetailsLoading || !salonName.trim()}>
-                {salonDetailsLoading ? <Loader2 size={20} className="auth-spinner" /> : 'Save Changes'}
-              </button>
-            </form>
+            </div>
           </div>
         </div>,
         document.body

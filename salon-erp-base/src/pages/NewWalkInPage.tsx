@@ -1,18 +1,33 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Search, CheckCircle2, User, Plus, X, IndianRupee, Loader2, Gift, CreditCard, Wallet, Banknote, Scissors, Calendar, Tag, FileText, History, Mic, MicOff } from 'lucide-react';
+import { ArrowLeft, Search, CheckCircle2, User, Plus, X, IndianRupee, Loader2, Gift, CreditCard, Wallet, Banknote, Scissors, Calendar, Tag, FileText, History, Mic, MicOff, Trash2, Split } from 'lucide-react';
 import { GoogleGenAI, Type } from '@google/genai';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import './dashboard.css';
 import './auth/auth.css';
+import '../components/InvoiceEditModal.css';
+
+// Voice assistant UI is implemented but hidden pending a later rollout — flip to re-enable.
+const SHOW_VOICE_UI = false;
 
 interface CatalogItem {
   id: string;
   name: string;
   default_price: number;
 }
+
+type PaymentMethod = 'CASH' | 'UPI' | 'CARD' | 'WALLET';
+
+interface SplitPaymentRow {
+  key: string;
+  method: PaymentMethod;
+  amount: number;
+}
+
+let splitPaymentKeyCounter = 0;
+function nextSplitPaymentKey() { return `split-${++splitPaymentKeyCounter}`; }
 
 interface SelectedService {
   id: string;
@@ -71,6 +86,13 @@ export default function NewWalkInPage() {
   const { workspace, user } = useAuth();
   const workflowMode = workspace?.workflowMode ?? 'BILLING_FIRST';
   const hasWalletModule = !!workspace?.enableWallets;
+
+  // Guards against setState-after-unmount if the user navigates away mid-checkout.
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => { isMountedRef.current = false; };
+  }, []);
 
   // Wizard Step (only for CUSTOMER_FIRST flow)
   const [step, setStep] = useState<'customer' | 'services' | 'charge'>('customer');
@@ -153,6 +175,11 @@ export default function NewWalkInPage() {
   // Payment State
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'UPI' | 'CARD' | 'WALLET'>('UPI');
 
+  // Split payment: off by default (single method, existing behavior unchanged).
+  // When on, splitPayments replaces paymentMethod as the source of truth for charging.
+  const [isSplitPayment, setIsSplitPayment] = useState(false);
+  const [splitPayments, setSplitPayments] = useState<SplitPaymentRow[]>([]);
+
   // Active Offers State
   interface ActiveOffer {
     id: string;
@@ -203,7 +230,10 @@ export default function NewWalkInPage() {
   }, [workspace?.orgId]);
 
   // Submission / Success Notification
-  const [isSaving, setIsSaving] = useState(false);
+  // Tracks which specific action is in flight, so two buttons on the same screen
+  // (e.g. Generate Draft / Add Services) don't both show a spinner when only one was clicked.
+  const [savingAction, setSavingAction] = useState<'draft' | 'addServices' | 'proceed' | 'charge' | null>(null);
+  const isSaving = savingAction !== null;
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [draftGenerated, setDraftGenerated] = useState(false);
@@ -839,6 +869,168 @@ export default function NewWalkInPage() {
   const discountAmount = Math.max(autoDiscountAmount, manualDiscountAmount);
   const totalAmount = Math.max(0, subtotalAmount - discountAmount);
 
+  // ─── Split Payment helpers ──────────────────────────────────────────
+  const splitPaymentsTotal = Math.round(splitPayments.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+  const splitPaymentBalanced = Math.abs(splitPaymentsTotal - Math.round(totalAmount * 100) / 100) < 0.01;
+  const splitPaymentDelta = splitPaymentsTotal - totalAmount;
+
+  function handleToggleSplitPayment() {
+    setIsSplitPayment(prev => {
+      const next = !prev;
+      if (next && splitPayments.length === 0) {
+        // Seed with the currently-selected single method so switching to split
+        // starts from a balanced state instead of an empty, unbalanced list.
+        setSplitPayments([{ key: nextSplitPaymentKey(), method: paymentMethod, amount: totalAmount }]);
+      }
+      return next;
+    });
+  }
+
+  function handleAddSplitPayment() {
+    const allMethods: PaymentMethod[] = hasWalletModule ? ['UPI', 'CASH', 'CARD', 'WALLET'] : ['UPI', 'CASH', 'CARD'];
+    const usedMethods = splitPayments.map(p => p.method);
+    const available = allMethods.find(m => !usedMethods.includes(m)) ?? 'CASH';
+    setSplitPayments(prev => [...prev, { key: nextSplitPaymentKey(), method: available, amount: 0 }]);
+  }
+
+  function handleUpdateSplitPayment(key: string, patch: Partial<Pick<SplitPaymentRow, 'method' | 'amount'>>) {
+    setSplitPayments(prev => prev.map(p => p.key === key ? { ...p, ...patch } : p));
+  }
+
+  function handleRemoveSplitPayment(key: string) {
+    setSplitPayments(prev => prev.filter(p => p.key !== key));
+  }
+
+  // One row for a single method (existing default), or one row per split-payment
+  // entry — either way, sum(amount) always equals totalAmount by the time this is
+  // called, since the charge buttons are disabled while a split is unbalanced.
+  function buildPaymentRows(invoiceId: string) {
+    if (isSplitPayment) {
+      return splitPayments
+        .filter(p => p.amount > 0)
+        .map(p => ({ invoice_id: invoiceId, payment_method: p.method, amount: p.amount }));
+    }
+    return [{ invoice_id: invoiceId, payment_method: paymentMethod, amount: totalAmount }];
+  }
+
+  // Shared between the Billing-First and Customer-First charge screens so the split
+  // payment editor only exists in one place — the two screens previously duplicated
+  // the single-method picker outright, which is exactly the pattern that caused the
+  // isSaving spinner bug, so new payment UI goes through one function instead.
+  const renderPaymentSection = () => {
+    const allMethods: { id: PaymentMethod; label: string; icon: typeof Banknote }[] = [
+      { id: 'UPI', label: 'UPI', icon: Banknote },
+      { id: 'CASH', label: 'Cash', icon: Wallet },
+      { id: 'CARD', label: 'Card', icon: CreditCard },
+      ...(hasWalletModule ? [{ id: 'WALLET' as PaymentMethod, label: 'Wallet', icon: Wallet }] : [])
+    ];
+
+    if (!isSplitPayment) {
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            {allMethods.map(method => {
+              const Icon = method.icon;
+              const isActive = paymentMethod === method.id;
+              return (
+                <button
+                  key={method.id}
+                  onClick={() => setPaymentMethod(method.id)}
+                  style={{
+                    flex: 1, padding: '0.625rem', borderRadius: 'var(--radius-full)',
+                    border: `1.5px solid ${isActive ? 'var(--accent-primary)' : 'var(--border-color)'}`,
+                    background: isActive ? 'var(--accent-primary)' : 'transparent',
+                    color: isActive ? 'var(--accent-primary-fg)' : 'var(--text-secondary)',
+                    fontSize: '0.8125rem', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.375rem',
+                    transition: 'all 0.2s', boxShadow: isActive ? 'var(--shadow-glow)' : 'none'
+                  }}
+                >
+                  <Icon size={14} /> {method.label}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={handleToggleSplitPayment}
+            style={{
+              alignSelf: 'flex-start', display: 'flex', alignItems: 'center', gap: '0.3rem',
+              background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+              fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-tertiary)'
+            }}
+          >
+            <Split size={12} /> Split payment
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+        <div className="iem-items" style={{ gap: '0.5rem' }}>
+          {splitPayments.map(p => (
+            <div key={p.key} className="iem-payment-row-edit">
+              <select
+                className="iem-input iem-select"
+                value={p.method}
+                onChange={e => handleUpdateSplitPayment(p.key, { method: e.target.value as PaymentMethod })}
+                style={{ flex: 1 }}
+              >
+                {allMethods.map(m => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+              <input
+                type="text" inputMode="decimal"
+                className="iem-input"
+                value={p.amount}
+                onChange={e => handleUpdateSplitPayment(p.key, { amount: Number(e.target.value) || 0 })}
+                onWheel={e => (e.target as HTMLInputElement).blur()}
+                style={{ flex: 1 }}
+                placeholder="Amount (₹)"
+              />
+              <button
+                className="iem-remove-btn"
+                type="button"
+                onClick={() => handleRemoveSplitPayment(p.key)}
+                disabled={splitPayments.length <= 1}
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        {!splitPaymentBalanced && splitPayments.length > 0 && (
+          <div className={`iem-payment-mismatch ${splitPaymentDelta > 0 ? 'iem-payment-mismatch-over' : 'iem-payment-mismatch-short'}`}>
+            {splitPaymentDelta > 0
+              ? `₹${splitPaymentDelta.toFixed(2)} over — payments must equal ₹${totalAmount.toFixed(2)}`
+              : `₹${Math.abs(splitPaymentDelta).toFixed(2)} short — payments must equal ₹${totalAmount.toFixed(2)}`}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          {splitPayments.length < allMethods.length && (
+            <button className="iem-add-btn" type="button" onClick={handleAddSplitPayment} style={{ flex: 1 }}>
+              <Plus size={14} /> Add method
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleToggleSplitPayment}
+            style={{
+              flexShrink: 0, display: 'flex', alignItems: 'center', gap: '0.3rem',
+              background: 'none', border: 'none', padding: '0.625rem 0.25rem', cursor: 'pointer',
+              fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-tertiary)'
+            }}
+          >
+            Use one method
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const handleAddCatalogItem = (item: CatalogItem) => {
     setSelectedServices(prev => [
       ...prev,
@@ -914,9 +1106,44 @@ export default function NewWalkInPage() {
     }
   };
 
+  // Shared upsert used by every checkout flow (draft / proceed-to-services / billing-first).
+  // Centralizing this avoids the copy-paste drift that caused past bugs in this file.
+  const upsertCustomerAndNote = async (cleanPhone: string) => {
+    const bd = parseInt(birthDay);
+    const bm = parseInt(birthMonth);
+    const by = parseInt(birthYear);
+
+    const { data: customerData, error: customerError } = await supabase
+      .from('customers')
+      .upsert(
+        {
+          org_id: workspace!.orgId,
+          phone_number: cleanPhone,
+          full_name: name.trim() || null,
+          gender: gender || 'UNKNOWN',
+          birth_day: !isNaN(bd) ? bd : null,
+          birth_month: !isNaN(bm) ? bm : null,
+          birth_year: !isNaN(by) ? by : null,
+          branch_id: workspace!.branchId,
+          next_callback_date: nextCallbackDate || null,
+          tags: selectedTags,
+          last_visit_date: new Date().toISOString().split('T')[0]
+        },
+        { onConflict: 'org_id, phone_number' }
+      )
+      .select('id, phone_number, full_name, gender, birth_day, birth_month, birth_year, next_callback_date, tags')
+      .single();
+
+    if (customerError) throw new Error('Failed to save customer data: ' + customerError.message);
+
+    await saveCustomerRetentionData(customerData.id);
+    return customerData;
+  };
+
   // ─── CUSTOMER FIRST Flow: Step 1 Actions ───────────────────────
 
   const handleGenerateDraft = async () => {
+    if (isSaving) return;
     const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
     if (cleanPhone.length !== 10) {
       setError('Please enter a valid 10-digit phone number.');
@@ -927,48 +1154,18 @@ export default function NewWalkInPage() {
       return;
     }
 
-    setIsSaving(true);
+    setSavingAction('draft');
     setError('');
 
     try {
-      let customerId = null;
-      const bd = parseInt(birthDay);
-      const bm = parseInt(birthMonth);
-      const by = parseInt(birthYear);
-
-      const { data: customerData, error: customerError } = await supabase
-        .from('customers')
-        .upsert(
-          {
-            org_id: workspace.orgId,
-            phone_number: cleanPhone,
-            full_name: name.trim() || null,
-            gender: gender || 'UNKNOWN',
-            birth_day: !isNaN(bd) ? bd : null,
-            birth_month: !isNaN(bm) ? bm : null,
-            birth_year: !isNaN(by) ? by : null,
-            branch_id: workspace.branchId,
-            next_callback_date: nextCallbackDate || null,
-            tags: selectedTags,
-            last_visit_date: new Date().toISOString().split('T')[0]
-          },
-          { onConflict: 'org_id, phone_number' }
-        )
-        .select('id')
-        .single();
-
-      if (customerError) throw new Error('Failed to save customer data: ' + customerError.message);
-      customerId = customerData.id;
-
-      // Save Stylist Note
-      await saveCustomerRetentionData(customerId);
+      const customerData = await upsertCustomerAndNote(cleanPhone);
 
       const invoiceId = crypto.randomUUID();
       const { error: invoiceError } = await supabase.from('invoices').insert({
         id: invoiceId,
         org_id: workspace.orgId,
         branch_id: workspace.branchId,
-        customer_id: customerId,
+        customer_id: customerData.id,
         subtotal_amount: 0,
         discount_amount: 0,
         total_amount: 0,
@@ -977,17 +1174,19 @@ export default function NewWalkInPage() {
       });
       if (invoiceError) throw new Error('Failed to create draft invoice.');
 
+      if (!isMountedRef.current) return;
       setDraftGenerated(true);
       setTimeout(() => navigate('/'), 1500);
 
     } catch (err) {
-      setError((err as Error).message || 'An unexpected error occurred.');
+      if (isMountedRef.current) setError((err as Error).message || 'An unexpected error occurred.');
     } finally {
-      setIsSaving(false);
+      if (isMountedRef.current) setSavingAction(null);
     }
   };
 
   const handleProceedToServices = async () => {
+    if (isSaving) return;
     const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
     if (cleanPhone.length !== 10) {
       setError('Please enter a valid 10-digit phone number.');
@@ -998,52 +1197,26 @@ export default function NewWalkInPage() {
       return;
     }
 
-    setIsSaving(true);
+    setSavingAction('addServices');
     setError('');
 
     try {
-      const bd = parseInt(birthDay);
-      const bm = parseInt(birthMonth);
-      const by = parseInt(birthYear);
+      const customerData = await upsertCustomerAndNote(cleanPhone);
 
-      const { data: customerData, error: customerError } = await supabase
-        .from('customers')
-        .upsert(
-          {
-            org_id: workspace.orgId,
-            phone_number: cleanPhone,
-            full_name: name.trim() || null,
-            gender: gender || 'UNKNOWN',
-            birth_day: !isNaN(bd) ? bd : null,
-            birth_month: !isNaN(bm) ? bm : null,
-            birth_year: !isNaN(by) ? by : null,
-            branch_id: workspace.branchId,
-            next_callback_date: nextCallbackDate || null,
-            tags: selectedTags,
-            last_visit_date: new Date().toISOString().split('T')[0]
-          },
-          { onConflict: 'org_id, phone_number' }
-        )
-        .select('id, phone_number, full_name, gender, birth_day, birth_month, birth_year, next_callback_date, tags')
-        .single();
-
-      if (customerError) throw new Error('Failed to save customer data: ' + customerError.message);
-
-      // Save Stylist Note
-      await saveCustomerRetentionData(customerData.id);
-
+      if (!isMountedRef.current) return;
       setExistingCustomer(customerData);
       setStep('services');
     } catch (err) {
-      setError((err as Error).message || 'An unexpected error occurred.');
+      if (isMountedRef.current) setError((err as Error).message || 'An unexpected error occurred.');
     } finally {
-      setIsSaving(false);
+      if (isMountedRef.current) setSavingAction(null);
     }
   };
 
   // ─── CUSTOMER FIRST Flow: Step 2 Save Services Action ─────────
 
   const handleSaveServices = async () => {
+    if (isSaving) return;
     if (selectedServices.length === 0) {
       setError('Please select at least one service.');
       return;
@@ -1053,7 +1226,7 @@ export default function NewWalkInPage() {
       return;
     }
 
-    setIsSaving(true);
+    setSavingAction('proceed');
     setError('');
 
     try {
@@ -1108,31 +1281,33 @@ export default function NewWalkInPage() {
       const { error: linesError } = await supabase.from('invoice_line_items').insert(lineItems);
       if (linesError) throw new Error('Failed to save line items: ' + linesError.message);
 
+      if (!isMountedRef.current) return;
       setStep('charge');
     } catch (err) {
-      setError((err as Error).message || 'An unexpected error occurred.');
+      if (isMountedRef.current) setError((err as Error).message || 'An unexpected error occurred.');
     } finally {
-      setIsSaving(false);
+      if (isMountedRef.current) setSavingAction(null);
     }
   };
 
   // ─── CUSTOMER FIRST Flow: Step 3 Final Charge Action ──────────
 
   const handleFinalCharge = async () => {
+    if (isSaving) return;
     if (!activeInvoiceId) {
       setError('No active invoice to charge.');
       return;
     }
+    if (isSplitPayment && !splitPaymentBalanced) {
+      setError('Split payments must add up to the total before charging.');
+      return;
+    }
 
-    setIsSaving(true);
+    setSavingAction('charge');
     setError('');
 
     try {
-      const { error: paymentError } = await supabase.from('invoice_payments').insert({
-        invoice_id: activeInvoiceId,
-        payment_method: paymentMethod,
-        amount: totalAmount
-      });
+      const { error: paymentError } = await supabase.from('invoice_payments').insert(buildPaymentRows(activeInvoiceId));
       if (paymentError) throw new Error('Failed to record payment: ' + paymentError.message);
 
       const { error: completeError } = await supabase
@@ -1142,48 +1317,45 @@ export default function NewWalkInPage() {
 
       if (completeError) throw new Error('Failed to complete invoice: ' + completeError.message);
 
+      if (!isMountedRef.current) return;
       setSuccess(true);
-      
+
       const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
       if (cleanPhone.length === 10) {
-        try {
-          const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
-          if (bridgeUrl) {
-            const serviceNames = selectedServices.map(s => s.name).join(', ');
-            const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace?.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
-            await fetch(`${bridgeUrl}/send`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                to: cleanPhone,
-                text: receiptMessage, // Fallback for manual routes if needed
-                templateVariables: [
-                  name.trim() || 'Customer', // {{1}}
-                  workspace?.orgName || 'SalonOS', // {{2}}
-                  serviceNames, // {{3}}
-                  totalAmount // {{4}}
-                ],
-                branchId: workspace?.branchId,
-                messageType: 'billing'
-              })
-            });
-          }
-        } catch (e) {
-          console.error('Failed to send receipt via WhatsApp', e);
-        }
+        // Fire-and-forget: the receipt send must never block the success screen's navigation.
+        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
+        const serviceNames = selectedServices.map(s => s.name).join(', ');
+        const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace?.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
+        fetch(`${bridgeUrl}/send`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            to: cleanPhone,
+            text: receiptMessage, // Fallback for manual routes if needed
+            templateVariables: [
+              name.trim() || 'Customer', // {{1}}
+              workspace?.orgName || 'SalonOS', // {{2}}
+              serviceNames, // {{3}}
+              totalAmount // {{4}}
+            ],
+            branchId: workspace?.branchId,
+            messageType: 'billing'
+          })
+        }).catch(e => console.error('Failed to send receipt via WhatsApp', e));
       }
 
       setTimeout(() => navigate('/'), 1500);
     } catch (err) {
-      setError((err as Error).message || 'An unexpected error occurred.');
+      if (isMountedRef.current) setError((err as Error).message || 'An unexpected error occurred.');
     } finally {
-      setIsSaving(false);
+      if (isMountedRef.current) setSavingAction(null);
     }
   };
 
   // ─── BILLING FIRST Flow: Traditional Direct Checkout ───────────
 
   const handleSaveBillingFirst = async () => {
+    if (isSaving) return;
     if (selectedServices.length === 0) {
       setError('Please select at least one service.');
       return;
@@ -1192,8 +1364,12 @@ export default function NewWalkInPage() {
       setError('Missing workspace context.');
       return;
     }
+    if (isSplitPayment && !splitPaymentBalanced) {
+      setError('Split payments must add up to the total before charging.');
+      return;
+    }
 
-    setIsSaving(true);
+    setSavingAction('charge');
     setError('');
 
     try {
@@ -1201,36 +1377,8 @@ export default function NewWalkInPage() {
       const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
 
       if (cleanPhone.length === 10) {
-        const bd = parseInt(birthDay);
-        const bm = parseInt(birthMonth);
-        const by = parseInt(birthYear);
-
-        const { data: customerData, error: customerError } = await supabase
-          .from('customers')
-          .upsert(
-            {
-              org_id: workspace.orgId,
-              phone_number: cleanPhone,
-              full_name: name.trim() || null,
-              gender: gender || 'UNKNOWN',
-              birth_day: !isNaN(bd) ? bd : null,
-              birth_month: !isNaN(bm) ? bm : null,
-              birth_year: !isNaN(by) ? by : null,
-              branch_id: workspace.branchId,
-              next_callback_date: nextCallbackDate || null,
-              tags: selectedTags,
-              last_visit_date: new Date().toISOString().split('T')[0]
-            },
-            { onConflict: 'org_id, phone_number' }
-          )
-          .select('id')
-          .single();
-
-        if (customerError) throw new Error('Failed to save customer data: ' + customerError.message);
+        const customerData = await upsertCustomerAndNote(cleanPhone);
         customerId = customerData.id;
-
-        // Save Stylist Note
-        await saveCustomerRetentionData(customerId);
       } else if (phone.length > 0) {
         throw new Error('Please enter a valid 10-digit phone number or leave it blank.');
       }
@@ -1260,50 +1408,42 @@ export default function NewWalkInPage() {
       const { error: linesError } = await supabase.from('invoice_line_items').insert(lineItems);
       if (linesError) throw new Error('Failed to save line items.');
 
-      const { error: paymentError } = await supabase.from('invoice_payments').insert({
-        invoice_id: invoiceId,
-        payment_method: paymentMethod,
-        amount: totalAmount
-      });
+      const { error: paymentError } = await supabase.from('invoice_payments').insert(buildPaymentRows(invoiceId));
       if (paymentError) throw new Error('Failed to record payment.');
 
+      if (!isMountedRef.current) return;
       setSuccess(true);
-      
-      // Send automated WhatsApp Receipt if phone exists
+
+      // Send automated WhatsApp Receipt if phone exists.
+      // Fire-and-forget: must never block the success screen's navigation.
       if (cleanPhone.length === 10) {
-        try {
-          const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
-          if (bridgeUrl) {
-            const serviceNames = selectedServices.map(s => s.name).join(', ');
-            const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
-            await fetch(`${bridgeUrl}/send`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                to: cleanPhone,
-                text: receiptMessage, // Fallback
-                templateVariables: [
-                  name.trim() || 'Customer', // {{1}}
-                  workspace.orgName || 'SalonOS', // {{2}}
-                  serviceNames, // {{3}}
-                  totalAmount // {{4}}
-                ],
-                branchId: workspace.branchId,
-                messageType: 'billing'
-              })
-            });
-          }
-        } catch (e) {
-          console.error('Failed to send receipt via WhatsApp', e);
-        }
+        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
+        const serviceNames = selectedServices.map(s => s.name).join(', ');
+        const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
+        fetch(`${bridgeUrl}/send`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            to: cleanPhone,
+            text: receiptMessage, // Fallback
+            templateVariables: [
+              name.trim() || 'Customer', // {{1}}
+              workspace.orgName || 'SalonOS', // {{2}}
+              serviceNames, // {{3}}
+              totalAmount // {{4}}
+            ],
+            branchId: workspace.branchId,
+            messageType: 'billing'
+          })
+        }).catch(e => console.error('Failed to send receipt via WhatsApp', e));
       }
 
       setTimeout(() => navigate('/'), 1500);
 
     } catch (err) {
-      setError((err as Error).message || 'An unexpected error occurred.');
+      if (isMountedRef.current) setError((err as Error).message || 'An unexpected error occurred.');
     } finally {
-      setIsSaving(false);
+      if (isMountedRef.current) setSavingAction(null);
     }
   };
 
@@ -1722,6 +1862,7 @@ export default function NewWalkInPage() {
           {/* CUSTOMER ZONE (Top 20%) */}
           <section style={{ marginBottom: '1.5rem', marginTop: '0.5rem', position: 'relative', zIndex: 50 }}>
             {/* AI Voice Assistant Card - Premium Mobile UI */}
+            {SHOW_VOICE_UI && (
             <div className="glass-panel animate-fade-in" style={{ padding: '1.25rem', marginBottom: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem', border: '1px solid var(--accent-secondary-light)', background: 'linear-gradient(to bottom right, var(--bg-primary), var(--bg-tertiary))' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -1802,6 +1943,7 @@ export default function NewWalkInPage() {
                 </div>
               )}
             </div>
+            )}
 
             <div className="glass-panel" style={{ padding: '1.25rem', overflow: 'visible' }}>
               {/* Phone Search Wrapper */}
@@ -2284,33 +2426,7 @@ export default function NewWalkInPage() {
           WebkitBackdropFilter: 'blur(12px)'
         }}>
           {/* Payment Methods */}
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            {([
-              { id: 'UPI', label: 'UPI', icon: Banknote },
-              { id: 'CASH', label: 'Cash', icon: Wallet },
-              { id: 'CARD', label: 'Card', icon: CreditCard },
-              ...(hasWalletModule ? [{ id: 'WALLET', label: 'Wallet', icon: Wallet }] : [])
-            ] as { id: 'CASH' | 'UPI' | 'CARD' | 'WALLET'; label: string; icon: typeof Banknote }[]).map(method => {
-              const Icon = method.icon;
-              const isActive = paymentMethod === method.id;
-              return (
-                <button
-                  key={method.id}
-                  onClick={() => setPaymentMethod(method.id)}
-                  style={{
-                    flex: 1, padding: '0.625rem', borderRadius: 'var(--radius-full)',
-                    border: `1.5px solid ${isActive ? 'var(--accent-primary)' : 'var(--border-color)'}`,
-                    background: isActive ? 'var(--accent-primary)' : 'transparent',
-                    color: isActive ? 'var(--accent-primary-fg)' : 'var(--text-secondary)',
-                    fontSize: '0.8125rem', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.375rem',
-                    transition: 'all 0.2s', boxShadow: isActive ? 'var(--shadow-glow)' : 'none'
-                  }}
-                >
-                  <Icon size={14} /> {method.label}
-                </button>
-              );
-            })}
-          </div>
+          {renderPaymentSection()}
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
             <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -2323,7 +2439,7 @@ export default function NewWalkInPage() {
             <button
               className="btn btn-primary"
               onClick={handleSaveBillingFirst}
-              disabled={isSaving || selectedServices.length === 0}
+              disabled={isSaving || selectedServices.length === 0 || (isSplitPayment && !splitPaymentBalanced)}
               style={{
                 flex: 1, padding: '1.125rem', fontSize: '1.25rem', fontWeight: 700,
                 justifyContent: 'center', borderRadius: 'var(--radius-full)',
@@ -2384,6 +2500,7 @@ export default function NewWalkInPage() {
         {step === 'customer' && (
           <section className="animate-slide-up" style={{ marginTop: '0.5rem' }}>
             {/* AI Voice Assistant Card - Premium Mobile UI */}
+            {SHOW_VOICE_UI && (
             <div className="glass-panel animate-fade-in" style={{ padding: '1.25rem', marginBottom: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem', border: '1px solid var(--accent-secondary-light)', background: 'linear-gradient(to bottom right, var(--bg-primary), var(--bg-tertiary))' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -2464,6 +2581,7 @@ export default function NewWalkInPage() {
                 </div>
               )}
             </div>
+            )}
 
             <div className="glass-panel" style={{ padding: '1.5rem', overflow: 'visible', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
@@ -2835,19 +2953,21 @@ export default function NewWalkInPage() {
                   type="button"
                   onClick={handleGenerateDraft}
                   disabled={isSaving || phone.length !== 10}
+                  aria-busy={savingAction === 'draft'}
                   className="btn btn-secondary"
                   style={{ flex: 1, padding: '1rem', borderRadius: 'var(--radius-md)', justifyContent: 'center', fontWeight: 600 }}
                 >
-                  {isSaving ? <Loader2 size={18} className="auth-spinner" /> : 'Generate Draft'}
+                  {savingAction === 'draft' ? <Loader2 size={18} className="auth-spinner" aria-label="Generating draft" /> : 'Generate Draft'}
                 </button>
                 <button
                   type="button"
                   onClick={handleProceedToServices}
                   disabled={isSaving || phone.length !== 10}
+                  aria-busy={savingAction === 'addServices'}
                   className="btn btn-primary"
                   style={{ flex: 1, padding: '1rem', borderRadius: 'var(--radius-md)', justifyContent: 'center', fontWeight: 700 }}
                 >
-                  {isSaving ? <Loader2 size={18} className="auth-spinner" /> : 'Add Services'}
+                  {savingAction === 'addServices' ? <Loader2 size={18} className="auth-spinner" aria-label="Adding services" /> : 'Add Services'}
                 </button>
               </div>
             </div>
@@ -3146,32 +3266,8 @@ export default function NewWalkInPage() {
         }}>
           {/* Payment Methods (Step 3 only) */}
           {step === 'charge' && (
-            <div className="animate-slide-up" style={{ display: 'flex', gap: '0.5rem' }}>
-              {([
-                { id: 'UPI', label: 'UPI', icon: Banknote },
-                { id: 'CASH', label: 'Cash', icon: Wallet },
-                { id: 'CARD', label: 'Card', icon: CreditCard },
-                ...(hasWalletModule ? [{ id: 'WALLET', label: 'Wallet', icon: Wallet }] : [])
-              ] as { id: 'CASH' | 'UPI' | 'CARD' | 'WALLET'; label: string; icon: typeof Banknote }[]).map(method => {
-                const Icon = method.icon;
-                const isActive = paymentMethod === method.id;
-                return (
-                  <button
-                    key={method.id}
-                    onClick={() => setPaymentMethod(method.id)}
-                    style={{
-                      flex: 1, padding: '0.625rem', borderRadius: 'var(--radius-full)',
-                      border: `1.5px solid ${isActive ? 'var(--accent-primary)' : 'var(--border-color)'}`,
-                      background: isActive ? 'var(--accent-primary)' : 'transparent',
-                      color: isActive ? 'var(--accent-primary-fg)' : 'var(--text-secondary)',
-                      fontSize: '0.8125rem', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.375rem',
-                      transition: 'all 0.2s', boxShadow: isActive ? 'var(--shadow-glow)' : 'none'
-                    }}
-                  >
-                    <Icon size={14} /> {method.label}
-                  </button>
-                );
-              })}
+            <div className="animate-slide-up">
+              {renderPaymentSection()}
             </div>
           )}
 
@@ -3202,7 +3298,7 @@ export default function NewWalkInPage() {
               <button
                 className="btn btn-primary"
                 onClick={handleFinalCharge}
-                disabled={isSaving}
+                disabled={isSaving || (isSplitPayment && !splitPaymentBalanced)}
                 style={{
                   flex: 1, padding: '1.125rem', fontSize: '1.25rem', fontWeight: 700,
                   justifyContent: 'center', borderRadius: 'var(--radius-full)',

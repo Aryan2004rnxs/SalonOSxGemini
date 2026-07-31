@@ -157,6 +157,19 @@ export async function setPublishState(branchId: string, state: PublishState): Pr
   if (error) throw error;
 }
 
+/**
+ * Mints a 15-minute preview token (migration 007) so the owner/manager can see their
+ * booking page before publishing it. The RPC re-checks OWNER/MANAGER-of-this-branch
+ * itself; this is a thin wrapper, not a trust boundary.
+ */
+export async function createPreviewToken(branchId: string): Promise<string> {
+  const { data, error } = await supabase.rpc('create_booking_preview_token', {
+    p_branch_id: branchId,
+  });
+  if (error) throw error;
+  return data as string;
+}
+
 // ---------------------------------------------------------------------------
 // Booking settings
 // ---------------------------------------------------------------------------

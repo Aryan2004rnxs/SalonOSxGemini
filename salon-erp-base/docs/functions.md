@@ -282,6 +282,12 @@ $$;
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
+-- NOTE: digest() is schema-qualified (extensions.digest) and search_path is pinned
+-- to `public, extensions, pg_temp` on both functions below. See migrations/006_fix_invite_digest_search_path.sql
+-- for why: pgcrypto lives in the `extensions` schema in Supabase, and 002d's blanket
+-- search_path-pinning sweep dropped `extensions` from these functions' resolution path,
+-- breaking invite code generation/verification.
+
 CREATE OR REPLACE FUNCTION public.generate_invite_code(
     p_org_id UUID,
     p_branch_ids UUID[],
@@ -290,7 +296,9 @@ CREATE OR REPLACE FUNCTION public.generate_invite_code(
     p_role public.user_role
 )
 RETURNS TEXT
-LANGUAGE plpgsql SECURITY DEFINER AS $$
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
 DECLARE
     v_plaintext TEXT := '';
     v_chars TEXT := 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -302,7 +310,7 @@ BEGIN
         v_plaintext := v_plaintext || substr(v_chars, floor(random() * length(v_chars) + 1)::integer, 1);
     END LOOP;
 
-    v_hashed := encode(digest(v_plaintext || v_pepper, 'sha256'), 'hex');
+    v_hashed := encode(extensions.digest(v_plaintext || v_pepper, 'sha256'), 'hex');
 
     INSERT INTO public.pending_staff_invites (
         org_id, branch_ids, phone_number, full_name, role, invitation_code, created_by
@@ -319,13 +327,15 @@ CREATE OR REPLACE FUNCTION public.verify_and_accept_invite(
     p_invite_code TEXT
 )
 RETURNS JSONB
-LANGUAGE plpgsql SECURITY DEFINER AS $$
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
 DECLARE
     v_hashed TEXT;
     v_pepper TEXT := 'super-secret-salon-pepper-123!';
     v_invite_record RECORD;
 BEGIN
-    v_hashed := encode(digest(p_invite_code || v_pepper, 'sha256'), 'hex');
+    v_hashed := encode(extensions.digest(p_invite_code || v_pepper, 'sha256'), 'hex');
 
     -- Lock the row to prevent double-click race conditions
     SELECT * INTO v_invite_record

@@ -93,6 +93,47 @@ export async function getSalonBySlug(slug: string): Promise<ResolvedSalon | null
   return resolved;
 }
 
+/**
+ * Resolve an owner/manager preview token (migration 007) to the branch it was minted
+ * for — same shape as getSalonBySlug, but bypasses the is_published gate so an owner
+ * can see their page before going live. Returns null for an unknown or expired token.
+ */
+export async function getSalonByPreviewToken(token: string): Promise<ResolvedSalon | null> {
+  const supabase = getServiceClient();
+
+  const { data, error } = await supabase.rpc('resolve_booking_preview_token', { p_token: token });
+
+  if (error) {
+    logRpcError('getSalonByPreviewToken', { token }, error);
+    return null;
+  }
+
+  const rows = (data ?? []) as SalonRow[];
+  if (rows.length === 0) return null;
+
+  const primary = rows[0]!;
+  const resolved: ResolvedSalon = {
+    kind: primary.kind,
+    primary,
+    branches: rows,
+    extras: null,
+  };
+
+  const { data: extrasData, error: extrasError } = await supabase.rpc(
+    'get_public_salon_extras',
+    { p_branch_id: primary.branch_id }
+  );
+
+  if (extrasError) {
+    logRpcError('getSalonByPreviewToken.extras', { token }, extrasError);
+  } else {
+    const extras = (extrasData ?? []) as SalonExtras[];
+    resolved.extras = extras[0] ?? null;
+  }
+
+  return resolved;
+}
+
 /** Active, bookable services for a branch. */
 export async function getServices(branchId: string): Promise<ServiceRow[]> {
   const supabase = getServiceClient();

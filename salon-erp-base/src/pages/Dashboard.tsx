@@ -100,25 +100,62 @@ export default function Dashboard() {
 
   const handleUnreadChange = useCallback((count: number) => setUnreadCount(count), []);
 
-  // Bootstrap unread count on mount
+  // Bootstrap unread count on mount (excludes new-booking notifications, which get
+  // their own badge on the Bookings nav tab below, to avoid double-counting).
   useEffect(() => {
     if (!user) return;
     supabase
       .from('app_notifications')
-      .select('id', { count: 'exact', head: true })
+      .select('id, action_data')
       .eq('user_id', user.id)
       .eq('is_read', false)
-      .then(({ count }) => setUnreadCount(count ?? 0));
+      .then(({ data }) => {
+        const count = (data ?? []).filter((n: any) => n.action_data?.tab !== 'appointments').length;
+        setUnreadCount(count);
+      });
   }, [user]);
 
   // Real-time badge increment
   useEffect(() => {
     if (!user) return;
-    const unsub = subscribeToNotifications(user.id, () => {
+    const unsub = subscribeToNotifications(user.id, (notif: any) => {
+      if (notif?.action_data?.tab === 'appointments') return;
       setUnreadCount(c => c + 1);
     }, 'badge');
     return unsub;
   }, [user]);
+
+  // ─── Booking badge (Bookings nav tab) ─────────────────────────────
+  const [upcomingBookingCount, setUpcomingBookingCount] = useState(0);
+
+  const fetchUpcomingBookingCount = useCallback(async () => {
+    if (!workspace?.branchId) return;
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const { count } = await supabase
+      .from('appointments')
+      .select('id', { count: 'exact', head: true })
+      .eq('branch_id', workspace.branchId)
+      .eq('status', 'SCHEDULED')
+      .gte('appointment_date', todayStart.toISOString().split('T')[0]);
+    setUpcomingBookingCount(count ?? 0);
+  }, [workspace?.branchId]);
+
+  useEffect(() => { fetchUpcomingBookingCount(); }, [fetchUpcomingBookingCount]);
+
+  useEffect(() => {
+    if (!workspace?.branchId) return;
+    const sub = supabase
+      .channel(`dashboard-booking-badge-${workspace.branchId}`)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'appointments',
+        filter: `branch_id=eq.${workspace.branchId}`
+      }, () => { fetchUpcomingBookingCount(); })
+      .subscribe();
+    return () => { supabase.removeChannel(sub); };
+  }, [workspace?.branchId, fetchUpcomingBookingCount]);
 
   useEffect(() => {
     async function fetchStats() {
@@ -129,11 +166,11 @@ export default function Dashboard() {
       const startOfToday = new Date();
       startOfToday.setHours(0, 0, 0, 0);
 
-      // Fetch completed invoices stats (exclude drafts)
+      // Fetch completed invoices stats (exclude drafts, voided, and refunded)
       const { data, count, error } = await supabase
         .from('invoices')
         .select('total_amount', { count: 'exact' })
-        .neq('status', 'DRAFT')
+        .not('status', 'in', '(DRAFT,CANCELLED,REFUNDED)')
         .gte('created_at', startOfToday.toISOString());
 
       if (!error && data) {
@@ -142,7 +179,7 @@ export default function Dashboard() {
         setTodaysRevenue(revenue);
       }
 
-      // Fetch recent completed transactions (exclude drafts)
+      // Fetch recent completed transactions (exclude drafts, voided, and refunded)
       const { data: recent } = await supabase
         .from('invoices')
         .select(`
@@ -150,7 +187,7 @@ export default function Dashboard() {
           customers ( full_name ),
           invoice_line_items ( item_name )
         `)
-        .neq('status', 'DRAFT')
+        .not('status', 'in', '(DRAFT,CANCELLED,REFUNDED)')
         .order('created_at', { ascending: false })
         .limit(5);
         
@@ -489,8 +526,16 @@ export default function Dashboard() {
           <div
             className={`nav-item ${activeTab === 'appointments' ? 'active' : ''}`}
             onClick={() => setActiveTab('appointments')}
+            style={{ position: 'relative' }}
           >
-            <Calendar size={22} />
+            <span style={{ position: 'relative' }}>
+              <Calendar size={22} />
+              {upcomingBookingCount > 0 && (
+                <span className="nav-item-badge">
+                  {upcomingBookingCount > 9 ? '9+' : upcomingBookingCount}
+                </span>
+              )}
+            </span>
             <span>Bookings</span>
           </div>
         </div>

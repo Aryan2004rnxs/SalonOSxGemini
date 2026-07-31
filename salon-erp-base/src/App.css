@@ -119,6 +119,23 @@
   transform: scale(0.92);
 }
 
+.nav-item-badge {
+  position: absolute;
+  top: -6px;
+  right: -10px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg, #fff);
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  border: 1.5px solid var(--nav-bg);
+}
+
 /* Premium Dynamic Plus Button */
 .nav-item-circle-plus {
   width: 52px;

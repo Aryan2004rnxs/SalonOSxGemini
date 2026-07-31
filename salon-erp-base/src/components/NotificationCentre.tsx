@@ -653,8 +653,13 @@ export default function NotificationCentre({ onClose, onUnreadChange }: Props) {
   useEffect(() => { loadPending(); }, [loadPending]);
   useEffect(() => { if (tab === 'past') loadPast(); }, [tab, loadPast]);
 
-  // Bubble unread count to parent (Dashboard bell badge)
-  useEffect(() => { onUnreadChange?.(pending.length); }, [pending, onUnreadChange]);
+  // Bubble unread count to parent (Dashboard bell badge).
+  // New-booking notifications get their own badge on the Bookings nav tab instead,
+  // so they're excluded here to avoid double-counting the same event.
+  useEffect(() => {
+    const bellCount = pending.filter(n => n.action_data?.tab !== 'appointments').length;
+    onUnreadChange?.(bellCount);
+  }, [pending, onUnreadChange]);
 
   // Real-time: new notifications land instantly
   useEffect(() => {

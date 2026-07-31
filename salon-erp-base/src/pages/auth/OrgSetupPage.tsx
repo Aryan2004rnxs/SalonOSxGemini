@@ -332,7 +332,8 @@ export default function OrgSetupPage() {
 
   function handleAddService() {
     const name = newServiceName.trim();
-    if (!name) return;
+    if (!name) { setError('Please enter a service name'); return; }
+    setError('');
     const price = parseInt(newServicePrice) || 0;
     const duration = parseInt(newServiceDuration) || 30;
     const newItem = { id: generateId(), name, price, duration, enabled: true };

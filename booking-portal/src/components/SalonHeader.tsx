@@ -28,6 +28,11 @@ export default function SalonHeader({
 
   return (
     <header className="salon">
+      {salon.logo_url && (
+        // eslint-disable-next-line @next/next/no-img-element -- arbitrary Supabase Storage URL, no remote-pattern config
+        <img className="salon__logo" src={salon.logo_url} alt={`${name} logo`} width={64} height={64} />
+      )}
+
       {where && <p className="salon__locality">{where}</p>}
 
       <h1 className="salon__name">{name}</h1>
@@ -51,25 +56,39 @@ export default function SalonHeader({
             {extras.chair_count} {extras.chair_count === 1 ? 'station' : 'stations'}
           </span>
         ) : null}
-
-        {(salon.amenities ?? []).slice(0, 3).map((a) => (
-          <span className="pill" key={a}>
-            {amenityLabel(a)}
-          </span>
-        ))}
-
-        {mapsHref && (
-          <a className="pill pill--link" href={mapsHref} target="_blank" rel="noopener noreferrer">
-            Directions ↗
-          </a>
-        )}
-
-        {salon.public_phone && (
-          <a className="pill pill--link" href={`tel:${salon.public_phone}`}>
-            Call
-          </a>
-        )}
       </div>
+
+      {/* Amenities get their own highlighted style — they're a reason to choose this
+          salon, not a neutral fact, so they should read as distinct from the info pills
+          above and the action buttons below. */}
+      {(salon.amenities ?? []).length > 0 && (
+        <div className="salon__amenities">
+          {(salon.amenities ?? []).slice(0, 3).map((a) => (
+            <span className="amenity-pill" key={a}>
+              <span className="amenity-pill__tick" aria-hidden="true">
+                ✓
+              </span>
+              {amenityLabel(a)}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {(mapsHref || salon.public_phone) && (
+        <div className="salon__actions">
+          {mapsHref && (
+            <a className="btn btn--ghost btn--sm" href={mapsHref} target="_blank" rel="noopener noreferrer">
+              Directions ↗
+            </a>
+          )}
+
+          {salon.public_phone && (
+            <a className="btn btn--ghost btn--sm" href={`tel:${salon.public_phone}`}>
+              ☎ Call
+            </a>
+          )}
+        </div>
+      )}
     </header>
   );
 }

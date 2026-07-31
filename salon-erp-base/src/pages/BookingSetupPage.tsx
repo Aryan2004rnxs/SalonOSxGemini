@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   Store, Clock, CalendarOff, ShieldCheck, ArrowLeft,
-  Copy, Check, ExternalLink, Loader2, AlertTriangle, Info,
+  Copy, Check, ExternalLink, Loader2, AlertTriangle, Info, Eye,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
   fetchBranchSlug, fetchSalonProfile, fetchBookingSettings, fetchOperatingHours, fetchClosures,
-  setPublishState,
+  setPublishState, createPreviewToken,
   type SalonProfile, type BranchBookingSettings, type OperatingHourRow, type BranchClosure,
 } from '../services/bookingSetupService';
 import ProfileTab from './booking-setup/ProfileTab';
@@ -60,6 +60,8 @@ export default function BookingSetupPage({ onBack }: { onBack: () => void }) {
 
   const [publishBusy, setPublishBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!branchId) return;
@@ -118,6 +120,20 @@ export default function BookingSetupPage({ onBack }: { onBack: () => void }) {
       alert(err instanceof Error ? err.message : 'Could not update publish state.');
     } finally {
       setPublishBusy(false);
+    }
+  }
+
+  async function handlePreview() {
+    if (!branchId) return;
+    setPreviewBusy(true);
+    setPreviewError(null);
+    try {
+      const token = await createPreviewToken(branchId);
+      window.open(`${BOOKING_PORTAL_URL}/preview/${token}`, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : 'Could not open preview.');
+    } finally {
+      setPreviewBusy(false);
     }
   }
 
@@ -183,6 +199,16 @@ export default function BookingSetupPage({ onBack }: { onBack: () => void }) {
             <button className="settings-action-btn" style={{ width: 'auto', padding: '0.5rem' }} onClick={copyLink} disabled={!slug} aria-label="Copy booking link" title="Copy link">
               {copied ? <Check size={16} /> : <Copy size={16} />}
             </button>
+            <button
+              className="settings-action-btn"
+              style={{ width: 'auto', padding: '0.5rem' }}
+              onClick={handlePreview}
+              disabled={previewBusy}
+              aria-label="Preview booking page"
+              title="Preview (opens in a new tab, link expires in 15 min)"
+            >
+              {previewBusy ? <Loader2 size={16} className="auth-spinner" /> : <Eye size={16} />}
+            </button>
             {profile?.is_published === 'PUBLISHED' && slug && (
               <a
                 className="settings-action-btn"
@@ -197,6 +223,16 @@ export default function BookingSetupPage({ onBack }: { onBack: () => void }) {
               </a>
             )}
           </div>
+
+          {previewError && (
+            <div className="bset-alert danger">
+              <AlertTriangle size={18} />
+              <div className="bset-alert-body">
+                <div className="bset-alert-title">Couldn't open preview</div>
+                <div className="bset-alert-text">{previewError}</div>
+              </div>
+            </div>
+          )}
 
           {!canPublish && profile?.is_published !== 'PUBLISHED' && (
             <div className="bset-alert warn">
