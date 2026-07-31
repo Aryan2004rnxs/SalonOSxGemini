@@ -184,3 +184,81 @@ export async function requestPrivateNumber(branchId: string, phoneNumber: string
         throw error;
     }
 }
+
+/**
+ * Send Invoice Update Notifications (Edit, Void, Refund)
+ */
+export async function sendInvoiceUpdateNotification(invoiceId: string, actionType: 'EDIT' | 'VOID' | 'REFUND', staffUserId: string) {
+    try {
+        // 1. Fetch invoice details
+        const { data: invoice, error: invoiceError } = await supabase
+            .from('invoices')
+            .select(`
+                id, branch_id, total_amount,
+                customers ( full_name, phone_number )
+            `)
+            .eq('id', invoiceId)
+            .single();
+
+        if (invoiceError || !invoice) {
+            console.error('Invoice not found or error fetching for notification:', invoiceError);
+            return;
+        }
+
+        const customerInfo = Array.isArray(invoice.customers) ? invoice.customers[0] : invoice.customers;
+        const phone = customerInfo?.phone_number;
+        if (!phone) {
+            // Walk-in without a phone number; nowhere to send the message
+            return;
+        }
+
+        // 2. Fetch branch name
+        const { data: branch, error: branchError } = await supabase
+            .from('branches')
+            .select('branch_name')
+            .eq('id', invoice.branch_id)
+            .single();
+            
+        if (branchError) {
+            console.error('Error fetching branch:', branchError);
+        }
+            
+        const salonName = branch?.branch_name || 'Our Salon';
+        const customerName = customerInfo?.full_name || 'Customer';
+        const totalAmount = Number(invoice.total_amount).toLocaleString('en-IN');
+
+        // 3. Determine message payload
+        let messageType = '';
+        let templateVariables: string[] = [];
+
+        if (actionType === 'EDIT') {
+            messageType = 'invoice_edit';
+            templateVariables = [customerName, salonName, totalAmount];
+        } else if (actionType === 'VOID') {
+            messageType = 'invoice_void';
+            templateVariables = [customerName, salonName, totalAmount];
+        } else if (actionType === 'REFUND') {
+            messageType = 'invoice_refund';
+            templateVariables = [customerName, salonName, totalAmount];
+        }
+
+        // 4. Send via bridge
+        await fetch(`${WHATSAPP_API_URL}/send`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                to: phone,
+                text: `Invoice update notification for ${actionType}`, // fallback text
+                branchId: invoice.branch_id,
+                staffUserId,
+                messageType,
+                templateVariables,
+            }),
+        });
+    } catch (error) {
+        console.error('Failed to send invoice update notification:', error);
+    }
+}
+

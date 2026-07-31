@@ -128,6 +128,14 @@ exports.handleSendMessage = async (req, res) => {
         let ycloudRes;
         if (req.body.messageType === 'billing' && req.body.templateVariables) {
             ycloudRes = await ycloud.sendWhatsAppTemplate(to, 'salon_walkin_receipt', 'en_IN', req.body.templateVariables);
+        } else if (req.body.messageType === 'booking_confirmation' && req.body.templateVariables) {
+            ycloudRes = await ycloud.sendWhatsAppTemplate(to, 'salon_booking_confirmation', 'en_IN', req.body.templateVariables);
+        } else if (req.body.messageType === 'invoice_edit' && req.body.templateVariables) {
+            ycloudRes = await ycloud.sendWhatsAppTemplate(to, 'salon_invoice_edit', 'en_IN', req.body.templateVariables);
+        } else if (req.body.messageType === 'invoice_void' && req.body.templateVariables) {
+            ycloudRes = await ycloud.sendWhatsAppTemplate(to, 'salon_invoice_void', 'en_IN', req.body.templateVariables);
+        } else if (req.body.messageType === 'invoice_refund' && req.body.templateVariables) {
+            ycloudRes = await ycloud.sendWhatsAppTemplate(to, 'salon_invoice_refund', 'en_IN', req.body.templateVariables);
         } else {
             ycloudRes = await ycloud.sendWhatsAppMessage(to, text);
         }

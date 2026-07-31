@@ -12,6 +12,7 @@ import {
   type EditProposedChanges,
   type RequestType,
 } from '../services/invoiceEditService';
+import { sendInvoiceUpdateNotification } from '../services/whatsappService';
 import './InvoiceEditModal.css';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -347,6 +348,9 @@ export default function InvoiceEditModal({ invoice, initialMode = 'EDIT', onClos
         if (mode === 'EDIT') showToast('Invoice updated successfully', 'success');
         else if (mode === 'VOID') showToast('Invoice voided', 'success');
         else showToast('Invoice marked as refunded', 'success');
+        
+        // Send WhatsApp notification
+        sendInvoiceUpdateNotification(invoice.id, mode, user.id);
       } else {
         showToast('Request submitted for approval', 'success');
       }
