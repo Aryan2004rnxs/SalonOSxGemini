@@ -17,6 +17,7 @@ import {
   type InvoiceEditRequest,
   type RequestType,
 } from '../services/invoiceEditService';
+import { sendInvoiceUpdateNotification } from '../services/whatsappService';
 import './NotificationCentre.css';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -336,6 +337,7 @@ function ApprovalCard({
   onMovedToPast: (id: string, finalStatus: 'APPROVED' | 'REJECTED') => void;
 }) {
   const { showToast } = useToast();
+  const { user } = useAuth();
   const [request, setRequest] = useState<InvoiceEditRequest | null>(null);
   const [originalInvoice, setOriginalInvoice] = useState<any>(null);
   const [loadingRequest, setLoadingRequest] = useState(true);
@@ -365,6 +367,12 @@ function ApprovalCard({
       await approveEditRequest(request.id);
       await markNotificationRead(notif.id);
       showToast('Request approved and applied', 'success');
+      
+      // Send WhatsApp notification
+      // We pass user.id as staffUserId (the one who approved)
+      // and request.type as actionType
+      sendInvoiceUpdateNotification(request.invoice_id, request.type, user?.id || '');
+
       setShowDiff(false);
       onMovedToPast(notif.id, 'APPROVED');
     } catch (err: any) {

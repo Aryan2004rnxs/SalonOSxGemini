@@ -199,7 +199,7 @@ async function checkWhatsAppPermissions(branchId, messageType) {
     // Check specific type
     if (messageType === 'billing' && !managerSettings.enable_billing_messages) return false;
     if (messageType === 'campaign' && !managerSettings.enable_campaign_messages) return false;
-    if (messageType === 'booking' && !managerSettings.enable_booking_messages) return false;
+    if ((messageType === 'booking' || messageType === 'booking_confirmation') && !managerSettings.enable_booking_messages) return false;
     
     // Manual messages or types not explicitly handled above are allowed if is_enabled is true
     return true;

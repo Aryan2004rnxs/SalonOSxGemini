@@ -178,10 +178,11 @@ export async function POST(request: Request) {
   //  whole point of remembering it. Abuse is bounded by create_booking()'s per-phone
   //  daily and active-booking limits instead.)
 
-  // 6. Confirmation WhatsApp. Best-effort by design: the booking already exists, and a
-  //    messaging failure must not surface as a booking failure.
+  // 6. Confirmation WhatsApp.
+  // We MUST await this because Vercel serverless functions instantly freeze execution
+  // when the response is returned, which kills fire-and-forget promises.
   const salonName = salonDisplayName(branch);
-  void sendConfirmation({
+  const whatsappStatus = await sendConfirmation({
     phone,
     customerName: customerName?.trim() || null,
     salonName,
@@ -191,6 +192,8 @@ export async function POST(request: Request) {
     referenceCode: result.out_reference_code,
     branchId,
     appointmentId: result.out_appointment_id,
+    googleMapsUrl: branch.google_maps_url,
+    contactNumber: branch.public_phone || branch.whatsapp_number,
   });
 
   // NEEDS_APPROVAL is returned with out_success = true: the row exists but the salon
@@ -217,23 +220,51 @@ async function sendConfirmation(args: {
   referenceCode: string | null;
   branchId: string;
   appointmentId: string | null;
-}): Promise<void> {
+  googleMapsUrl?: string | null;
+  contactNumber?: string | null;
+}): Promise<any> {
   const bridgeUrl = process.env.WHATSAPP_BRIDGE_URL;
-  if (!bridgeUrl) return;
+  if (!bridgeUrl) return { success: false, error: 'NO_BRIDGE_URL' };
 
   const greeting = args.customerName ? `Hi ${args.customerName}` : 'Hi';
-  const text =
+  let text =
     `${greeting}, your booking at ${args.salonName} is confirmed.\n\n` +
     `Date: ${formatDateLong(args.date)}\n` +
-    `Time: ${formatTime(args.startTime)}\n` +
-    (args.referenceCode ? `Reference: ${args.referenceCode}\n` : '') +
-    `\nSee you soon!`;
+    `Time: ${formatTime(args.startTime)}\n`;
+    
+  if (args.referenceCode) {
+    text += `Reference: ${args.referenceCode}\n`;
+  }
+  
+  if (args.googleMapsUrl) {
+    text += `\nDirections: ${args.googleMapsUrl}\n`;
+  }
+  
+  text += `\nTo reschedule or cancel, please contact the salon`;
+  if (args.contactNumber) {
+    text += ` at ${args.contactNumber}`;
+  }
+  text += `.\n\nSee you soon!\n\nReply STOP to unsubscribe.`;
 
   try {
     const res = await fetch(`${bridgeUrl.replace(/\/+$/, '')}/send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ to: args.phone, text, branchId: args.branchId }),
+      body: JSON.stringify({ 
+        to: args.phone, 
+        text, 
+        branchId: args.branchId,
+        messageType: 'booking_confirmation',
+        templateVariables: [
+          args.customerName || 'Customer',
+          args.salonName,
+          formatDateLong(args.date),
+          formatTime(args.startTime),
+          args.referenceCode || '-',
+          args.googleMapsUrl || '-',
+          args.contactNumber || '-'
+        ]
+      }),
       signal: AbortSignal.timeout(10_000),
     });
 
@@ -241,7 +272,7 @@ async function sendConfirmation(args: {
       console.error('[sendConfirmation] bridge returned', res.status, {
         appointmentId: args.appointmentId,
       });
-      return;
+      return { success: false, error: `HTTP ${res.status}` };
     }
 
     // Record that the customer was notified, so staff can see it and the reminder job
@@ -251,7 +282,9 @@ async function sendConfirmation(args: {
       .from('appointments')
       .update({ confirmation_sent_at: new Date().toISOString() })
       .eq('id', args.appointmentId);
-  } catch (err) {
+  } catch (err: any) {
     console.error('[sendConfirmation] failed', err);
+    return { success: false, error: err.message || String(err) };
   }
+  return { success: true };
 }
