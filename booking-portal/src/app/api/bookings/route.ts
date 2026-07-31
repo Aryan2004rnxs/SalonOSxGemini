@@ -206,7 +206,6 @@ export async function POST(request: Request) {
     referenceCode: result.out_reference_code,
     needsApproval,
     message: needsApproval ? result.out_error_message : null,
-    whatsappDebug: whatsappStatus,
   });
 }
 
