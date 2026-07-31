@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { getWhatsAppSettings, getWhatsAppPermissions, type WhatsAppSettings, type WhatsAppPermissions } from '../services/whatsappService';
+import { fetchBranchSlug, fetchSalonProfile } from '../services/bookingSetupService';
 import './customers.css';
 
 interface InvoiceLineItem {
@@ -82,21 +83,41 @@ export default function CustomersPage() {
   const [loadingPromos, setLoadingPromos] = useState(false);
   const [catalogItems, setCatalogItems] = useState<{id: string, name: string}[]>([]);
 
-  // WhatsApp Settings state
   const [waSettings, setWaSettings] = useState<WhatsAppSettings | null>(null);
   const [waPerms, setWaPerms] = useState<WhatsAppPermissions | null>(null);
+  const [branchSlug, setBranchSlug] = useState<string | null>(null);
+  const [isBookingPublished, setIsBookingPublished] = useState(false);
 
   useEffect(() => {
     async function loadWASetup() {
-      if (workspace?.branchId) {
-        const perms = await getWhatsAppPermissions(workspace.branchId);
-        const settings = await getWhatsAppSettings(workspace.branchId);
+      let targetBranchId = workspace?.branchId;
+      if (!targetBranchId && workspace?.orgId && workspace.orgId !== 'default') {
+        try {
+          const { data } = await supabase.from('branches').select('id').eq('org_id', workspace.orgId).limit(1).maybeSingle();
+          if (data) targetBranchId = data.id;
+        } catch (e) {
+          console.error('Failed to fallback branch lookup', e);
+        }
+      }
+
+      if (targetBranchId) {
+        const perms = await getWhatsAppPermissions(targetBranchId);
+        const settings = await getWhatsAppSettings(targetBranchId);
         setWaPerms(perms);
         setWaSettings(settings);
+
+        try {
+          const slug = await fetchBranchSlug(targetBranchId);
+          setBranchSlug(slug);
+          const profile = await fetchSalonProfile(targetBranchId);
+          setIsBookingPublished(profile?.is_published === 'PUBLISHED');
+        } catch (e) {
+          console.error("Failed to load booking info:", e);
+        }
       }
     }
     loadWASetup();
-  }, [workspace?.branchId]);
+  }, [workspace?.branchId, workspace?.orgId]);
 
   useEffect(() => {
     if (activeTab === 'CAMPAIGNS') {
@@ -673,6 +694,10 @@ export default function CustomersPage() {
 
       const templateBody = customizedMsg.replace(/^Hi\s+[^!\n,]+[!\n,]\s*(?:🎉)?\s*/i, '').trim();
 
+      const bookingLink = branchSlug 
+        ? `https://booking.hivance.app/${branchSlug}`
+        : 'https://booking.hivance.app';
+
       return {
         customerId: id,
         customerName: fullName,
@@ -681,7 +706,7 @@ export default function CustomersPage() {
         templateVariables: [
            firstName,
            templateBody,
-           `https://hub.hivance.app/book/${orgId}`
+           bookingLink
         ],
         sent: false
       };
