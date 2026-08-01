@@ -122,6 +122,47 @@ async function updateMessageStatus(ycloudMessageId, newStatus) {
     if (error) throw error;
 }
 
+/**
+ * A customer's phone number can exist under several org rows (one per salon they've
+ * booked with — customers.UNIQUE(org_id, phone_number)). We share one WhatsApp number
+ * across every org, so a customer replying STOP has no way to mean "just this salon" —
+ * they don't know other salons are behind the same number. Flip every row for this
+ * phone, across every org, no .limit(1)/.single(): a stray unmatched customer is a
+ * silent zero-row update, not an error.
+ */
+async function optOutPhoneFromMarketing(phoneNumber) {
+    const strippedPhone = phoneNumber.replace('+', '');
+    const { error } = await supabase
+        .from('customers')
+        .update({ accepts_marketing: false })
+        .or(`phone_number.eq.${strippedPhone},phone_number.eq.+${strippedPhone}`);
+
+    if (error) throw error;
+}
+
+/**
+ * Drops opted-out phones from a campaign target list before send. This is the one
+ * marketing broadcast path (handleSendBulkCampaign) — utility sends (booking
+ * confirmations, cancellations, receipts) never call this, since STOP only withdraws
+ * consent for marketing, not for messages tied to a transaction the customer started.
+ */
+async function filterOptedInTargets(targets) {
+    const phones = targets.map(t => t.phoneNumber?.replace('+', '')).filter(Boolean);
+    if (phones.length === 0) return targets;
+
+    const { data, error } = await supabase
+        .from('customers')
+        .select('phone_number, accepts_marketing')
+        .in('phone_number', phones);
+
+    if (error) throw error;
+
+    const optedOut = new Set(
+        (data || []).filter(c => c.accepts_marketing === false).map(c => c.phone_number)
+    );
+    return targets.filter(t => !optedOut.has(t.phoneNumber?.replace('+', '')));
+}
+
 async function getUpcomingAppointments() {
     // Mock implementation for reminders: fetch invoices/appointments for tomorrow
     // This requires an appointments table or analyzing invoices depending on setup
@@ -213,5 +254,7 @@ module.exports = {
     updateMessageStatus,
     getUpcomingAppointments,
     deductWalletCredit,
-    checkWhatsAppPermissions
+    checkWhatsAppPermissions,
+    optOutPhoneFromMarketing,
+    filterOptedInTargets
 };

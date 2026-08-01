@@ -1,237 +1,256 @@
-import { useState, useEffect, useMemo } from 'react';
-import { Calendar, Clock, Phone, XCircle } from 'lucide-react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import { Calendar, ChevronLeft, ChevronRight, Search, Plus } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { fetchAppointmentsForDate, fetchAvailability, type Appointment, type AppointmentStatus } from '../services/bookingService';
+import CreateBookingSheet from '../components/CreateBookingSheet';
+import BookingDetailSheet from '../components/BookingDetailSheet';
+import './appointments.css';
 
-interface Appointment {
-  id: string;
-  customer_name: string;
-  customer_phone: string;
-  appointment_date: string;
-  start_time: string;
-  status: string;
-  services: any[];
+const PILL_LABEL: Record<AppointmentStatus, string> = {
+  SCHEDULED: 'Scheduled',
+  COMPLETED: 'Completed',
+  CANCELLED: 'Cancelled',
+  NO_SHOW: 'No-show',
+};
+
+const FILTERS: { key: AppointmentStatus | 'ALL'; label: string }[] = [
+  { key: 'ALL', label: 'All' },
+  { key: 'SCHEDULED', label: 'Scheduled' },
+  { key: 'COMPLETED', label: 'Completed' },
+  { key: 'CANCELLED', label: 'Cancelled' },
+  { key: 'NO_SHOW', label: 'No-show' },
+];
+
+function formatTimeLabel(t: string) {
+  return new Date(`2000-01-01T${t}`).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function formatTime(timeString: string) {
-  return new Date(`2000-01-01T${timeString}`).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function todayIso() {
+  return new Date().toISOString().split('T')[0];
 }
 
-function groupLabel(dateString: string) {
-  const today = new Date().toISOString().split('T')[0];
-  if (dateString === today) return 'Today';
-
+function dateLabel(iso: string) {
+  const today = todayIso();
+  if (iso === today) return 'Today';
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
-  if (dateString === tomorrow.toISOString().split('T')[0]) return 'Tomorrow';
+  if (iso === tomorrow.toISOString().split('T')[0]) return 'Tomorrow';
+  return new Date(iso).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+}
 
-  return new Date(dateString).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+/** Every distinct slot_time from availability, each carrying the appointments that start there. */
+interface TimelineSlot {
+  time: string;
+  capacity: number;
+  bookedCount: number;
+  appointments: Appointment[];
 }
 
 export default function AppointmentsPage() {
   const { workspace } = useAuth();
+  const [date, setDate] = useState(todayIso());
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [slotGrid, setSlotGrid] = useState<{ slot_time: string; capacity: number; booked_count: number }[]>([]);
   const [loading, setLoading] = useState(true);
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<AppointmentStatus | 'ALL'>('ALL');
+  const [search, setSearch] = useState('');
+  const [nowLabel, setNowLabel] = useState(() => new Date().toTimeString().slice(0, 8));
 
-  const canCancel = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
+  const [creating, setCreating] = useState<{ time: string | null } | null>(null);
+  const [selected, setSelected] = useState<Appointment | null>(null);
 
-  useEffect(() => {
-    async function fetchAppointments() {
-      if (!workspace?.branchId) return;
+  const isToday = date === todayIso();
 
-      const { data, error } = await supabase
-        .from('appointments')
-        .select('*')
-        .eq('branch_id', workspace.branchId)
-        .in('status', ['SCHEDULED'])
-        .order('appointment_date', { ascending: true })
-        .order('start_time', { ascending: true });
-
-      if (!error && data) {
-        setAppointments(data);
-      }
+  const load = useCallback(async () => {
+    if (!workspace?.branchId) return;
+    setLoading(true);
+    try {
+      const [apps, grid] = await Promise.all([
+        fetchAppointmentsForDate(workspace.branchId, date),
+        fetchAvailability(workspace.branchId, date, 30),
+      ]);
+      setAppointments(apps);
+      setSlotGrid(grid.map(g => ({ slot_time: g.slot_time, capacity: g.capacity, booked_count: g.booked_count })));
+    } finally {
       setLoading(false);
     }
-    fetchAppointments();
+  }, [workspace?.branchId, date]);
 
-    // Subscribe to new appointments
+  useEffect(() => { load(); }, [load]);
+
+  // Realtime: reflect cancellations/new bookings/status changes without a manual refresh.
+  useEffect(() => {
+    if (!workspace?.branchId) return;
     const sub = supabase
-      .channel('public:appointments')
+      .channel(`appointments-page-${workspace.branchId}`)
       .on('postgres_changes', {
         event: '*',
         schema: 'public',
         table: 'appointments',
-        filter: `branch_id=eq.${workspace?.branchId}`
-      }, () => {
-        fetchAppointments();
-      })
+        filter: `branch_id=eq.${workspace.branchId}`,
+      }, () => { load(); })
       .subscribe();
+    return () => { supabase.removeChannel(sub); };
+  }, [workspace?.branchId, load]);
 
-    return () => {
-      supabase.removeChannel(sub);
-    };
-  }, [workspace?.branchId]);
+  // The "now" line only makes sense on today's view, and needs to actually move.
+  useEffect(() => {
+    if (!isToday) return;
+    const t = setInterval(() => setNowLabel(new Date().toTimeString().slice(0, 8)), 30_000);
+    return () => clearInterval(t);
+  }, [isToday]);
 
-  const handleCancel = async (app: Appointment) => {
-    if (!window.confirm(`Are you sure you want to cancel the appointment for ${app.customer_name || 'this customer'}?`)) {
-      return;
+  function shiftDate(days: number) {
+    const d = new Date(date);
+    d.setDate(d.getDate() + days);
+    setDate(d.toISOString().split('T')[0]);
+  }
+
+  const filteredAppointments = useMemo(() => {
+    const q = search.replace(/\D/g, '');
+    return appointments.filter(a => {
+      if (filter !== 'ALL' && a.status !== filter) return false;
+      if (q && !a.customer_phone?.includes(q) && !a.customer_name?.toLowerCase().includes(search.toLowerCase())) return false;
+      return true;
+    });
+  }, [appointments, filter, search]);
+
+  const timeline = useMemo<TimelineSlot[]>(() => {
+    const byTime = new Map<string, TimelineSlot>();
+    for (const g of slotGrid) {
+      byTime.set(g.slot_time, { time: g.slot_time, capacity: g.capacity, bookedCount: g.booked_count, appointments: [] });
     }
-
-    setCancellingId(app.id);
-
-    // Update DB
-    const { error } = await supabase
-      .from('appointments')
-      .update({ status: 'CANCELLED' })
-      .eq('id', app.id);
-
-    if (!error) {
-      // Send WhatsApp Cancellation Message
-      try {
-        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
-        if (bridgeUrl && app.customer_phone) {
-          const formattedDate = new Date(app.appointment_date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-          const message = `Hi ${app.customer_name || 'there'},\n\nWe sincerely apologize, but your appointment at ${workspace?.orgName} on ${formattedDate} has been cancelled due to unforeseen circumstances. Please contact us to reschedule.\n\nThank you for your understanding.`;
-
-          await fetch(`${bridgeUrl}/send`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              to: app.customer_phone,
-              text: message,
-              branchId: workspace?.branchId,
-              messageType: 'booking'
-            })
-          });
-        }
-      } catch (e) {
-        console.error('Failed to send cancellation WhatsApp', e);
+    for (const a of filteredAppointments) {
+      let slot = byTime.get(a.start_time);
+      if (!slot) {
+        // A booked time that fell outside the fetched slot grid (e.g. capacity=0 edge case) —
+        // still show it rather than silently dropping a real appointment.
+        slot = { time: a.start_time, capacity: 0, bookedCount: 0, appointments: [] };
+        byTime.set(a.start_time, slot);
       }
-
-      setAppointments(prev => prev.filter(a => a.id !== app.id));
-    } else {
-      alert('Failed to cancel appointment.');
+      slot.appointments.push(a);
     }
-    setCancellingId(null);
-  };
+    return Array.from(byTime.values()).sort((a, b) => a.time.localeCompare(b.time));
+  }, [slotGrid, filteredAppointments]);
 
-  const groups = useMemo(() => {
-    const map = new Map<string, Appointment[]>();
-    for (const app of appointments) {
-      const key = groupLabel(app.appointment_date);
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(app);
-    }
-    return Array.from(map.entries());
-  }, [appointments]);
+  const scheduledToday = appointments.filter(a => a.status === 'SCHEDULED').length;
+  const openSlots = slotGrid.filter(g => g.booked_count < g.capacity).length;
 
   return (
-    <div style={{ paddingBottom: '5rem' }}>
-      <div style={{ marginBottom: '1.5rem' }}>
+    <div className="apt">
+      <div className="apt-header">
         <h2 className="h2 text-gradient">Bookings</h2>
-        <p className="text-body text-small">
-          {appointments.length > 0
-            ? `${appointments.length} upcoming appointment${appointments.length === 1 ? '' : 's'}`
-            : 'Manage upcoming appointments.'}
-        </p>
+        <div className="apt-date-nav">
+          <button className="apt-date-nav-btn" onClick={() => shiftDate(-1)} aria-label="Previous day"><ChevronLeft size={16} /></button>
+          <span className="apt-date-label">{dateLabel(date)}</span>
+          <button className="apt-date-nav-btn" onClick={() => shiftDate(1)} aria-label="Next day"><ChevronRight size={16} /></button>
+        </div>
+        <p className="apt-summary">{scheduledToday} booked · {openSlots} slots open</p>
+      </div>
+
+      <div className="apt-search">
+        <Search size={15} color="var(--text-tertiary)" />
+        <input placeholder="Search name or phone" value={search} onChange={e => setSearch(e.target.value)} />
+      </div>
+
+      <div className="apt-filter-row">
+        {FILTERS.map(f => (
+          <button
+            key={f.key}
+            className={`apt-filter-chip ${filter === f.key ? 'active' : ''}`}
+            onClick={() => setFilter(f.key)}
+          >
+            {f.label}
+          </button>
+        ))}
       </div>
 
       {loading ? (
-        <div className="skeleton-pulse skeleton-title" style={{ height: '100px', width: '100%', borderRadius: '12px' }}></div>
-      ) : appointments.length === 0 ? (
-        <div className="glass-panel" style={{ textAlign: 'center', padding: '3rem 1rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
+        <div className="skeleton-pulse" style={{ height: '200px', width: '100%', borderRadius: '12px' }} />
+      ) : timeline.length === 0 ? (
+        <div className="glass-panel apt-empty">
           <Calendar size={48} color="var(--text-tertiary)" />
-          <h3 className="h3">No upcoming bookings</h3>
-          <p className="text-small" style={{ color: 'var(--text-tertiary)' }}>New appointments will appear here.</p>
+          <h3 className="h3">No bookings this day</h3>
+          <p className="text-small" style={{ color: 'var(--text-tertiary)' }}>Tap "New Booking" to add one.</p>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          {groups.map(([label, apps]) => (
-            <div key={label}>
-              <div style={{
-                fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em',
-                color: 'var(--text-tertiary)', marginBottom: '0.625rem', padding: '0 0.25rem'
-              }}>
-                {label} · {apps.length}
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                {apps.map(app => {
-                  const isExpanded = expandedId === app.id;
-                  return (
-                    <div
-                      key={app.id}
-                      className="glass-panel"
-                      onClick={() => setExpandedId(isExpanded ? null : app.id)}
-                      style={{
-                        padding: '0.875rem 1rem',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: isExpanded ? '0.75rem' : 0,
-                        cursor: 'pointer',
-                        transition: 'gap 0.15s'
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                        <div style={{
-                          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-                          minWidth: '3.25rem', padding: '0.375rem 0.25rem', borderRadius: 'var(--radius-md)',
-                          background: 'var(--bg-tertiary)', flexShrink: 0
-                        }}>
-                          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--accent-primary)', lineHeight: 1.2 }}>
-                            {formatTime(app.start_time)}
-                          </span>
-                        </div>
-
-                        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.125rem' }}>
-                          <span style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {app.customer_name || 'Walk-in Customer'}
-                          </span>
-                          <span style={{ fontSize: '0.8125rem', color: 'var(--text-tertiary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {app.services && app.services.length > 0
-                              ? app.services.map((s: any) => s.item_name || s.name || 'Service').join(', ')
-                              : 'No services listed'}
-                          </span>
-                        </div>
-
-                        {canCancel && (
-                          <button
-                            onClick={(e) => { e.stopPropagation(); handleCancel(app); }}
-                            disabled={cancellingId === app.id}
-                            aria-label="Cancel appointment"
-                            className="btn btn-secondary btn-sm"
-                            style={{
-                              background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.2)',
-                              padding: '0.375rem', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center'
-                            }}
-                          >
-                            <XCircle size={14} />
-                          </button>
-                        )}
+        <div className="apt-timeline">
+          {timeline.map((slot, i) => {
+            const showNowLine = isToday && slot.time > nowLabel &&
+              (timeline[i - 1]?.time ?? '00:00:00') <= nowLabel;
+            const isEmpty = slot.appointments.length === 0;
+            return (
+              <div key={slot.time}>
+                {showNowLine && (
+                  <div className="apt-now-line"><span className="apt-now-label">now · {formatTimeLabel(nowLabel)}</span></div>
+                )}
+                <div className="apt-slot">
+                  {isEmpty ? (
+                    <div className="apt-slot-empty">
+                      <span className="apt-slot-time">{formatTimeLabel(slot.time)}</span>
+                      <div className="apt-capacity-dots">
+                        {Array.from({ length: Math.max(slot.capacity, 1) }).map((_, i) => (
+                          <span key={i} className={`apt-capacity-dot ${i < slot.bookedCount ? 'filled' : ''}`} />
+                        ))}
                       </div>
-
-                      {isExpanded && (
-                        <div style={{
-                          borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem',
-                          display: 'flex', flexWrap: 'wrap', gap: '0.75rem'
-                        }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', color: 'var(--text-secondary)', fontSize: '0.8125rem' }}>
-                            <Phone size={13} /> {app.customer_phone ? `+91 ${app.customer_phone}` : 'No phone'}
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', color: 'var(--text-secondary)', fontSize: '0.8125rem' }}>
-                            <Clock size={13} /> {formatTime(app.start_time)} · {label}
-                          </div>
-                        </div>
-                      )}
+                      <button className="apt-slot-add" onClick={() => setCreating({ time: slot.time })}>
+                        <Plus size={12} /> Add
+                      </button>
                     </div>
-                  );
-                })}
+                  ) : (
+                    <div className="apt-slot-filled">
+                      <span className="apt-slot-time">{formatTimeLabel(slot.time)}</span>
+                      <div className="apt-slot-cards">
+                        {slot.appointments.map(app => (
+                          <button key={app.id} className="apt-card glass-panel" onClick={() => setSelected(app)}>
+                            <div className="apt-card-top">
+                              <span className="apt-card-name">{app.customer_name || 'Walk-in Customer'}</span>
+                              <span className={`apt-pill apt-pill-${app.status.toLowerCase()}`}>{PILL_LABEL[app.status]}</span>
+                            </div>
+                            <span className="apt-card-services">
+                              {app.services?.length ? app.services.map(s => s.name).join(', ') : 'No services listed'}
+                            </span>
+                            <div className="apt-card-meta">
+                              <span>+91 {app.customer_phone}</span>
+                              {app.total_duration_minutes && (
+                                <>
+                                  <span className="sep">·</span>
+                                  <span>{app.total_duration_minutes}m</span>
+                                </>
+                              )}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
+      )}
+
+      <button className="btn btn-primary apt-fab" onClick={() => setCreating({ time: null })}>
+        <Plus size={16} /> New Booking
+      </button>
+
+      {creating && (
+        <CreateBookingSheet
+          initialDate={date}
+          initialTime={creating.time}
+          onClose={() => setCreating(null)}
+          onCreated={() => { setCreating(null); load(); }}
+        />
+      )}
+
+      {selected && (
+        <BookingDetailSheet
+          appointment={selected}
+          onClose={() => setSelected(null)}
+          onChanged={() => { setSelected(null); load(); }}
+        />
       )}
     </div>
   );

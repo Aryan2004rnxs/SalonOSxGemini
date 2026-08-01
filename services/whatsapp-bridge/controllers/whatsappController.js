@@ -35,6 +35,11 @@ exports.handleWebhook = async (req, res) => {
     }
 };
 
+// Matches a message that is ONLY an opt-out keyword (plus stray punctuation/whitespace),
+// not a sentence that happens to contain the word — "stop" inside a longer question
+// should still reach the AI reply, not silently unsubscribe someone.
+const OPT_OUT_PATTERN = /^\s*(stop|unsubscribe)[\s.!]*$/i;
+
 async function handleIncomingMessage(message) {
     const fromPhone = message.from; // User's phone number
     const text = message.text?.body || '';
@@ -42,9 +47,25 @@ async function handleIncomingMessage(message) {
 
     if (!fromPhone || !text) return;
 
+    // 0. Opt-out short-circuit. Marketing-only per WhatsApp's own template categories —
+    // booking confirmations/cancellations/reminders are Utility, not Marketing, and are
+    // sent on separate code paths that never check accepts_marketing.
+    if (OPT_OUT_PATTERN.test(text)) {
+        try {
+            await db.optOutPhoneFromMarketing(fromPhone);
+            await ycloud.sendWhatsAppMessage(
+                fromPhone,
+                "You won't receive offers or promotions from us again. You'll still get messages about appointments you book."
+            );
+        } catch (err) {
+            console.error('Failed to process opt-out for', fromPhone, err.response?.data || err.message);
+        }
+        return;
+    }
+
     // 1. Find Customer
     const customer = await db.findCustomerByPhone(fromPhone);
-    
+
     // If no customer is found, we might want to create a Lead or associate with a default Org.
     // For now, we will drop the message or use a central Org. 
     // Assuming HIVANCE creates customers first, or we define a fallback Org here.
@@ -188,11 +209,19 @@ exports.handleSendBulkCampaign = async (req, res) => {
             }
         }
 
+        // Drop anyone who has opted out of marketing before we report a count or send
+        // anything — this is a Marketing-category send, so accepts_marketing applies.
+        const optedInTargets = await db.filterOptedInTargets(targets);
+        const skipped = targets.length - optedInTargets.length;
+        if (skipped > 0) {
+            console.log(`[campaign] skipping ${skipped} opted-out recipient(s)`);
+        }
+
         // Send messages asynchronously in the background so we don't block the response
         // In production, use a job queue like BullMQ
-        res.status(200).json({ success: true, message: `Started sending ${targets.length} messages` });
+        res.status(200).json({ success: true, message: `Started sending ${optedInTargets.length} messages`, skipped });
 
-        for (const target of targets) {
+        for (const target of optedInTargets) {
             try {
                 // Send via YCloud
                 if (target.templateVariables) {

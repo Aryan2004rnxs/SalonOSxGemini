@@ -126,18 +126,24 @@ export default function Dashboard() {
   }, [user]);
 
   // ─── Booking badge (Bookings nav tab) ─────────────────────────────
+  // Deliberately "scheduled appointments still ahead of me today", not "all future
+  // bookings" — the old query (status=SCHEDULED, date>=today) is true for basically
+  // every operating salon at all times, so the badge never cleared. This version
+  // ticks down through the day and can actually reach zero.
   const [upcomingBookingCount, setUpcomingBookingCount] = useState(0);
 
   const fetchUpcomingBookingCount = useCallback(async () => {
     if (!workspace?.branchId) return;
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    const now = new Date();
+    const todayStr = now.toISOString().split('T')[0];
+    const nowTimeStr = now.toTimeString().slice(0, 8);
     const { count } = await supabase
       .from('appointments')
       .select('id', { count: 'exact', head: true })
       .eq('branch_id', workspace.branchId)
       .eq('status', 'SCHEDULED')
-      .gte('appointment_date', todayStart.toISOString().split('T')[0]);
+      .eq('appointment_date', todayStr)
+      .gte('start_time', nowTimeStr);
     setUpcomingBookingCount(count ?? 0);
   }, [workspace?.branchId]);
 
@@ -156,6 +162,13 @@ export default function Dashboard() {
       .subscribe();
     return () => { supabase.removeChannel(sub); };
   }, [workspace?.branchId, fetchUpcomingBookingCount]);
+
+  // No DB row changes when the clock simply passes a start_time, so the realtime
+  // subscription alone never ticks this down — re-check on a timer too.
+  useEffect(() => {
+    const t = setInterval(fetchUpcomingBookingCount, 60_000);
+    return () => clearInterval(t);
+  }, [fetchUpcomingBookingCount]);
 
   useEffect(() => {
     async function fetchStats() {

@@ -331,10 +331,12 @@ function ApprovalCard({
   notif,
   canAct,
   onMovedToPast,
+  onDismiss,
 }: {
   notif: AppNotification;
   canAct: boolean;
   onMovedToPast: (id: string, finalStatus: 'APPROVED' | 'REJECTED') => void;
+  onDismiss: (id: string) => void;
 }) {
   const { showToast } = useToast();
   const { user } = useAuth();
@@ -343,6 +345,7 @@ function ApprovalCard({
   const [loadingRequest, setLoadingRequest] = useState(true);
   const [showDiff, setShowDiff] = useState(false);
   const [acting, setActing] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
 
   useEffect(() => {
     const requestId = notif.action_data?.request_id;
@@ -395,6 +398,21 @@ function ApprovalCard({
       showToast(err?.message ?? 'Failed to reject', 'error');
     } finally {
       setActing(false);
+    }
+  }
+
+  // For a viewer who can see this request but not act on it (Staff/Apprentice on a
+  // VOID/REFUND, which only Owner may resolve) — without this, is_read never flips for
+  // them, since it otherwise only changes as a side effect of approve/reject.
+  async function handleDismiss() {
+    if (dismissing) return;
+    setDismissing(true);
+    try {
+      await markNotificationRead(notif.id);
+      onDismiss(notif.id);
+    } catch {
+      showToast('Could not dismiss notification', 'error');
+      setDismissing(false);
     }
   }
 
@@ -486,6 +504,18 @@ function ApprovalCard({
                   </button>
                 </div>
               )}
+
+              {!canAct && (
+                <button
+                  className="nc-btn"
+                  onClick={handleDismiss}
+                  disabled={dismissing}
+                  style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)', borderColor: 'var(--border-color)' }}
+                >
+                  {dismissing ? <Loader2 size={13} className="auth-spinner" /> : <CheckCircle size={13} />}
+                  Dismiss
+                </button>
+              )}
             </div>
           </>
         ) : (
@@ -510,10 +540,25 @@ function ApprovalCard({
 
 // ─── Past (resolved) Card ─────────────────────────────────────────────────────
 
-function PastCard({ notif }: { notif: AppNotification }) {
+function PastCard({ notif, onDismiss }: { notif: AppNotification; onDismiss?: (id: string) => void }) {
   const [request, setRequest] = useState<InvoiceEditRequest | null>(null);
   const [loadingRequest, setLoadingRequest] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
+  const { showToast } = useToast();
+
+  async function handleDismiss(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (dismissing) return;
+    setDismissing(true);
+    try {
+      await markNotificationRead(notif.id);
+      onDismiss?.(notif.id);
+    } catch {
+      showToast('Could not dismiss notification', 'error');
+      setDismissing(false);
+    }
+  }
 
   // Lazy-load request details on expand for approval-type past notifs
   async function handleExpand() {
@@ -541,6 +586,17 @@ function PastCard({ notif }: { notif: AppNotification }) {
           <span className="nc-card-title">{notif.title}</span>
           <span className="nc-card-time">{timeAgo(notif.created_at)}</span>
         </div>
+        {onDismiss && (
+          <button
+            className="nc-close-btn"
+            onClick={handleDismiss}
+            disabled={dismissing}
+            aria-label="Dismiss notification"
+            style={{ flexShrink: 0 }}
+          >
+            {dismissing ? <Loader2 size={13} className="auth-spinner" /> : <X size={14} />}
+          </button>
+        )}
         {isApproval && (
           <ChevronRight
             size={14}
@@ -687,6 +743,18 @@ export default function NotificationCentre({ onClose, onUnreadChange }: Props) {
     }
   }
 
+  // Dismissing a general/system notification (e.g. "New Appointment Booked") or an
+  // approval request the viewer can see but not act on (Staff/Apprentice) — both were
+  // previously stuck unread forever, since is_read only ever flipped as a side effect
+  // of approving/rejecting.
+  function handleDismissGeneral(notifId: string) {
+    const moved = pending.find(n => n.id === notifId);
+    setPending(prev => prev.filter(n => n.id !== notifId));
+    if (moved) {
+      setPast(prev => [{ ...moved, is_read: true }, ...prev]);
+    }
+  }
+
   // Can the current user approve a given notification?
   function canActOnNotif(notif: AppNotification): boolean {
     // APPROVAL_REQUEST: owner can always act, manager can only act on EDIT type
@@ -758,6 +826,7 @@ export default function NotificationCentre({ onClose, onUnreadChange }: Props) {
                         notif={notif}
                         canAct={canActOnNotif(notif)}
                         onMovedToPast={handleMovedToPast}
+                        onDismiss={handleDismissGeneral}
                       />
                     ))}
                   </>
@@ -768,7 +837,7 @@ export default function NotificationCentre({ onClose, onUnreadChange }: Props) {
                   <>
                     {pendingApprovals.length > 0 && <div className="nc-section-label" style={{ marginTop: '0.5rem' }}>Other</div>}
                     {pendingGeneral.map(notif => (
-                      <PastCard key={notif.id} notif={notif} />
+                      <PastCard key={notif.id} notif={notif} onDismiss={handleDismissGeneral} />
                     ))}
                   </>
                 )}

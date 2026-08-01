@@ -1,0 +1,298 @@
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { X, Search, Loader2 } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import {
+  fetchActiveServices,
+  fetchAvailability,
+  searchCustomers,
+  createStaffBooking,
+  type AppointmentService,
+  type AvailabilitySlot,
+  type CatalogService,
+  type CustomerMatch,
+} from '../services/bookingService';
+import '../pages/appointments.css';
+import '../pages/auth/auth.css';
+
+interface Props {
+  initialDate: string; // YYYY-MM-DD
+  initialTime: string | null; // HH:MM:SS, pre-filled from tapping an empty slot
+  onClose: () => void;
+  onCreated: () => void;
+}
+
+function formatTimeLabel(t: string) {
+  return new Date(`2000-01-01T${t}`).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function fmtMoney(n: number) {
+  return '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+}
+
+/** Next 7 days including today, as a horizontal date strip. */
+function buildDateStrip(): { value: string; label: string }[] {
+  const out: { value: string; label: string }[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date();
+    d.setDate(d.getDate() + i);
+    const value = d.toISOString().split('T')[0];
+    const label = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' });
+    out.push({ value, label });
+  }
+  return out;
+}
+
+export default function CreateBookingSheet({ initialDate, initialTime, onClose, onCreated }: Props) {
+  const { workspace } = useAuth();
+  const { showToast } = useToast();
+
+  const [date, setDate] = useState(initialDate);
+  const [time, setTime] = useState<string | null>(initialTime);
+
+  const [phone, setPhone] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [matches, setMatches] = useState<CustomerMatch[]>([]);
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerMatch | null>(null);
+  const [searching, setSearching] = useState(false);
+
+  const [catalog, setCatalog] = useState<CatalogService[]>([]);
+  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
+  const [notes, setNotes] = useState('');
+
+  const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
+  const [loadingSlots, setLoadingSlots] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const dateStrip = useMemo(() => buildDateStrip(), []);
+
+  const selectedServices = useMemo(
+    () => catalog.filter(s => selectedServiceIds.includes(s.id)),
+    [catalog, selectedServiceIds]
+  );
+  const totalDuration = useMemo(
+    () => selectedServices.reduce((sum, s) => sum + (s.duration_minutes ?? 30), 0) || 30,
+    [selectedServices]
+  );
+  const totalPrice = useMemo(
+    () => selectedServices.reduce((sum, s) => sum + (s.default_price ?? 0), 0),
+    [selectedServices]
+  );
+
+  // Load the branch's service catalog once.
+  useEffect(() => {
+    if (!workspace?.orgId) return;
+    fetchActiveServices(workspace.orgId, workspace.branchId).then(setCatalog).catch(() => {
+      showToast('Could not load services', 'error');
+    });
+  }, [workspace?.orgId, workspace?.branchId]);
+
+  // Re-fetch availability whenever the date or the selected duration changes.
+  useEffect(() => {
+    if (!workspace?.branchId) return;
+    let active = true;
+    setLoadingSlots(true);
+    fetchAvailability(workspace.branchId, date, totalDuration)
+      .then(rows => { if (active) setSlots(rows); })
+      .catch(() => { if (active) showToast('Could not load time slots', 'error'); })
+      .finally(() => { if (active) setLoadingSlots(false); });
+    return () => { active = false; };
+  }, [workspace?.branchId, date, totalDuration]);
+
+  // Debounced customer search as the phone number is typed.
+  useEffect(() => {
+    if (!workspace?.orgId || selectedCustomer) { setMatches([]); return; }
+    const cleaned = phone.replace(/\D/g, '');
+    if (cleaned.length < 3) { setMatches([]); return; }
+    let active = true;
+    setSearching(true);
+    const t = setTimeout(() => {
+      searchCustomers(workspace.orgId, workspace.role, cleaned)
+        .then(r => { if (active) setMatches(r); })
+        .catch(() => { if (active) setMatches([]); })
+        .finally(() => { if (active) setSearching(false); });
+    }, 250);
+    return () => { active = false; clearTimeout(t); };
+  }, [phone, workspace?.orgId, workspace?.role, selectedCustomer]);
+
+  function pickCustomer(m: CustomerMatch) {
+    setSelectedCustomer(m);
+    setPhone(m.phone_number);
+    setCustomerName(m.full_name ?? '');
+    setMatches([]);
+  }
+
+  function toggleService(id: string) {
+    setSelectedServiceIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+    // A duration change invalidates the previously chosen slot — force re-pick.
+    setTime(null);
+  }
+
+  const cleanPhone = phone.replace(/\D/g, '');
+  const canSubmit = cleanPhone.length >= 10 && Boolean(time) && !submitting;
+
+  async function handleSubmit() {
+    if (!workspace?.branchId || !time) return;
+    setSubmitting(true);
+    try {
+      const services: AppointmentService[] = selectedServices.map(s => ({
+        id: s.id,
+        name: s.name,
+        default_price: s.default_price,
+        duration_minutes: s.duration_minutes ?? undefined,
+      }));
+
+      const result = await createStaffBooking({
+        branchId: workspace.branchId,
+        date,
+        startTime: time,
+        customerPhone: cleanPhone,
+        customerName: customerName.trim() || null,
+        services,
+        notes: notes.trim() || null,
+      });
+
+      if (!result.success) {
+        showToast(result.errorMessage || 'Could not create the booking.', 'error');
+        return;
+      }
+
+      showToast('Booking created', 'success');
+      onCreated();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not create the booking.', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return createPortal(
+    <div className="apt-sheet-overlay" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="apt-sheet-panel animate-slide-up" onClick={e => e.stopPropagation()}>
+        <div className="apt-sheet-handle" />
+        <div className="apt-sheet-header">
+          <span className="apt-sheet-title">New Booking</span>
+          <button className="apt-sheet-close" onClick={onClose} aria-label="Close"><X size={18} /></button>
+        </div>
+
+        <div className="apt-sheet-body">
+          {/* Client */}
+          <div>
+            <label className="apt-field-label" htmlFor="apt-phone">Client</label>
+            <div className="apt-search">
+              <Search size={15} color="var(--text-tertiary)" />
+              <input
+                id="apt-phone"
+                type="tel"
+                placeholder="Search phone number"
+                value={phone}
+                onChange={e => { setPhone(e.target.value); setSelectedCustomer(null); }}
+                maxLength={10}
+              />
+              {searching && <Loader2 size={14} className="auth-spinner" />}
+            </div>
+            {matches.length > 0 && (
+              <div style={{ marginTop: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
+                {matches.map(m => (
+                  <div key={m.id} className="apt-customer-match" onClick={() => pickCustomer(m)}>
+                    {m.full_name || 'Unnamed'} · {m.phone_number}
+                  </div>
+                ))}
+              </div>
+            )}
+            {!selectedCustomer && cleanPhone.length >= 3 && matches.length === 0 && !searching && (
+              <input
+                className="apt-input"
+                style={{ marginTop: '0.5rem' }}
+                placeholder="Customer name (new client)"
+                value={customerName}
+                onChange={e => setCustomerName(e.target.value)}
+              />
+            )}
+          </div>
+
+          {/* Date */}
+          <div>
+            <label className="apt-field-label">Date</label>
+            <div className="apt-chip-row">
+              {dateStrip.map(d => (
+                <button
+                  key={d.value}
+                  className={`apt-chip ${date === d.value ? 'selected' : ''}`}
+                  onClick={() => { setDate(d.value); setTime(null); }}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Time */}
+          <div>
+            <label className="apt-field-label">Time</label>
+            {loadingSlots ? (
+              <div className="skeleton-pulse" style={{ height: '2.25rem', width: '100%', borderRadius: '12px' }} />
+            ) : slots.length === 0 ? (
+              <p className="text-small">No slots available this day.</p>
+            ) : (
+              <div className="apt-chip-row">
+                {slots.map(s => (
+                  <button
+                    key={s.slot_time}
+                    className={`apt-chip ${time === s.slot_time ? 'selected' : ''}`}
+                    disabled={!s.is_available}
+                    onClick={() => setTime(s.slot_time)}
+                  >
+                    {formatTimeLabel(s.slot_time)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Services */}
+          <div>
+            <label className="apt-field-label">Services</label>
+            <div className="apt-chip-row">
+              {catalog.map(s => (
+                <button
+                  key={s.id}
+                  className={`apt-chip ${selectedServiceIds.includes(s.id) ? 'selected' : ''}`}
+                  onClick={() => toggleService(s.id)}
+                >
+                  {s.name}{s.duration_minutes ? ` · ${s.duration_minutes}m` : ''}
+                </button>
+              ))}
+            </div>
+            {selectedServices.length > 0 && (
+              <p className="apt-services-total">
+                Total: {totalDuration} min · Est. {fmtMoney(totalPrice)}
+              </p>
+            )}
+          </div>
+
+          {/* Notes */}
+          <div>
+            <label className="apt-field-label" htmlFor="apt-notes">Notes <span style={{ textTransform: 'none', fontWeight: 400 }}>(optional)</span></label>
+            <input
+              id="apt-notes"
+              className="apt-input"
+              placeholder="e.g. prefers ammonia-free color"
+              value={notes}
+              onChange={e => setNotes(e.target.value)}
+              maxLength={200}
+            />
+          </div>
+        </div>
+
+        <div className="apt-sheet-footer">
+          <button className="btn btn-primary" style={{ width: '100%' }} disabled={!canSubmit} onClick={handleSubmit}>
+            {submitting ? <Loader2 size={16} className="auth-spinner" /> : 'Confirm Booking'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
