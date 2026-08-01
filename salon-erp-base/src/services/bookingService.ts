@@ -187,12 +187,31 @@ export async function createStaffBooking(args: {
 
   if (error) throw error;
   const row = Array.isArray(data) ? data[0] : data;
+
+  // create_booking() always returns exactly one row with a non-null out_error_message
+  // on failure (every RETURN QUERY branch in migration 008/003 sets one) — so an
+  // undefined row here means the RPC responded in a shape this client doesn't
+  // recognize, not a normal business rejection. Surface that distinctly instead of
+  // letting the caller's generic fallback mask a real setup problem (e.g. migration
+  // 008 not applied yet, so `authenticated` still has no EXECUTE grant and PostgREST
+  // never reached this function's logic at all).
+  if (!row) {
+    console.error('[createStaffBooking] RPC returned no row', { data });
+    return {
+      appointmentId: null,
+      referenceCode: null,
+      success: false,
+      errorCode: 'MALFORMED_RESPONSE',
+      errorMessage: "Booking creation isn't set up correctly on this branch yet. Contact support with error code MALFORMED_RESPONSE.",
+    };
+  }
+
   return {
-    appointmentId: row?.out_appointment_id ?? null,
-    referenceCode: row?.out_reference_code ?? null,
-    success: Boolean(row?.out_success),
-    errorCode: row?.out_error_code ?? null,
-    errorMessage: row?.out_error_message ?? null,
+    appointmentId: row.out_appointment_id ?? null,
+    referenceCode: row.out_reference_code ?? null,
+    success: Boolean(row.out_success),
+    errorCode: row.out_error_code ?? null,
+    errorMessage: row.out_error_message ?? null,
   };
 }
 

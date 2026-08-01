@@ -154,14 +154,31 @@ export default function CreateBookingSheet({ initialDate, initialTime, onClose, 
       });
 
       if (!result.success) {
-        showToast(result.errorMessage || 'Could not create the booking.', 'error');
+        // SLOT_UNAVAILABLE covers both "someone just booked it" (a real race) and
+        // "the branch's capacity for this time is already full" (max_concurrent_bookings
+        // in Booking Setup > Rules — e.g. set to 1, meaning one customer at a time). The
+        // RPC can't tell those apart from inside the transaction, so we can't either;
+        // re-fetching the slot grid (which the sheet already does whenever `date`
+        // changes) is what actually shows which slots are still open.
+        const hint = result.errorCode === 'SLOT_UNAVAILABLE'
+          ? ' Check your branch’s booking capacity in Booking Setup > Rules if this keeps happening.'
+          : '';
+        showToast((result.errorMessage || `Could not create the booking (${result.errorCode ?? 'unknown reason'}).`) + hint, 'error');
         return;
       }
 
       showToast('Booking created', 'success');
       onCreated();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not create the booking.', 'error');
+      // A thrown error here means the RPC call itself failed (permission denied, network,
+      // etc.) — distinct from result.success===false above, which is create_booking()
+      // rejecting the booking for a real business reason (slot taken, branch closed...).
+      // Surface Postgres/PostgREST's own message: it already says exactly what's wrong
+      // (e.g. "permission denied for function create_booking" if migration 008 hasn't
+      // been applied to this Supabase project yet, so `authenticated` still has no grant).
+      const message = err instanceof Error ? err.message : 'Unknown error';
+      console.error('[CreateBookingSheet] create_booking RPC threw', err);
+      showToast(`Could not create the booking: ${message}`, 'error');
     } finally {
       setSubmitting(false);
     }

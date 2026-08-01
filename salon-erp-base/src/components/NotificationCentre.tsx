@@ -575,9 +575,13 @@ function PastCard({ notif, onDismiss }: { notif: AppNotification; onDismiss?: (i
 
   const isApproval = notif.category === 'APPROVAL_REQUEST';
   const reqType: RequestType = (request?.type ?? 'EDIT') as RequestType;
+  // notif.is_read is FALSE for anything in the pending list (this card is reused there
+  // for general/system notifs) and TRUE for the Past tab. Dimming (nc-read) belongs only
+  // to the latter — a brand-new unread notification should never look like old history.
+  const isUnread = !notif.is_read;
 
   return (
-    <div className="nc-card nc-read">
+    <div className={`nc-card ${isUnread ? 'nc-unread' : 'nc-read'}`}>
       <div className="nc-card-header" onClick={isApproval ? handleExpand : undefined} style={isApproval ? { cursor: 'pointer' } : {}}>
         <div className={`nc-card-icon ${isApproval ? 'nc-icon-past' : ''}`}>
           {isApproval ? <AlertCircle size={14} /> : <Bell size={14} />}
@@ -717,12 +721,12 @@ export default function NotificationCentre({ onClose, onUnreadChange }: Props) {
   useEffect(() => { loadPending(); }, [loadPending]);
   useEffect(() => { if (tab === 'past') loadPast(); }, [tab, loadPast]);
 
-  // Bubble unread count to parent (Dashboard bell badge).
-  // New-booking notifications get their own badge on the Bookings nav tab instead,
-  // so they're excluded here to avoid double-counting the same event.
+  // Bubble unread count to parent (Dashboard bell badge). Every item in `pending` is
+  // unread by construction (buildQuery(false)), so this is just its length — no
+  // per-category exclusion. See Dashboard.tsx for why "New Appointment Booked" is no
+  // longer carved out here.
   useEffect(() => {
-    const bellCount = pending.filter(n => n.action_data?.tab !== 'appointments').length;
-    onUnreadChange?.(bellCount);
+    onUnreadChange?.(pending.length);
   }, [pending, onUnreadChange]);
 
   // Real-time: new notifications land instantly

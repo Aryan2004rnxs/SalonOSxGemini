@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Hexagon, Scissors, Users, IndianRupee, ChevronRight, Settings, Plus, Building2, User, BarChart2, Bell, Sparkles, MessageCircle, Calendar } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import StaffPage from './StaffPage';
 import FinancePage from './FinancePage';
 import SettingsPage from './SettingsPage';
@@ -64,6 +65,7 @@ export default function Dashboard() {
   const [nameInput, setNameInput] = useState('');
   const [nameSaving, setNameSaving] = useState(false);
   const { user, workspace } = useAuth();
+  const { showToast } = useToast();
 
   const isOwnerOrManager = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
   const [displayName, setDisplayName] = useState('there');
@@ -100,30 +102,35 @@ export default function Dashboard() {
 
   const handleUnreadChange = useCallback((count: number) => setUnreadCount(count), []);
 
-  // Bootstrap unread count on mount (excludes new-booking notifications, which get
-  // their own badge on the Bookings nav tab below, to avoid double-counting).
+  // Bootstrap unread count on mount. Every unread notification counts here, including
+  // "New Appointment Booked" — it used to be excluded on the theory that the Bookings
+  // nav badge already covers it, but that badge counts remaining SCHEDULED appointments
+  // today, not "you have an unread alert". They're different questions; a new booking
+  // deserves the bell regardless of what the Bookings tab's own count is doing.
   useEffect(() => {
     if (!user) return;
     supabase
       .from('app_notifications')
-      .select('id, action_data')
+      .select('id', { count: 'exact', head: true })
       .eq('user_id', user.id)
       .eq('is_read', false)
-      .then(({ data }) => {
-        const count = (data ?? []).filter((n: any) => n.action_data?.tab !== 'appointments').length;
-        setUnreadCount(count);
-      });
+      .then(({ count }) => setUnreadCount(count ?? 0));
   }, [user]);
 
-  // Real-time badge increment
+  // Real-time badge increment + an actual toast. The badge alone is easy to miss —
+  // it's a passive dot in the header, not something that grabs attention the moment a
+  // new booking lands. The toast is the "this needs a look" signal; the badge is just
+  // the running count for whenever you next glance at the bell.
   useEffect(() => {
     if (!user) return;
     const unsub = subscribeToNotifications(user.id, (notif: any) => {
-      if (notif?.action_data?.tab === 'appointments') return;
       setUnreadCount(c => c + 1);
+      if (!showNotifications) {
+        showToast(notif?.title || 'New notification', 'info');
+      }
     }, 'badge');
     return unsub;
-  }, [user]);
+  }, [user, showNotifications, showToast]);
 
   // ─── Booking badge (Bookings nav tab) ─────────────────────────────
   // Deliberately "scheduled appointments still ahead of me today", not "all future

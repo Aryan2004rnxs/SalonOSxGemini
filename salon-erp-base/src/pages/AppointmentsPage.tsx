@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Calendar, ChevronLeft, ChevronRight, Search, Plus } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -61,6 +62,11 @@ export default function AppointmentsPage() {
   const [selected, setSelected] = useState<Appointment | null>(null);
 
   const isToday = date === todayIso();
+  const slotRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  function scrollToSlot(time: string) {
+    slotRefs.current.get(time)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
 
   const load = useCallback(async () => {
     if (!workspace?.branchId) return;
@@ -137,6 +143,32 @@ export default function AppointmentsPage() {
   const scheduledToday = appointments.filter(a => a.status === 'SCHEDULED').length;
   const openSlots = slotGrid.filter(g => g.booked_count < g.capacity).length;
 
+  // Jump list: every scheduled booking on this day, in order — the actual fix for
+  // "I have a 5pm booking and can't tell without scrolling the whole day." Independent
+  // of the timeline's own scroll position, so it's always a reliable way in.
+  const jumpList = useMemo(
+    () => filteredAppointments
+      .filter(a => a.status === 'SCHEDULED')
+      .slice()
+      .sort((a, b) => a.start_time.localeCompare(b.start_time)),
+    [filteredAppointments]
+  );
+
+  // Land on what actually matters instead of the top of the day: today scrolls to the
+  // next upcoming (or currently happening) booking; another day scrolls to its first
+  // booking. Falls back to doing nothing when the day has none.
+  useEffect(() => {
+    if (loading || timeline.length === 0) return;
+    const target = isToday
+      ? timeline.find(s => s.appointments.length > 0 && s.time >= nowLabel) ?? timeline.find(s => s.appointments.length > 0)
+      : timeline.find(s => s.appointments.length > 0);
+    if (target) {
+      // Let the DOM paint the freshly-loaded list before measuring scroll position.
+      requestAnimationFrame(() => scrollToSlot(target.time));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-run when the day's data actually changes, not on every nowLabel tick
+  }, [loading, date]);
+
   return (
     <div className="apt">
       <div className="apt-header">
@@ -166,6 +198,17 @@ export default function AppointmentsPage() {
         ))}
       </div>
 
+      {jumpList.length > 0 && (
+        <div className="apt-jump-row">
+          {jumpList.map(app => (
+            <button key={app.id} className="apt-jump-chip" onClick={() => scrollToSlot(app.start_time)}>
+              <span className="apt-jump-time">{formatTimeLabel(app.start_time)}</span>
+              <span className="apt-jump-name">{app.customer_name || 'Walk-in'}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {loading ? (
         <div className="skeleton-pulse" style={{ height: '200px', width: '100%', borderRadius: '12px' }} />
       ) : timeline.length === 0 ? (
@@ -181,7 +224,7 @@ export default function AppointmentsPage() {
               (timeline[i - 1]?.time ?? '00:00:00') <= nowLabel;
             const isEmpty = slot.appointments.length === 0;
             return (
-              <div key={slot.time}>
+              <div key={slot.time} ref={el => { if (el) slotRefs.current.set(slot.time, el); else slotRefs.current.delete(slot.time); }}>
                 {showNowLine && (
                   <div className="apt-now-line"><span className="apt-now-label">now · {formatTimeLabel(nowLabel)}</span></div>
                 )}
@@ -232,9 +275,12 @@ export default function AppointmentsPage() {
         </div>
       )}
 
-      <button className="btn btn-primary apt-fab" onClick={() => setCreating({ time: null })}>
-        <Plus size={16} /> New Booking
-      </button>
+      {createPortal(
+        <button className="btn btn-primary apt-fab" onClick={() => setCreating({ time: null })}>
+          <Plus size={16} /> New Booking
+        </button>,
+        document.body
+      )}
 
       {creating && (
         <CreateBookingSheet

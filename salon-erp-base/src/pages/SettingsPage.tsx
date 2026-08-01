@@ -1,1431 +1,269 @@
-import { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, useEffect, useCallback } from 'react';
 import {
-  LogOut, Building2, MapPin, Plus, Ticket, ChevronRight, Loader2,
-  X, RefreshCw, Sun, Moon, ArrowRight, CheckCircle2,
-  Sliders, Edit, User, Lock, Store, CalendarDays, Globe
+  Scissors, IndianRupee, Globe, MessageCircle, Users, Ticket, MapPin,
+  Store, Moon, Sun, LogOut, ChevronRight, LifeBuoy,
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { getWhatsAppSettings, updateWhatsAppSettings, getWhatsAppPermissions, type WhatsAppSettings, type WhatsAppPermissions } from '../services/whatsappService';
 import BookingSetupPage from './BookingSetupPage';
+import { Group, Row, Pill, Switch } from './settings/primitives';
+import { useSettingsSummary } from './settings/useSettingsSummary';
+import ServicesScreen from './settings/ServicesScreen';
+import BillingStyleScreen from './settings/BillingStyleScreen';
+import WhatsAppScreen from './settings/WhatsAppScreen';
+import BranchesScreen from './settings/BranchesScreen';
+import ProfileScreen from './settings/ProfileScreen';
+import SalonScreen from './settings/SalonScreen';
+import InvitesScreen from './settings/InvitesScreen';
+import JoinSalonScreen from './settings/JoinSalonScreen';
+import { SUPPORT_URL } from './settings/support';
+import './settings.css';
 import './auth/auth.css';
 
-interface Branch {
-  id: string;
-  name: string;
-  is_active: boolean;
-}
+/**
+ * Settings hub.
+ *
+ * Structured after the settings screen every Indian smartphone user already knows —
+ * WhatsApp: an identity block, then a flat list of destinations, then configuration one
+ * level deeper. The previous version put six expanded cards, four inline toggles, a
+ * segmented control and two nested modals on one screen, which meant you had to study it
+ * before you could use it.
+ *
+ * Two rules hold this together:
+ *   1. A hub row is a destination, not a control — except theme and sign out, which are
+ *      genuinely one tap and belong where you can reach them without hunting.
+ *   2. A row shows its live value, never a description. Explanations live once at the top
+ *      of the screen they belong to.
+ *
+ * Every screen below is the same feature, same table, same RLS path as before. Nothing
+ * about what this page can do changed — only how much of it you have to look at.
+ */
 
-interface CatalogItem {
-  id: string;
-  name: string;
-  default_price: number;
-  duration_minutes: number;
-  is_active: boolean;
-}
+type Screen =
+  | 'hub'
+  | 'profile'
+  | 'salon'
+  | 'services'
+  | 'billing-style'
+  | 'booking'
+  | 'whatsapp'
+  | 'invites'
+  | 'join'
+  | 'branches';
 
 interface SettingsPageProps {
   setActiveTab?: (tab: string) => void;
 }
 
 export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
-  const { workspace, user, signOut, selectWorkspace, refreshSession } = useAuth();
+  const { workspace, user, signOut } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [branches, setBranches] = useState<Branch[]>([]);
+  const [screen, setScreen] = useState<Screen>('hub');
 
-  // Setup panel states
-  const [workflowModeState, setWorkflowModeState] = useState<'BILLING_FIRST' | 'CUSTOMER_FIRST'>('BILLING_FIRST');
+  const isOwner = workspace?.role === 'OWNER';
+  const isOwnerOrManager = isOwner || workspace?.role === 'MANAGER';
 
-  // Manage Service list states
-  const [showServiceListModal, setShowServiceListModal] = useState(false);
-  const [branchServices, setBranchServices] = useState<CatalogItem[]>([]);
-  const [loadingServices, setLoadingServices] = useState(false);
+  // Only fetched while the hub is on screen. Returning to the hub re-runs it, so a count
+  // changed on a detail screen is fresh without any explicit invalidation here.
+  const { summary, setSummary } = useSettingsSummary(screen === 'hub');
 
-  // Add / Edit Service states
-  const [showAddEditServiceModal, setShowAddEditServiceModal] = useState(false);
-  const [editingService, setEditingService] = useState<CatalogItem | null>(null);
-  const [serviceNameInput, setServiceNameInput] = useState('');
-  const [servicePriceInput, setServicePriceInput] = useState('');
-  const [serviceDurationInput, setServiceDurationInput] = useState('');
-  const [serviceError, setServiceError] = useState('');
-  const [serviceLoading, setServiceLoading] = useState(false);
+  const back = useCallback(() => setScreen('hub'), []);
 
-  // Add branch modal
-  const [showAddBranch, setShowAddBranch] = useState(false);
-  const [newBranchName, setNewBranchName] = useState('');
-  const [addBranchLoading, setAddBranchLoading] = useState(false);
-  const [addBranchError, setAddBranchError] = useState('');
-
-  // Create org modal
-  const [showCreateOrg, setShowCreateOrg] = useState(false);
-  const [newOrgName, setNewOrgName] = useState('');
-  const [newOrgBranch, setNewOrgBranch] = useState('Main Branch');
-  const [createOrgLoading, setCreateOrgLoading] = useState(false);
-  const [createOrgError, setCreateOrgError] = useState('');
-
-  // View invites modal
-  const [showMyCode, setShowMyCode] = useState(false);
-  const [myInvites, setMyInvites] = useState<{ code: string; full_name: string; role: string; expires_at: string }[]>([]);
-  const [loadingInvites, setLoadingInvites] = useState(false);
-
-
-
-  // Join invite modal
-  const [showJoinInvite, setShowJoinInvite] = useState(false);
-  const [joinCode, setJoinCode] = useState('');
-  const [joinLoading, setJoinLoading] = useState(false);
-  const [joinError, setJoinError] = useState('');
-  const [joinSuccess, setJoinSuccess] = useState(false);
-
-  // Workspace switcher
-  const [showSwitcher, setShowSwitcher] = useState(false);
-  const [allMemberships, setAllMemberships] = useState<{ org_id: string; org_name: string; role: string }[]>([]);
-  const [switchLoading, setSwitchLoading] = useState<string | null>(null);
-
-  // Profile modal
-  const [showProfile, setShowProfile] = useState(false);
-  const [profileName, setProfileName] = useState('');
-  const [profileEmail, setProfileEmail] = useState('');
-  const [profileLoading, setProfileLoading] = useState(false);
-  const [profileError, setProfileError] = useState('');
-  const [profileSuccess, setProfileSuccess] = useState('');
-
-  // Salon details modal (Owner only)
-  const [showSalonDetails, setShowSalonDetails] = useState(false);
-  const [showBookingSetup, setShowBookingSetup] = useState(false);
-  const [salonName, setSalonName] = useState('');
-
-  // WhatsApp Settings state
-  const [showWASetup, setShowWASetup] = useState(false);
-  const [waSettings, setWaSettings] = useState<WhatsAppSettings | null>(null);
-  const [waPerms, setWaPerms] = useState<WhatsAppPermissions | null>(null);
-  const [waLoading, setWaLoading] = useState(false);
-  
-  const isOwnerOrManager = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
-
+  // Hub and detail screens swap inside the same scroll container (.main-content), which
+  // keeps its scrollTop across the swap — tap a row from the bottom of a long hub and the
+  // detail screen would open already scrolled past its own header.
   useEffect(() => {
-    if (workspace) {
-      setWorkflowModeState(workspace.workflowMode);
-    }
-  }, [workspace]);
+    document.querySelector('.main-content')?.scrollTo({ top: 0 });
+  }, [screen]);
 
-  // Fetch WhatsApp Settings when opening the section
-  useEffect(() => {
-    async function loadWASetup() {
-      if (showWASetup && workspace?.branchId) {
-        setWaLoading(true);
-        const perms = await getWhatsAppPermissions(workspace.branchId);
-        const settings = await getWhatsAppSettings(workspace.branchId);
-        setWaPerms(perms);
-        setWaSettings(settings);
-        setWaLoading(false);
-      }
-    }
-    loadWASetup();
-  }, [showWASetup, workspace?.branchId]);
+  const handleServiceCount = useCallback(
+    (activeServices: number) => setSummary((prev) => ({ ...prev, activeServices })),
+    [setSummary]
+  );
 
-  async function handleToggleWASetting(field: keyof WhatsAppSettings, value: boolean) {
-    if (!workspace?.branchId || !waSettings) return;
-    const newSettings = { ...waSettings, [field]: value };
-    setWaSettings(newSettings); // Optimistic UI
-    try {
-      await updateWhatsAppSettings(workspace.branchId, { [field]: value });
-    } catch (e) {
-      alert('Failed to update setting');
-      setWaSettings(waSettings); // Revert
-    }
+  switch (screen) {
+    case 'profile':
+      return <ProfileScreen onBack={back} />;
+    case 'salon':
+      return <SalonScreen onBack={back} />;
+    case 'services':
+      return <ServicesScreen onBack={back} onCountChange={handleServiceCount} />;
+    case 'billing-style':
+      return <BillingStyleScreen onBack={back} />;
+    case 'booking':
+      return <BookingSetupPage onBack={back} />;
+    case 'whatsapp':
+      return <WhatsAppScreen onBack={back} />;
+    case 'invites':
+      return <InvitesScreen onBack={back} />;
+    case 'join':
+      return <JoinSalonScreen onBack={back} />;
+    case 'branches':
+      return <BranchesScreen onBack={back} />;
   }
 
-  async function handleUpdateWorkflow(mode: 'BILLING_FIRST' | 'CUSTOMER_FIRST') {
-    if (!workspace?.branchId || !workspace?.orgId) return;
-    setWorkflowModeState(mode);
-    try {
-      const { error: updateError } = await supabase
-        .from('branches')
-        .update({ workflow_mode: mode })
-        .eq('id', workspace.branchId);
-
-      if (updateError) throw updateError;
-
-      const { error: rpcErr } = await supabase.rpc('set_user_context', {
-        target_org_id: workspace.orgId,
-        target_branch_id: workspace.branchId
-      });
-      if (rpcErr) throw rpcErr;
-      await refreshSession();
-    } catch (err) {
-      console.error('Failed to update workflow mode:', err);
-    }
-  }
-
-  async function fetchBranchServices() {
-    if (!workspace?.orgId) return;
-    setLoadingServices(true);
-    try {
-      let query = supabase
-        .from('catalog_items')
-        .select('id, name, default_price, duration_minutes, is_active')
-        .eq('org_id', workspace.orgId)
-        .eq('type', 'SERVICE')
-        .order('name');
-
-      if (workspace.branchId) {
-        query = query.or(`branch_id.eq.${workspace.branchId},branch_id.is.null`);
-      }
-
-      const { data, error } = await query;
-      if (error) throw error;
-      setBranchServices((data as any[]) ?? []);
-    } catch (err) {
-      console.error('Failed to fetch services:', err);
-    } finally {
-      setLoadingServices(false);
-    }
-  }
-
-  async function handleToggleServiceActive(serviceId: string, currentActiveStatus: boolean) {
-    try {
-      const { error } = await supabase
-        .from('catalog_items')
-        .update({ is_active: !currentActiveStatus })
-        .eq('id', serviceId);
-      if (error) throw error;
-      setBranchServices(prev => prev.map(s => s.id === serviceId ? { ...s, is_active: !currentActiveStatus } : s));
-    } catch (err) {
-      console.error('Failed to toggle service active state:', err);
-    }
-  }
-
-  async function handleSaveService(e: React.FormEvent) {
-    e.preventDefault();
-    const name = serviceNameInput.trim();
-    const price = parseFloat(servicePriceInput);
-    const duration = parseInt(serviceDurationInput, 10);
-
-    if (!name) { setServiceError('Service name is required'); return; }
-    if (isNaN(price) || price < 0) { setServiceError('Please enter a valid price'); return; }
-    if (isNaN(duration) || duration <= 0) { setServiceError('Please enter a valid duration'); return; }
-
-    setServiceLoading(true);
-    setServiceError('');
-
-    try {
-      if (editingService) {
-        const { error } = await supabase
-          .from('catalog_items')
-          .update({ name, default_price: price, duration_minutes: duration })
-          .eq('id', editingService.id);
-        if (error) throw error;
-      } else {
-        const { error } = await supabase
-          .from('catalog_items')
-          .insert({
-            org_id: workspace!.orgId,
-            branch_id: workspace!.branchId || null,
-            name,
-            default_price: price,
-            duration_minutes: duration,
-            type: 'SERVICE',
-            is_active: true
-          });
-        if (error) throw error;
-      }
-      setShowAddEditServiceModal(false);
-      setEditingService(null);
-      setServiceNameInput('');
-      setServicePriceInput('');
-      setServiceDurationInput('');
-      fetchBranchServices();
-    } catch (err: any) {
-      setServiceError(err.message || 'An error occurred while saving the service.');
-    } finally {
-      setServiceLoading(false);
-    }
-  }
-
-  function handleOpenAddService() {
-    setEditingService(null);
-    setServiceNameInput('');
-    setServicePriceInput('');
-    setServiceDurationInput('');
-    setServiceError('');
-    setShowAddEditServiceModal(true);
-  }
-
-  function handleOpenEditService(service: CatalogItem) {
-    setEditingService(service);
-    setServiceNameInput(service.name);
-    setServicePriceInput(service.default_price.toString());
-    setServiceDurationInput(service.duration_minutes ? service.duration_minutes.toString() : '');
-    setServiceError('');
-    setShowAddEditServiceModal(true);
-  }
-
-  // ─── MANAGE SERVICE LIST MODAL ────────────────────────────────
-  const renderServiceListModal = () => {
-    if (!showServiceListModal) return null;
-
-    return createPortal(
-      <div className="modal-overlay animate-fade-in" onClick={e => { if (e.target === e.currentTarget) setShowServiceListModal(false); }} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 900 }}>
-        <div className="modal-content animate-slide-up glass-panel" style={{ width: '95%', maxWidth: '520px', padding: '1.5rem', maxHeight: '85dvh', overflowY: 'auto', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent-secondary)' }}>
-              <Sliders size={20} />
-              <h3 className="h3" style={{ margin: 0, fontWeight: 700 }}>Manage Services</h3>
-            </div>
-            <button className="modal-close" onClick={() => setShowServiceListModal(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--text-tertiary)' }}><X size={20} /></button>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
-              Active services will appear on the Walk-in menu.
-            </span>
-            <button
-              onClick={handleOpenAddService}
-              className="btn btn-secondary btn-sm"
-              style={{ padding: '0.375rem 0.75rem', borderRadius: 'var(--radius-full)', display: 'flex', alignItems: 'center', gap: '4px', background: 'var(--accent-secondary-light)', color: 'var(--accent-secondary)', border: '1px solid rgba(155, 133, 102, 0.2)' }}
-            >
-              <Plus size={14} /> Add Service
-            </button>
-          </div>
-
-          <div style={{ flex: 1, overflowY: 'auto', maxHeight: '50dvh', display: 'flex', flexDirection: 'column', gap: '0.5rem', paddingRight: '0.25rem' }}>
-            {loadingServices ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                <div className="skeleton-pulse skeleton-text" style={{ height: '48px' }} />
-                <div className="skeleton-pulse skeleton-text" style={{ height: '48px' }} />
-              </div>
-            ) : branchServices.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '2rem 0', color: 'var(--text-tertiary)', fontStyle: 'italic', fontSize: '0.875rem' }}>
-                No services added for this branch yet.
-              </div>
-            ) : (
-              branchServices.map(service => (
-                <div
-                  key={service.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '0.75rem 1rem',
-                    borderRadius: 'var(--radius-md)',
-                    background: 'var(--bg-tertiary)',
-                    border: '1px solid var(--border-color)',
-                    transition: 'all 0.2s',
-                    opacity: service.is_active ? 1 : 0.6
-                  }}
-                >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                    <span style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)' }}>{service.name}</span>
-                    <span style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--accent-primary)' }}>₹{service.default_price}</span>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    {/* Active Inactive toggle slider */}
-                    <label className="switch" style={{ position: 'relative', display: 'inline-block', width: '34px', height: '20px' }}>
-                      <input
-                        type="checkbox"
-                        checked={service.is_active}
-                        onChange={() => handleToggleServiceActive(service.id, service.is_active)}
-                        style={{ opacity: 0, width: 0, height: 0 }}
-                      />
-                      <span className="slider" style={{
-                        position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
-                        backgroundColor: service.is_active ? 'var(--accent-secondary)' : 'var(--bg-primary)',
-                        border: '1px solid var(--border-color)',
-                        borderRadius: '20px', transition: '0.3s'
-                      }}>
-                        <span style={{
-                          position: 'absolute', content: '""', height: '14px', width: '14px', left: '2px', bottom: '2px',
-                          backgroundColor: 'white', borderRadius: '50%', transition: '0.3s',
-                          transform: service.is_active ? 'translateX(14px)' : 'none'
-                        }} />
-                      </span>
-                    </label>
-
-                    {/* Edit button */}
-                    <button
-                      onClick={() => handleOpenEditService(service)}
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: 'var(--text-secondary)',
-                        cursor: 'pointer',
-                        padding: '0.25rem',
-                        display: 'flex',
-                        alignItems: 'center'
-                      }}
-                    >
-                      <Edit size={16} />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => setShowServiceListModal(false)}
-            style={{ width: '100%', padding: '0.75rem', borderRadius: 'var(--radius-md)', justifyContent: 'center' }}
-          >
-            Close
-          </button>
-        </div>
-      </div>,
-      document.body
-    );
-  };
-
-  // ─── ADD/EDIT SERVICE FORM MODAL ──────────────────────────────
-  const renderAddEditServiceModal = () => {
-    if (!showAddEditServiceModal) return null;
-
-    return createPortal(
-      <div className="modal-overlay animate-fade-in" onClick={e => { if (e.target === e.currentTarget) setShowAddEditServiceModal(false); }} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-        <div className="modal-content animate-slide-up glass-panel" style={{ width: '90%', maxWidth: '400px', padding: '1.5rem', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-          
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
-            <h3 className="h3" style={{ margin: 0, fontWeight: 700 }}>
-              {editingService ? 'Edit Service' : 'Add New Service'}
-            </h3>
-            <button className="modal-close" onClick={() => setShowAddEditServiceModal(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--text-tertiary)' }}><X size={20} /></button>
-          </div>
-
-          <form onSubmit={handleSaveService} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }} noValidate>
-            {serviceError && <div className="auth-error"><span>{serviceError}</span></div>}
-
-            <div className="auth-field" style={{ margin: 0 }}>
-              <label className="auth-label">Service Name</label>
-              <input
-                type="text"
-                placeholder="e.g. Haircut & Blowdry"
-                className="auth-input"
-                value={serviceNameInput}
-                onChange={e => { setServiceNameInput(e.target.value); setServiceError(''); }}
-                autoFocus
-                disabled={serviceLoading}
-                maxLength={100}
-              />
-            </div>
-
-            <div className="auth-field" style={{ margin: 0 }}>
-              <label className="auth-label">Default Price (₹)</label>
-              <input
-                type="number"
-                placeholder="e.g. 500"
-                className="auth-input"
-                value={servicePriceInput}
-                onChange={e => { setServicePriceInput(e.target.value); setServiceError(''); }}
-                disabled={serviceLoading}
-                min="0"
-                step="0.01"
-              />
-            </div>
-
-            <div className="auth-field" style={{ margin: 0 }}>
-              <label className="auth-label">Duration (minutes)</label>
-              <input
-                type="number"
-                placeholder="e.g. 30"
-                className="auth-input"
-                value={serviceDurationInput}
-                onChange={e => { setServiceDurationInput(e.target.value); setServiceError(''); }}
-                disabled={serviceLoading}
-                min="1"
-                step="5"
-              />
-            </div>
-
-            <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setShowAddEditServiceModal(false)}
-                disabled={serviceLoading}
-                style={{ flex: 1, padding: '0.75rem', borderRadius: 'var(--radius-md)', justifyContent: 'center' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={serviceLoading || !serviceNameInput.trim() || !serviceDurationInput.trim()}
-                style={{ flex: 1, padding: '0.75rem', borderRadius: 'var(--radius-md)', justifyContent: 'center' }}
-              >
-                {serviceLoading ? <Loader2 size={16} className="auth-spinner" /> : 'Save Service'}
-              </button>
-            </div>
-          </form>
-
-        </div>
-      </div>,
-      document.body
-    );
-  };
-
-  useEffect(() => {
-    if (workspace?.orgId) {
-      fetchBranches();
-    }
-  }, [workspace?.orgId]);
-
-  async function fetchBranches() {
-    if (!workspace?.orgId || !user?.id) return;
-
-    if (workspace.role === 'OWNER') {
-      // Owners can see and switch to all active branches
-      const { data } = await supabase
-        .from('branches')
-        .select('id, name, is_active')
-        .eq('org_id', workspace.orgId)
-        .eq('is_active', true)
-        .order('created_at');
-      setBranches(data ?? []);
-    } else {
-      // Managers, Staff, and Apprentices can only see branches they are assigned to
-      const { data: assignments } = await supabase
-        .from('staff_branch_assignments')
-        .select('branch_id')
-        .eq('user_id', user.id);
-
-      const assignedBranchIds = (assignments ?? []).map(a => a.branch_id);
-
-      if (assignedBranchIds.length === 0) {
-        setBranches([]);
-        return;
-      }
-
-      const { data } = await supabase
-        .from('branches')
-        .select('id, name, is_active')
-        .eq('org_id', workspace.orgId)
-        .eq('is_active', true)
-        .in('id', assignedBranchIds)
-        .order('created_at');
-      setBranches(data ?? []);
-    }
-  }
-
-  async function handleAddBranch(e: React.FormEvent) {
-    e.preventDefault();
-    const name = newBranchName.trim();
-    if (!name) { setAddBranchError('Branch name is required'); return; }
-    if (name.length < 2 || name.length > 100) { setAddBranchError('Name must be 2-100 characters'); return; }
-
-    setAddBranchLoading(true);
-    setAddBranchError('');
-
-    const { error } = await supabase
-      .from('branches')
-      .insert({ org_id: workspace!.orgId, name, is_active: true });
-
-    setAddBranchLoading(false);
-    if (error) { setAddBranchError(error.message); return; }
-
-    setShowAddBranch(false);
-    setNewBranchName('');
-    fetchBranches();
-  }
-
-  async function handleCreateOrg(e: React.FormEvent) {
-    e.preventDefault();
-    const name = newOrgName.trim();
-    if (!name) { setCreateOrgError('Salon name is required'); return; }
-    if (name.length < 2 || name.length > 100) { setCreateOrgError('Name must be 2-100 characters'); return; }
-
-    setCreateOrgLoading(true);
-    setCreateOrgError('');
-
-    const { error } = await supabase.rpc('create_new_salon', {
-      salon_name: name,
-      branch_name: newOrgBranch.trim() || 'Main Branch',
-      p_salon_type: 'UNISEX',
-    });
-
-    if (error) {
-      setCreateOrgError(error.message);
-      setCreateOrgLoading(false);
-      return;
-    }
-
-    // Refresh to pick up the new JWT claims (create_new_salon stamps them)
-    await refreshSession();
-    setCreateOrgLoading(false);
-    setShowCreateOrg(false);
-    setNewOrgName('');
-    setNewOrgBranch('Main Branch');
-  }
-
-  async function handleSwitchBranch(branchId: string) {
-    if (!workspace?.orgId) return;
-    setSwitchLoading(branchId);
-    await selectWorkspace(workspace.orgId, branchId);
-    setSwitchLoading(null);
-  }
-
-  async function handleJoinInvite(e: React.FormEvent) {
-    e.preventDefault();
-    const code = joinCode.trim().toUpperCase();
-    if (!code) { setJoinError('Please enter an invite code'); return; }
-
-    setJoinLoading(true);
-    setJoinError('');
-
-    const { data, error } = await supabase.rpc('verify_and_accept_invite', {
-      p_invite_code: code,
-    });
-
-    if (error) {
-      setJoinError(error.message);
-      setJoinLoading(false);
-      return;
-    }
-
-    setJoinSuccess(true);
-    setJoinLoading(false);
-
-    // Switch to the newly joined workspace
-    const orgId = (data as any)?.org_id;
-    if (orgId) {
-      await selectWorkspace(orgId);
-    } else {
-      await refreshSession();
-    }
-  }
-
-  function resetJoinInvite() {
-    setShowJoinInvite(false);
-    setJoinCode('');
-    setJoinError('');
-    setJoinSuccess(false);
-  }
-
-  async function handleLoadMyInvites() {
-    setShowMyCode(true);
-    setLoadingInvites(true);
-    const { data } = await supabase
-      .from('pending_staff_invites')
-      .select('full_name, role, expires_at')
-      .eq('org_id', workspace!.orgId)
-      .eq('is_used', false)
-      .gt('expires_at', new Date().toISOString())
-      .order('expires_at', { ascending: false })
-      .limit(10);
-    setMyInvites(data?.map(d => ({ code: '', full_name: d.full_name, role: d.role, expires_at: d.expires_at })) ?? []);
-    setLoadingInvites(false);
-  }
-
-
-
-  async function handleLoadWorkspaces() {
-    setShowSwitcher(true);
-    const { data } = await supabase
-      .from('memberships')
-      .select('org_id, role, organizations(name)')
-      .eq('user_id', user!.id)
-      .eq('is_active', true);
-
-    setAllMemberships((data ?? []).map((m: any) => ({
-      org_id: m.org_id,
-      org_name: m.organizations?.name ?? 'Unknown',
-      role: m.role,
-    })));
-  }
-
-  async function handleSwitchOrg(orgId: string) {
-    setSwitchLoading(orgId);
-    await selectWorkspace(orgId);
-    setSwitchLoading(null);
-    setShowSwitcher(false);
-  }
-
-  async function handleOpenProfile() {
-    setShowProfile(true);
-    setProfileError('');
-    setProfileSuccess('');
-    setProfileLoading(true);
-    const { data } = await supabase
-      .from('users')
-      .select('full_name, email, phone_number')
-      .eq('id', user!.id)
-      .single();
-    if (data) {
-      setProfileName(data.full_name || '');
-      setProfileEmail(data.email || '');
-    }
-    setProfileLoading(false);
-  }
-
-  async function handleSaveProfile(e: React.FormEvent) {
-    e.preventDefault();
-    const name = profileName.trim();
-    if (!name || name.length < 2) { setProfileError('Name must be at least 2 characters'); return; }
-
-    setProfileLoading(true);
-    setProfileError('');
-    setProfileSuccess('');
-
-    const updates: Record<string, string> = { full_name: name };
-    const emailVal = profileEmail.trim();
-    if (emailVal && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
-      setProfileError('Please enter a valid email address');
-      setProfileLoading(false);
-      return;
-    }
-    if (emailVal) updates.email = emailVal;
-
-    const { error } = await supabase
-      .from('users')
-      .update(updates)
-      .eq('id', user!.id);
-
-    setProfileLoading(false);
-    if (error) { setProfileError(error.message); return; }
-    setProfileSuccess('Profile updated');
-    setTimeout(() => {
-      setShowProfile(false);
-      setProfileSuccess('');
-    }, 1000);
-  }
-
-  function handleOpenSalonDetails() {
-    setShowSalonDetails(true);
-    setSalonName(workspace?.orgName || '');
-  }
-
-  if (showBookingSetup) {
-    return <BookingSetupPage onBack={() => setShowBookingSetup(false)} />;
-  }
+  const userName = (user?.user_metadata?.full_name as string | undefined) ?? '';
+  const initial = (workspace?.orgName || userName || 'S').charAt(0).toUpperCase();
 
   return (
-    <div className="page-container animate-fade-in" style={{ paddingBottom: '5rem' }}>
-      
-      {/* 1. SALON & USER HEADER CARD */}
-      <div className="settings-hub-card animate-slide-up" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.875rem' }}>
-            <div style={{
-              width: '48px', height: '48px', borderRadius: 'var(--radius-md)',
-              background: 'linear-gradient(135deg, var(--accent-primary), var(--accent-secondary))',
-              color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: '1.25rem'
-            }}>
-              {(workspace?.orgName || 'S').charAt(0).toUpperCase()}
-            </div>
-            <div>
-              <h2 className="h2" style={{ margin: 0, fontSize: '1.125rem', fontWeight: 700 }}>
-                {workspace?.orgName ?? 'My Salon'}
-              </h2>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
-                <MapPin size={12} className="text-tertiary" />
-                <span style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-                  {workspace?.branchName ?? 'Main Branch'}
-                </span>
-                <span className="settings-badge settings-badge-gold" style={{ marginLeft: '4px' }}>
-                  {workspace?.role ?? 'STAFF'}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
+    <div className="set animate-fade-in">
+      {/* Identity — who you are and where you're working, the way WhatsApp opens with
+          your own card. Tapping it goes to your profile, matching that expectation.
 
-        <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem', paddingTop: '0.875rem', borderTop: '1px solid var(--border-color)' }}>
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={handleOpenProfile}
-            style={{ flex: 1, justifyContent: 'center', borderRadius: 'var(--radius-md)' }}
-          >
-            <User size={14} /> My Profile
-          </button>
+          The heading wraps the button rather than sitting inside it: a heading nested in a
+          button is invalid HTML, and this way the salon name is both the page's h2 and the
+          button's accessible name. */}
+      <h2 className="set-identity-heading">
+        <button type="button" className="set-identity" onClick={() => setScreen('profile')}>
+          <span className="set-avatar">{initial}</span>
+          <span className="set-identity-text">
+            <span className="set-identity-name">{workspace?.orgName ?? 'My salon'}</span>
+            <span className="set-identity-sub">
+              <MapPin size={12} style={{ flexShrink: 0 }} />
+              <span className="set-identity-branch">{workspace?.branchName || 'Main branch'}</span>
+              <span className="set-pill set-pill-role">{workspace?.role ?? 'STAFF'}</span>
+            </span>
+          </span>
+          <ChevronRight size={18} className="set-row-chevron" />
+        </button>
+      </h2>
 
-          {workspace?.role === 'OWNER' && (
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={handleOpenSalonDetails}
-              style={{ flex: 1, justifyContent: 'center', borderRadius: 'var(--radius-md)' }}
-            >
-              <Store size={14} /> Salon Details
-            </button>
+      {/* ── Your counter ──
+          The things a salon owner touches often, in the order a day touches them:
+          the price list, then how the till behaves.
+
+          Services is deliberately open to every role, matching the previous screen — the
+          catalog_items RLS policy has no role predicate, so a stylist could always read
+          and edit the rate card here. Narrowing it would be a separate decision, not a
+          side effect of a redesign. */}
+      <Group label="Your counter">
+        <Row
+          icon={<Scissors size={19} />}
+          label="Services & prices"
+          value={summary.activeServices !== undefined ? String(summary.activeServices) : undefined}
+          onClick={() => setScreen('services')}
+        />
+        {isOwner && (
+          <Row
+            icon={<IndianRupee size={19} />}
+            label="How billing works"
+            value={
+              workspace?.workflowMode === 'CUSTOMER_FIRST' ? 'Check in first' : 'Straight to the bill'
+            }
+            onClick={() => setScreen('billing-style')}
+          />
+        )}
+      </Group>
+
+      {/* ── Customers ──
+          Both rows are outward-facing: what customers see, and what reaches their phone.
+          Grouping them by who they affect is truer than grouping them by which table they
+          write to. */}
+      {isOwnerOrManager && (
+        <Group label="Customers">
+          <Row
+            icon={<Globe size={19} />}
+            label="Online booking page"
+            value={
+              summary.bookingPublished === undefined ? undefined : summary.bookingPublished ? (
+                <Pill tone="live">Live</Pill>
+              ) : (
+                <Pill tone="off">Draft</Pill>
+              )
+            }
+            onClick={() => setScreen('booking')}
+          />
+          {isOwner && (
+            <Row
+              icon={<MessageCircle size={19} />}
+              label="WhatsApp messages"
+              value={
+                summary.whatsappAvailable === false
+                  ? 'Not on your plan'
+                  : summary.whatsappOn === undefined
+                    ? undefined
+                    : summary.whatsappOn
+                      ? 'On'
+                      : 'Off'
+              }
+              onClick={() => setScreen('whatsapp')}
+            />
           )}
-        </div>
+        </Group>
+      )}
+
+      {/* ── Your team ── */}
+      <Group label="Your team">
+        {isOwnerOrManager && setActiveTab && (
+          <Row
+            icon={<Users size={19} />}
+            label="Staff"
+            value={summary.teamSize !== undefined ? String(summary.teamSize) : undefined}
+            onClick={() => setActiveTab('staff')}
+          />
+        )}
+        {isOwnerOrManager && (
+          <Row
+            icon={<Ticket size={19} />}
+            label="Unused invites"
+            value={summary.pendingInvites ? String(summary.pendingInvites) : undefined}
+            onClick={() => setScreen('invites')}
+          />
+        )}
+        <Row
+          icon={<Ticket size={19} />}
+          label="Join another salon"
+          hint="If someone gave you an invite code"
+          onClick={() => setScreen('join')}
+        />
+      </Group>
+
+      {/* ── Salon ── */}
+      <Group label="Salon">
+        <Row
+          icon={<MapPin size={19} />}
+          label="Branches"
+          value={workspace?.branchName || undefined}
+          onClick={() => setScreen('branches')}
+        />
+        {isOwner && (
+          <Row
+            icon={<Store size={19} />}
+            label="Salon details"
+            onClick={() => setScreen('salon')}
+          />
+        )}
+      </Group>
+
+      {/* ── App ──
+          Dark mode is a switch, not a destination — it's a boolean, and flipping it in
+          place is one tap instead of three. Sign out sits last and alone, where nobody
+          reaches it by accident. */}
+      <Group label="App">
+        <Row
+          icon={theme === 'dark' ? <Moon size={19} /> : <Sun size={19} />}
+          label="Dark mode"
+          onClick={toggleTheme}
+          switchState={theme === 'dark'}
+          trailing={
+            <Switch checked={theme === 'dark'} onChange={toggleTheme} label="Dark mode" presentational />
+          }
+        />
+        <Row
+          icon={<LifeBuoy size={19} />}
+          label="Get help"
+          onClick={() => window.open(SUPPORT_URL, '_blank', 'noopener,noreferrer')}
+        />
+      </Group>
+
+      <Group>
+        <Row icon={<LogOut size={19} />} label="Sign out" onClick={signOut} danger />
+      </Group>
+
+      <div className="set-footer">
+        <div className="set-footer-brand">Hivance</div>
+        <div>Made for Indian salons</div>
       </div>
-
-      {/* 2. ✂️ RATE CARD & SERVICE MENU */}
-      <div className="settings-hub-card animate-slide-up">
-        <div className="settings-hub-header">
-          <div className="settings-hub-icon">
-            <Sliders size={20} />
-          </div>
-          <div className="settings-hub-title-text">
-            <h3 className="settings-hub-title">✂️ Rate Card & Service Menu</h3>
-            <p className="settings-hub-desc">Manage service catalog, prices, and checkout style</p>
-          </div>
-        </div>
-
-        <div className="settings-hub-body">
-          <button
-            type="button"
-            className="settings-nav-btn"
-            onClick={() => {
-              fetchBranchServices();
-              setShowServiceListModal(true);
-            }}
-          >
-            <span>Manage Services & Prices</span>
-            <ChevronRight size={16} className="text-tertiary" />
-          </button>
-
-          {workspace?.role === 'OWNER' && (
-            <>
-              <hr className="settings-hub-divider" />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                <label style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-secondary)' }}>Billing Counter Style</label>
-                <div className="selector-tab-group" style={{ margin: 0, display: 'flex', gap: '2px', background: 'var(--bg-tertiary)', padding: '2px', borderRadius: 'var(--radius-sm)' }}>
-                  <button
-                    type="button"
-                    className={`selector-tab ${workflowModeState === 'BILLING_FIRST' ? 'active' : ''}`}
-                    onClick={() => handleUpdateWorkflow('BILLING_FIRST')}
-                    style={{ flex: 1, padding: '0.5rem', fontSize: '0.8125rem', display: 'flex', justifyContent: 'center' }}
-                  >
-                    Quick Counter Billing
-                  </button>
-                  <button
-                    type="button"
-                    className={`selector-tab ${workflowModeState === 'CUSTOMER_FIRST' ? 'active' : ''}`}
-                    onClick={() => handleUpdateWorkflow('CUSTOMER_FIRST')}
-                    style={{ flex: 1, padding: '0.5rem', fontSize: '0.8125rem', display: 'flex', justifyContent: 'center' }}
-                  >
-                    Full Customer Checkout
-                  </button>
-                </div>
-                <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
-                  {workflowModeState === 'BILLING_FIRST' 
-                    ? 'Quick Counter Billing: Fast 1-tap checkout screen for busy counters.' 
-                    : 'Full Customer Checkout: Step-by-step wizard (Check-in → Add services → Payment).'}
-                </span>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* 3. 📱 ONLINE BOOKING & WHATSAPP MESSAGES */}
-      <div className="settings-hub-card animate-slide-up">
-        <div className="settings-hub-header">
-          <div className="settings-hub-icon" style={{ color: 'var(--accent-primary)', background: 'var(--accent-primary-light)' }}>
-            <Globe size={20} />
-          </div>
-          <div className="settings-hub-title-text">
-            <h3 className="settings-hub-title">📱 Online Booking & WhatsApp Messages</h3>
-            <p className="settings-hub-desc">Public booking website link, hours, closures & automated WhatsApp SMS</p>
-          </div>
-        </div>
-
-        <div className="settings-hub-body">
-          {isOwnerOrManager && (
-            <button
-              type="button"
-              className="settings-nav-btn"
-              onClick={() => setShowBookingSetup(true)}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <CalendarDays size={18} className="text-secondary" />
-                <span>Setup Customer Booking Page</span>
-              </div>
-              <ChevronRight size={16} className="text-tertiary" />
-            </button>
-          )}
-
-          {workspace?.role === 'OWNER' && (
-            <>
-              <hr className="settings-hub-divider" />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <div>
-                    <div style={{ fontSize: '0.875rem', fontWeight: 650, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      WhatsApp Digital Receipts & Reminders <span className="settings-badge settings-badge-gold">PREMIUM</span>
-                    </div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>Automated receipts, booking alerts and campaign messages on WhatsApp.</div>
-                  </div>
-                  <button 
-                    className="btn btn-outline btn-sm" 
-                    style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem', borderRadius: 'var(--radius-md)' }}
-                    onClick={() => setShowWASetup(!showWASetup)}
-                  >
-                    {showWASetup ? 'Close' : 'Configure'}
-                  </button>
-                </div>
-
-                {showWASetup && (
-                  <div style={{ background: 'var(--bg-tertiary)', padding: '1rem', borderRadius: 'var(--radius-md)', marginTop: '0.5rem' }}>
-                    {waLoading ? (
-                      <div style={{ display: 'flex', justifyContent: 'center', padding: '1rem' }}><Loader2 className="animate-spin text-tertiary" size={20} /></div>
-                    ) : !waPerms?.is_premium_enabled ? (
-                      <div style={{ textAlign: 'center', padding: '1rem 0' }}>
-                        <Lock size={32} color="var(--text-tertiary)" style={{ margin: '0 auto 0.5rem auto' }} />
-                        <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>Premium Feature</div>
-                        <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: '0.25rem' }}>Upgrade your plan to unlock WhatsApp automation.</div>
-                        <button className="btn btn-primary" style={{ marginTop: '1rem' }} onClick={() => alert('Contact Support to upgrade!')}>Upgrade Plan</button>
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                        <div style={{ background: 'var(--bg-primary)', padding: '0.75rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)' }}>
-                          <div style={{ fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.5rem' }}>Sender Identity</div>
-                          
-                          {waPerms.setup_type === 'UNIVERSAL' && waPerms.private_status === 'NONE' && (
-                            <div>
-                              <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginBottom: '0.5rem' }}>
-                                Currently using our <b>Universal Hivance Number</b>.
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', opacity: 0.6 }}>
-                                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Private Number Setup</div>
-                                <span className="settings-badge settings-badge-blue">COMING SOON</span>
-                              </div>
-                            </div>
-                          )}
-
-                          {waPerms.private_status === 'PENDING' && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent-secondary)', fontSize: '0.75rem', fontWeight: 600 }}>
-                              <Loader2 className="animate-spin" size={16} /> 
-                              Setting up your private number: {waPerms.private_number}. Please wait.
-                            </div>
-                          )}
-
-                          {waPerms.private_status === 'APPROVED' && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--success-color)', fontSize: '0.75rem', fontWeight: 600 }}>
-                              <CheckCircle2 size={16} /> 
-                              Private Number Active: {waPerms.private_number}
-                            </div>
-                          )}
-                          
-                          {waPerms.private_status === 'REJECTED' && (
-                            <div style={{ color: 'var(--danger-color)', fontSize: '0.75rem' }}>
-                              Private number request was rejected. Please contact support.
-                            </div>
-                          )}
-                        </div>
-
-                        {waSettings && waPerms.private_status !== 'PENDING' && (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                            <div style={{ fontSize: '0.8125rem', fontWeight: 600 }}>Message Preferences</div>
-                            
-                            {[
-                              { key: 'is_enabled', label: 'Enable All WhatsApp Features' },
-                              { key: 'enable_billing_messages', label: 'Send Digital Receipts' },
-                              { key: 'enable_booking_messages', label: 'Send Booking Confirmations' },
-                              { key: 'enable_campaign_messages', label: 'Allow Bulk Campaigns' },
-                            ].map((setting) => (
-                              <div key={setting.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{setting.label}</span>
-                                <label className="switch" style={{ position: 'relative', display: 'inline-block', width: '38px', height: '22px', flexShrink: 0 }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean((waSettings as any)[setting.key])}
-                                    onChange={(e) => handleToggleWASetting(setting.key as keyof WhatsAppSettings, e.target.checked)}
-                                    style={{ opacity: 0, width: 0, height: 0 }}
-                                  />
-                                  <span className="slider" style={{
-                                    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-                                    backgroundColor: (waSettings as any)[setting.key] ? 'var(--accent-primary)' : 'var(--bg-tertiary)',
-                                    border: '1px solid var(--border-color)',
-                                    borderRadius: '22px', transition: '0.4s'
-                                  }}>
-                                    <span style={{
-                                      position: 'absolute', content: '""', height: '16px', width: '16px', left: (waSettings as any)[setting.key] ? '20px' : '2px', bottom: '2px',
-                                      backgroundColor: 'white', borderRadius: '50%', transition: '0.4s'
-                                    }} />
-                                  </span>
-                                </label>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* 4. 👥 STYLISTS & STAFF MANAGEMENT */}
-      <div className="settings-hub-card animate-slide-up">
-        <div className="settings-hub-header">
-          <div className="settings-hub-icon">
-            <User size={20} />
-          </div>
-          <div className="settings-hub-title-text">
-            <h3 className="settings-hub-title">👥 Stylists & Staff Management</h3>
-            <p className="settings-hub-desc">Staff roster, roles, invite codes, and salon joining</p>
-          </div>
-        </div>
-
-        <div className="settings-hub-body">
-          {isOwnerOrManager && setActiveTab && (
-            <button className="settings-nav-btn" onClick={() => setActiveTab('staff')}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <User size={18} className="text-secondary" />
-                <span>Manage Staff & Team Roles</span>
-              </div>
-              <ChevronRight size={16} className="text-tertiary" />
-            </button>
-          )}
-
-          {isOwnerOrManager && (
-            <button className="settings-nav-btn" onClick={handleLoadMyInvites}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Ticket size={18} className="text-secondary" />
-                <span>View Active Staff Invites</span>
-              </div>
-              <ChevronRight size={16} className="text-tertiary" />
-            </button>
-          )}
-
-          <button className="settings-nav-btn" onClick={() => setShowJoinInvite(true)}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Ticket size={18} className="text-secondary" />
-              <span>Join a Salon Team</span>
-            </div>
-            <ChevronRight size={16} className="text-tertiary" />
-          </button>
-        </div>
-      </div>
-
-      {/* 5. 🏢 MY SALON BRANCHES */}
-      <div className="settings-hub-card animate-slide-up">
-        <div className="settings-hub-header">
-          <div className="settings-hub-icon">
-            <Building2 size={20} />
-          </div>
-          <div className="settings-hub-title-text">
-            <h3 className="settings-hub-title">🏢 My Salon Branches</h3>
-            <p className="settings-hub-desc">Switch between operating branches or add a new branch</p>
-          </div>
-        </div>
-
-        <div className="settings-hub-body">
-          {branches.length > 0 && (
-            <div className="settings-branch-list">
-              {branches.map(b => (
-                <button
-                  key={b.id}
-                  className={`settings-branch-item ${b.id === workspace?.branchId ? 'active' : ''}`}
-                  onClick={() => handleSwitchBranch(b.id)}
-                  disabled={switchLoading !== null}
-                >
-                  <MapPin size={14} />
-                  <span className="settings-branch-name">{b.name}</span>
-                  {switchLoading === b.id && <Loader2 size={14} className="auth-spinner" />}
-                  {b.id === workspace?.branchId && <span className="settings-branch-active">Active</span>}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <button className="settings-nav-btn" onClick={handleLoadWorkspaces} style={{ marginTop: branches.length > 0 ? '0.5rem' : 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <RefreshCw size={18} className="text-secondary" />
-              <span>Switch Organization / Salon</span>
-            </div>
-            <ChevronRight size={16} className="text-tertiary" />
-          </button>
-
-          {workspace?.role === 'OWNER' && (
-            <button
-              className="settings-nav-btn"
-              onClick={() => setShowAddBranch(true)}
-              style={{ marginTop: '0.5rem' }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Plus size={18} className="text-secondary" />
-                <span>Add New Salon Branch</span>
-              </div>
-              <ChevronRight size={16} className="text-tertiary" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* 6. ⚙️ APP THEME & ACCOUNT */}
-      <div className="settings-hub-card animate-slide-up">
-        <div className="settings-hub-header">
-          <div className="settings-hub-icon">
-            <Sun size={20} />
-          </div>
-          <div className="settings-hub-title-text">
-            <h3 className="settings-hub-title">⚙️ App Theme & Account</h3>
-            <p className="settings-hub-desc">Appearance preferences and account security</p>
-          </div>
-        </div>
-
-        <div className="settings-hub-body">
-          <button 
-            className="settings-nav-btn" 
-            onClick={toggleTheme}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              {theme === 'light' ? <Moon size={18} color="var(--accent-secondary)" /> : <Sun size={18} color="var(--accent-primary)" />}
-              <span>{theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}</span>
-            </div>
-            <div style={{ 
-              width: '38px', height: '22px', borderRadius: '11px', background: theme === 'light' ? 'var(--border-color)' : 'var(--accent-secondary)',
-              position: 'relative', transition: 'all 0.3s'
-            }}>
-              <div style={{
-                position: 'absolute', top: '2px', left: theme === 'light' ? '2px' : '18px', width: '18px', height: '18px',
-                background: 'white', borderRadius: '50%', transition: 'all 0.3s'
-              }} />
-            </div>
-          </button>
-
-          <hr className="settings-hub-divider" />
-
-          <button className="settings-nav-btn settings-action-danger" onClick={signOut}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#ef4444' }}>
-              <LogOut size={18} />
-              <span>Sign Out</span>
-            </div>
-            <ChevronRight size={16} className="text-tertiary" />
-          </button>
-        </div>
-      </div>
-
-      {/* Create Organization Modal */}
-      {showCreateOrg && createPortal(
-        <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setShowCreateOrg(false); }}>
-          <div className="modal-content animate-slide-up">
-            <div className="modal-header">
-              <h3 className="h3">Create New Organization</h3>
-              <button className="modal-close" onClick={() => setShowCreateOrg(false)}><X size={20} /></button>
-            </div>
-            <form className="modal-form" onSubmit={handleCreateOrg} noValidate>
-              {createOrgError && <div className="auth-error"><span>{createOrgError}</span></div>}
-              <div className="auth-field">
-                <label className="auth-label">Salon Name</label>
-                <input
-                  type="text"
-                  className="auth-input"
-                  placeholder="Royal Cuts & Style"
-                  value={newOrgName}
-                  onChange={e => { setNewOrgName(e.target.value); setCreateOrgError(''); }}
-                  autoFocus
-                  disabled={createOrgLoading}
-                  maxLength={100}
-                />
-              </div>
-              <div className="auth-field">
-                <label className="auth-label">First Branch Name</label>
-                <input
-                  type="text"
-                  className="auth-input"
-                  placeholder="Main Branch"
-                  value={newOrgBranch}
-                  onChange={e => setNewOrgBranch(e.target.value)}
-                  disabled={createOrgLoading}
-                  maxLength={100}
-                />
-                <span className="auth-hint">You can add more branches later</span>
-              </div>
-              <button type="submit" className="btn btn-primary auth-btn" disabled={createOrgLoading || !newOrgName.trim()}>
-                {createOrgLoading ? <Loader2 size={20} className="auth-spinner" /> : 'Create Organization'}
-              </button>
-            </form>
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* Add Branch Modal */}
-      {showAddBranch && createPortal(
-        <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setShowAddBranch(false); }}>
-          <div className="modal-content animate-slide-up">
-            <div className="modal-header">
-              <h3 className="h3">Add New Branch</h3>
-              <button className="modal-close" onClick={() => setShowAddBranch(false)}><X size={20} /></button>
-            </div>
-            <div className="modal-context">
-              Adding to: <strong>{workspace?.orgName}</strong>
-            </div>
-            <form className="modal-form" onSubmit={handleAddBranch} noValidate>
-              {addBranchError && <div className="auth-error"><span>{addBranchError}</span></div>}
-              <div className="auth-field">
-                <label className="auth-label">Branch Name</label>
-                <input
-                  type="text"
-                  className="auth-input"
-                  placeholder="South City Branch"
-                  value={newBranchName}
-                  onChange={e => { setNewBranchName(e.target.value); setAddBranchError(''); }}
-                  autoFocus
-                  disabled={addBranchLoading}
-                  maxLength={100}
-                />
-              </div>
-              <button type="submit" className="btn btn-primary auth-btn" disabled={addBranchLoading || !newBranchName.trim()}>
-                {addBranchLoading ? <Loader2 size={20} className="auth-spinner" /> : 'Create Branch'}
-              </button>
-            </form>
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* View Invites Modal */}
-      {showMyCode && createPortal(
-        <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setShowMyCode(false); }}>
-          <div className="modal-content animate-slide-up">
-            <div className="modal-header">
-              <h3 className="h3">Pending Invites</h3>
-              <button className="modal-close" onClick={() => setShowMyCode(false)}><X size={20} /></button>
-            </div>
-            {loadingInvites ? (
-              <div className="page-loader"><Loader2 size={24} className="auth-spinner" /></div>
-            ) : myInvites.length === 0 ? (
-              <p className="text-body" style={{ textAlign: 'center', padding: '1.5rem 0' }}>No pending invites</p>
-            ) : (
-              <div className="invite-list">
-                {myInvites.map((inv, i) => (
-                  <div key={i} className="invite-list-item">
-                    <div>
-                      <strong style={{ color: 'var(--text-primary)' }}>{inv.full_name}</strong>
-                      <span className="text-small"> — {inv.role}</span>
-                    </div>
-                    <span className="text-small">
-                      Expires {new Date(inv.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>,
-        document.body
-      )}
-
-
-
-      {/* Workspace Switcher Modal */}
-      {showSwitcher && createPortal(
-        <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setShowSwitcher(false); }}>
-          <div className="modal-content animate-slide-up">
-            <div className="modal-header">
-              <h3 className="h3">Switch Workspace</h3>
-              <button className="modal-close" onClick={() => setShowSwitcher(false)}><X size={20} /></button>
-            </div>
-            {allMemberships.length === 0 ? (
-              <p className="text-body" style={{ textAlign: 'center', padding: '1.5rem 0' }}>You only belong to one organization.</p>
-            ) : (
-              <div className="settings-branch-list">
-                {allMemberships.map(m => (
-                  <button
-                    key={m.org_id}
-                    className={`settings-branch-item ${m.org_id === workspace?.orgId ? 'active' : ''}`}
-                    onClick={() => handleSwitchOrg(m.org_id)}
-                    disabled={switchLoading !== null}
-                  >
-                    <Building2 size={14} />
-                    <span className="settings-branch-name">{m.org_name}</span>
-                    <span className="text-small" style={{ marginLeft: 'auto', flex: 'none' }}>{m.role}</span>
-                    {switchLoading === m.org_id && <Loader2 size={14} className="auth-spinner" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* Join with Invite Code Modal */}
-      {showJoinInvite && createPortal(
-        <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) resetJoinInvite(); }}>
-          <div className="modal-content animate-slide-up">
-            <div className="modal-header">
-              <h3 className="h3">{joinSuccess ? 'Joined Successfully' : 'Join a Salon'}</h3>
-              <button className="modal-close" onClick={resetJoinInvite}><X size={20} /></button>
-            </div>
-
-            {joinSuccess ? (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem', padding: '1rem 0' }}>
-                <div style={{
-                  width: '64px', height: '64px', borderRadius: 'var(--radius-full)',
-                  background: 'var(--accent-secondary-light)', display: 'flex',
-                  alignItems: 'center', justifyContent: 'center', color: 'var(--accent-secondary)'
-                }}>
-                  <CheckCircle2 size={32} />
-                </div>
-                <p className="text-body" style={{ textAlign: 'center' }}>
-                  You've joined the salon and your workspace has been switched.
-                </p>
-                <button className="btn btn-primary auth-btn" onClick={resetJoinInvite}>
-                  Done
-                </button>
-              </div>
-            ) : (
-              <form className="modal-form" onSubmit={handleJoinInvite} noValidate>
-                <p className="text-small" style={{ margin: 0 }}>
-                  Enter the invite code shared by the salon owner or manager to join their team.
-                </p>
-
-                {joinError && <div className="auth-error"><span>{joinError}</span></div>}
-
-                <div className="auth-field">
-                  <label className="auth-label">Invite Code</label>
-                  <input
-                    type="text"
-                    className="auth-input"
-                    placeholder="e.g. A3K9X2"
-                    value={joinCode}
-                    onChange={e => { setJoinCode(e.target.value.toUpperCase()); setJoinError(''); }}
-                    autoFocus
-                    disabled={joinLoading}
-                    autoComplete="off"
-                    autoCapitalize="characters"
-                    maxLength={10}
-                    style={{ letterSpacing: '0.15em', fontWeight: 600 }}
-                  />
-                  <span className="auth-hint">Codes are 6 characters and valid for 1 hour</span>
-                </div>
-
-                <button type="submit" className="btn btn-primary auth-btn" disabled={joinLoading || !joinCode.trim()}>
-                  {joinLoading ? <Loader2 size={20} className="auth-spinner" /> : <>Join Salon <ArrowRight size={18} /></>}
-                </button>
-              </form>
-            )}
-          </div>
-        </div>,
-        document.body
-      )}
-      {renderServiceListModal()}
-      {renderAddEditServiceModal()}
-
-      {/* Profile Modal */}
-      {showProfile && createPortal(
-        <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setShowProfile(false); }}>
-          <div className="modal-content animate-slide-up">
-            <div className="modal-header">
-              <h3 className="h3">My Profile</h3>
-              <button className="modal-close" onClick={() => setShowProfile(false)}><X size={20} /></button>
-            </div>
-
-            {profileLoading && !profileName ? (
-              <div className="page-loader"><Loader2 size={24} className="auth-spinner" /></div>
-            ) : (
-              <form className="modal-form" onSubmit={handleSaveProfile} noValidate>
-                {profileError && <div className="auth-error"><span>{profileError}</span></div>}
-                {profileSuccess && <div style={{ padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-sm)', background: 'var(--accent-secondary-light)', color: 'var(--accent-secondary)', fontSize: '0.8125rem', fontWeight: 600 }}>{profileSuccess}</div>}
-
-                <div className="auth-field">
-                  <label className="auth-label">Full Name</label>
-                  <div style={{ position: 'relative' }}>
-                    <input
-                      type="text"
-                      className="auth-input"
-                      placeholder="Your full name"
-                      value={profileName}
-                      onChange={e => { setProfileName(e.target.value); setProfileError(''); }}
-                      disabled={profileLoading}
-                      maxLength={100}
-                    />
-                  </div>
-                </div>
-
-                <div className="auth-field">
-                  <label className="auth-label">Email (optional)</label>
-                  <div style={{ position: 'relative' }}>
-                    <input
-                      type="email"
-                      className="auth-input"
-                      placeholder="you@example.com"
-                      value={profileEmail}
-                      onChange={e => { setProfileEmail(e.target.value); setProfileError(''); }}
-                      disabled={profileLoading}
-                      maxLength={200}
-                    />
-                  </div>
-                </div>
-
-                <div className="auth-field">
-                  <label className="auth-label">Phone Number</label>
-                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <input
-                      type="tel"
-                      className="auth-input"
-                      value={user?.user_metadata?.phone_number || user?.phone || ''}
-                      disabled
-                      style={{ opacity: 0.6, cursor: 'not-allowed' }}
-                    />
-                    <Lock size={14} style={{ position: 'absolute', right: '12px', color: 'var(--text-tertiary)' }} />
-                  </div>
-                  <span className="auth-hint">Phone number cannot be changed</span>
-                </div>
-
-                <button type="submit" className="btn btn-primary auth-btn" disabled={profileLoading || !profileName.trim()}>
-                  {profileLoading ? <Loader2 size={20} className="auth-spinner" /> : 'Save Changes'}
-                </button>
-              </form>
-            )}
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* Salon Details Modal (Owner) */}
-      {showSalonDetails && createPortal(
-        <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setShowSalonDetails(false); }}>
-          <div className="modal-content animate-slide-up">
-            <div className="modal-header">
-              <h3 className="h3">Salon Details</h3>
-              <button className="modal-close" onClick={() => setShowSalonDetails(false)}><X size={20} /></button>
-            </div>
-
-            <div className="modal-form">
-              <div className="auth-field" style={{ opacity: 0.5 }}>
-                <label className="auth-label">Salon Name</label>
-                <input
-                  type="text"
-                  className="auth-input"
-                  value={salonName}
-                  disabled
-                  style={{ cursor: 'not-allowed' }}
-                />
-                <span className="auth-hint">Contact Admin to update your salon name</span>
-              </div>
-
-              <div className="auth-field" style={{ opacity: 0.5 }}>
-                <label className="auth-label">Salon Type</label>
-                <input
-                  type="text"
-                  className="auth-input"
-                  value={workspace?.salonType || 'UNISEX'}
-                  disabled
-                  style={{ cursor: 'not-allowed' }}
-                />
-                <span className="auth-hint">Contact support to change salon type</span>
-              </div>
-
-              <div className="auth-field" style={{ opacity: 0.5 }}>
-                <label className="auth-label">Subscription</label>
-                <input
-                  type="text"
-                  className="auth-input"
-                  value="Free Trial"
-                  disabled
-                  style={{ cursor: 'not-allowed' }}
-                />
-                <span className="auth-hint">Billing & plan management coming soon</span>
-              </div>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
     </div>
   );
 }

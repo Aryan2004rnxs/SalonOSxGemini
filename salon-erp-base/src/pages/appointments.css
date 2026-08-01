@@ -124,6 +124,61 @@
   color: var(--accent-primary-fg);
 }
 
+/* ---------- Jump row — "I have a booking at 5pm, let me see it without scrolling" ----------
+   A day can run 10am-8pm; the timeline itself is a scroll of empty and full slots, so
+   knowing what's booked shouldn't depend on how far you've scrolled. This is a second,
+   independent way in: every scheduled booking today, in time order, tap to jump. */
+.apt-jump-row {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+  margin-bottom: 1rem;
+  scrollbar-width: none;
+}
+
+.apt-jump-row::-webkit-scrollbar {
+  display: none;
+}
+
+.apt-jump-chip {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.0625rem;
+  padding: 0.375rem 0.75rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: var(--accent-secondary-light);
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.1s;
+}
+
+.apt-jump-chip:hover {
+  border-color: var(--accent-secondary);
+}
+
+.apt-jump-chip:active {
+  transform: scale(0.97);
+}
+
+.apt-jump-time {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--accent-secondary);
+}
+
+.apt-jump-name {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  max-width: 7rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ---------- Timeline ---------- */
 .apt-timeline {
   display: flex;
@@ -344,6 +399,33 @@
   box-shadow: var(--shadow-lg), var(--shadow-glow);
 }
 
+/* ---------- Tablet / desktop ----------
+   The rest of this file is written mobile-first with no upper bound, so on a tablet or
+   desktop the timeline stretches edge-to-edge and the FAB sits dead-center at the
+   bottom — correct for a one-handed phone thumb zone, wrong once there's a cursor and
+   room to spare. >=768px caps content width and centers it; >=1024px moves the FAB to
+   the bottom-right corner, the desktop convention (Gmail compose, Notion, etc.) instead
+   of the mobile thumb-reach center. */
+@media (min-width: 768px) {
+  .apt {
+    max-width: 640px;
+    margin: 0 auto;
+  }
+}
+
+@media (min-width: 1024px) {
+  .apt {
+    max-width: 760px;
+  }
+
+  .apt-fab {
+    left: auto;
+    right: 2.5rem;
+    bottom: 2.5rem;
+    transform: none;
+  }
+}
+
 /* ---------- Sheet shell (create + detail) ---------- */
 .apt-sheet-overlay {
   position: fixed;
@@ -530,6 +612,7 @@
 .apt-card:focus-visible,
 .apt-slot-add:focus-visible,
 .apt-filter-chip:focus-visible,
+.apt-jump-chip:focus-visible,
 .apt-chip:focus-visible,
 .apt-date-nav-btn:focus-visible {
   outline: 2px solid var(--accent-secondary);
