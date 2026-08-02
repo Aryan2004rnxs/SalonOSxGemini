@@ -4,6 +4,38 @@ import { supabase } from '../lib/supabase';
 // URL of the new whatsapp-bridge service (adjust for production)
 const WHATSAPP_API_URL = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'http://localhost:3001/api/whatsapp';
 
+/** Shared so every caller resolves the same base URL. */
+export const WHATSAPP_BRIDGE_URL = WHATSAPP_API_URL;
+
+/**
+ * POST to the bridge with the signed-in user's Supabase access token attached.
+ *
+ * The bridge derives the sending branch from this token's claims, so a request without it
+ * has no identity to bill or authorise and is rejected. Several call sites used to build
+ * their own `fetch` with only a Content-Type header, which worked purely because the
+ * bridge's routes were unauthenticated; the moment auth was switched on, those sends would
+ * have started failing at 401 with no visible cause. Routing every call through one helper
+ * is what stops that from recurring.
+ *
+ * Throws if there is no session — the caller is not signed in, and sending someone else's
+ * message anonymously is not a fallback we want.
+ */
+export async function bridgePost(path: string, body: unknown): Promise<Response> {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) {
+        throw new Error('Not signed in: cannot send WhatsApp messages without a session.');
+    }
+
+    return fetch(`${WHATSAPP_API_URL.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify(body),
+    });
+}
+
 export interface WhatsAppConversation {
     id: string;
     org_id: string;
@@ -73,25 +105,27 @@ export async function getMessages(conversationId: string): Promise<WhatsAppMessa
 /**
  * Send a message via the Node.js backend
  */
-export async function sendMessage(conversationId: string, to: string, text: string, staffUserId: string, branchId: string, messageType: string = 'manual') {
+/*
+ * branchId is deliberately absent from this signature. The bridge derives the sending
+ * branch from the caller's access token, so a client-supplied branch is not consulted —
+ * keeping the parameter would imply the caller can choose, which is exactly the confusion
+ * that let the service-key path bill the wrong salon.
+ */
+export async function sendMessage(conversationId: string, to: string, text: string, staffUserId: string, messageType: string = 'manual') {
     try {
-        const response = await fetch(`${WHATSAPP_API_URL}/send`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                conversationId,
-                to,
-                text,
-                staffUserId,
-                branchId,
-                messageType
-            }),
+        // branchId is intentionally not sent: the bridge reads it from the access token's
+        // claims, so passing one here would be ignored at best and misleading at worst.
+        const response = await bridgePost('send', {
+            conversationId,
+            to,
+            text,
+            staffUserId,
+            messageType
         });
 
         if (!response.ok) {
-            throw new Error(`Failed to send message: ${response.statusText}`);
+            const detail = await response.json().catch(() => null);
+            throw new Error(detail?.error || `Failed to send message: ${response.statusText}`);
         }
 
         const data = await response.json();
@@ -246,20 +280,13 @@ export async function sendInvoiceUpdateNotification(invoiceId: string, actionTyp
             templateVariables = [customerName, salonName, totalAmount];
         }
 
-        // 4. Send via bridge
-        await fetch(`${WHATSAPP_API_URL}/send`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                to: phone,
-                text: `Invoice update notification for ${actionType}`, // fallback text
-                branchId: invoice.branch_id,
-                staffUserId,
-                messageType,
-                templateVariables,
-            }),
+        // 4. Send via bridge (branch comes from the token, not from the invoice row)
+        await bridgePost('send', {
+            to: phone,
+            text: `Invoice update notification for ${actionType}`, // fallback text
+            staffUserId,
+            messageType,
+            templateVariables,
         });
     } catch (error) {
         console.error('Failed to send invoice update notification:', error);

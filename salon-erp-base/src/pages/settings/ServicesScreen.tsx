@@ -22,7 +22,38 @@ export interface CatalogItem {
   default_price: number;
   duration_minutes: number;
   is_active: boolean;
+  /**
+   * Menu grouping for the public booking page (migration 009). NULL is a normal state,
+   * not an error — uncategorised services still appear, filed last under "More services".
+   */
+  category: ServiceCategory | null;
 }
+
+/**
+ * The five groups a salon menu actually has. Stored as TEXT with a CHECK constraint
+ * rather than an enum (migration 009), so a sixth category later is one migration and
+ * one line here.
+ *
+ * These are the same labels the booking portal prints. Keep them in step: an owner who
+ * files a service under "Skin & beauty" here must find it under that heading there.
+ */
+type ServiceCategory = 'HAIR' | 'COLOUR' | 'SKIN' | 'NAILS' | 'GROOMING';
+
+const CATEGORIES: { value: ServiceCategory; label: string }[] = [
+  { value: 'HAIR', label: 'Hair' },
+  { value: 'COLOUR', label: 'Colour' },
+  { value: 'SKIN', label: 'Skin & beauty' },
+  { value: 'NAILS', label: 'Nails' },
+  { value: 'GROOMING', label: 'Grooming' },
+];
+
+const CATEGORY_LABEL: Record<ServiceCategory, string> = {
+  HAIR: 'Hair',
+  COLOUR: 'Colour',
+  SKIN: 'Skin & beauty',
+  NAILS: 'Nails',
+  GROOMING: 'Grooming',
+};
 
 interface Props {
   onBack: () => void;
@@ -42,6 +73,7 @@ export default function ServicesScreen({ onBack, onCountChange }: Props) {
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
   const [duration, setDuration] = useState('');
+  const [category, setCategory] = useState<ServiceCategory | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -57,7 +89,7 @@ export default function ServicesScreen({ onBack, onCountChange }: Props) {
     try {
       let q = supabase
         .from('catalog_items')
-        .select('id, name, default_price, duration_minutes, is_active')
+        .select('id, name, default_price, duration_minutes, is_active, category')
         .eq('org_id', orgId)
         .eq('type', 'SERVICE')
         .order('name');
@@ -112,6 +144,7 @@ export default function ServicesScreen({ onBack, onCountChange }: Props) {
     setName('');
     setPrice('');
     setDuration('');
+    setCategory(null);
     setError('');
     setSheetOpen(true);
   }
@@ -121,6 +154,7 @@ export default function ServicesScreen({ onBack, onCountChange }: Props) {
     setName(service.name);
     setPrice(String(service.default_price));
     setDuration(service.duration_minutes ? String(service.duration_minutes) : '');
+    setCategory(service.category);
     setError('');
     setSheetOpen(true);
   }
@@ -144,7 +178,14 @@ export default function ServicesScreen({ onBack, onCountChange }: Props) {
       if (editing) {
         const { error: saveError } = await supabase
           .from('catalog_items')
-          .update({ name: trimmed, default_price: priceValue, duration_minutes: durationValue })
+          .update({
+            name: trimmed,
+            default_price: priceValue,
+            duration_minutes: durationValue,
+            // NULL clears it — "Not set" is a real choice, and the CHECK constraint
+            // permits NULL for exactly that reason.
+            category,
+          })
           .eq('id', editing.id);
         if (saveError) throw saveError;
       } else {
@@ -154,6 +195,7 @@ export default function ServicesScreen({ onBack, onCountChange }: Props) {
           name: trimmed,
           default_price: priceValue,
           duration_minutes: durationValue,
+          category,
           type: 'SERVICE',
           is_active: true,
         });
@@ -213,6 +255,7 @@ export default function ServicesScreen({ onBack, onCountChange }: Props) {
                   <div className="set-service-meta">
                     <span className="set-service-price">₹{service.default_price}</span>
                     {service.duration_minutes ? ` · ${service.duration_minutes} min` : ''}
+                    {service.category ? ` · ${CATEGORY_LABEL[service.category]}` : ''}
                     {service.is_active ? '' : ' · Hidden'}
                   </div>
                 </div>
@@ -297,6 +340,35 @@ export default function ServicesScreen({ onBack, onCountChange }: Props) {
                   step="5"
                 />
                 <span className="auth-hint">Used to work out online booking slots</span>
+              </div>
+
+              {/* Chips rather than a <select>: five options fit on one phone screen, and a
+                  native picker on Android hides them behind a tap. Optional on purpose —
+                  a salon adding its menu at 9pm should not be blocked on filing. */}
+              <div className="auth-field">
+                <label className="auth-label" id="svc-cat-label">
+                  Menu group <span className="set-optional">(optional)</span>
+                </label>
+                <div className="set-chips" role="group" aria-labelledby="svc-cat-label">
+                  {CATEGORIES.map((c) => (
+                    <button
+                      key={c.value}
+                      type="button"
+                      className="set-chip"
+                      aria-pressed={category === c.value}
+                      disabled={saving}
+                      // Tapping the chosen one again clears it, so there is no way to get
+                      // stuck with a category an owner set by accident.
+                      onClick={() => setCategory(category === c.value ? null : c.value)}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="auth-hint">
+                  Groups this service on your online booking page. Leave it off and it shows
+                  under “More services”.
+                </span>
               </div>
 
               <button

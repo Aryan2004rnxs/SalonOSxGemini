@@ -11,11 +11,13 @@ import type { SalonRow } from '@/lib/types';
  */
 export default function BranchPicker({ branches }: { branches: SalonRow[] }) {
   return (
-    <section className="sheet">
-      <div className="block">
-        <div className="block__head">
-          <h2 className="block__title">Which location?</h2>
-          <span className="block__hint">{branches.length} to choose from</span>
+    <div className="card card--lifted rise" style={{ '--i': 7 } as React.CSSProperties}>
+      <section className="section" aria-labelledby="h-branches">
+        <div className="section__head">
+          <h2 className="section__title" id="h-branches">
+            Which location?
+          </h2>
+          <span className="section__hint">{branches.length} to choose from</span>
         </div>
 
         <div className="branches">
@@ -37,7 +39,7 @@ export default function BranchPicker({ branches }: { branches: SalonRow[] }) {
             );
           })}
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }

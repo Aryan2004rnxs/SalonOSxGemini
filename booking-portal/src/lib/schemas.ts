@@ -82,6 +82,15 @@ export const createBookingRequestSchema = z.object({
    * and the phone in the token must match `phone` above.
    */
   firebaseIdToken: z.string().min(20).max(4096).optional(),
+  /**
+   * The offer the customer was shown, recorded so staff can apply it at the counter.
+   *
+   * ⚠️ Not trusted, and not a price. create_booking() re-checks eligibility against this
+   * branch and this customer (offer_is_eligible_for, migration 009) and stores NULL if the
+   * check fails — so submitting another salon's offer id changes nothing. It never affects
+   * estimated_total either: the recorded amount is always the full price.
+   */
+  intendedOfferId: uuidSchema.optional(),
 });
 
 export type AvailabilityRequest = z.infer<typeof availabilityRequestSchema>;

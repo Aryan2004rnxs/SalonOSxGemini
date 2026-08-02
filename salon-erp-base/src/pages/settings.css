@@ -604,6 +604,50 @@
   color: var(--text-primary);
 }
 
+/* ---------- Choice chips (Services sheet: menu group) ----------
+   A wrapping row of toggles for a short, closed set of options. Five categories fit two
+   rows on a 320px screen, which beats a native <select> that hides all five behind a tap
+   and gives no sense of how many there are. */
+.set-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.set-chip {
+  padding: 0.5rem 0.875rem;
+  min-height: 40px;
+  background: var(--bg-secondary);
+  border: 1.5px solid var(--border-color);
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.set-chip:hover:not(:disabled) {
+  border-color: var(--text-tertiary);
+}
+
+.set-chip[aria-pressed='true'] {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary-fg);
+}
+
+.set-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.set-optional {
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
 .set-icon-btn {
   display: grid;
   place-items: center;

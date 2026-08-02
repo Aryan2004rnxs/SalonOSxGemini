@@ -3,10 +3,20 @@ import { notFound } from 'next/navigation';
 
 import BookingFlow from '@/components/BookingFlow';
 import BranchPicker from '@/components/BranchPicker';
-import Garland from '@/components/Garland';
+import Gallery from '@/components/Gallery';
 import SalonHeader from '@/components/SalonHeader';
+import VisitDetails from '@/components/VisitDetails';
+import { todayInTimezone } from '@/lib/dates';
+import { allPhotos, heroPhoto } from '@/lib/media';
 import { getRememberedPhone } from '@/lib/phone-session';
-import { getSalonBySlug, getServices, salonDisplayName, shortAddress } from '@/lib/salon';
+import {
+  getHours,
+  getOffers,
+  getSalonBySlug,
+  getServices,
+  salonDisplayName,
+  shortAddress,
+} from '@/lib/salon';
 
 /**
  * The salon page — booking.hivance.app/[slug]
@@ -62,69 +72,104 @@ export default async function SalonPage({ params, searchParams }: Props) {
   // An ORG slug with several branches: let the customer choose a location first.
   if (salon.kind === 'ORG' && salon.branches.length > 1) {
     return (
-      <div className="shell" style={{ paddingBottom: '2rem' }}>
-        <Garland />
-        <main className="wrap">
-          <SalonHeader salon={salon.primary} extras={salon.extras} />
-          <BranchPicker branches={salon.branches} />
-          <Footer />
+      // No stub bar on this screen, so the space the shell reserves for it is not needed.
+      <div className="shell" style={{ paddingBottom: 'var(--sp-8)' }}>
+        <SalonHeader
+          salon={salon.primary}
+          extras={salon.extras}
+          cover={heroPhoto(salon.primary)}
+        />
+        <main>
+          <div className="wrap">
+            <BranchPicker branches={salon.branches} />
+            <Footer />
+          </div>
         </main>
       </div>
     );
   }
 
   const branch = salon.primary;
-  const services = await getServices(branch.branch_id);
 
   // Read the signed httpOnly verification cookie on the server. The browser cannot see
   // it, so a returning customer's "already verified" state is server-asserted only.
   const rememberedPhone = (await getRememberedPhone()) ?? '';
+
+  /**
+   * Offers are resolved with the REMEMBERED phone only — never with the ?phone= query
+   * parameter.
+   *
+   * A personal offer is evidence that a number belongs to a customer of this salon.
+   * Resolving offers for any phone in the URL would turn this page into an oracle for
+   * "is this number a customer here?", which is exactly what get_public_offers() is
+   * written to avoid leaking. The cookie is signed and server-verified, so a personal
+   * offer only ever reaches the person who proved the number by SMS.
+   */
+  const [services, offers, hours] = await Promise.all([
+    getServices(branch.branch_id),
+    getOffers(branch.branch_id, rememberedPhone || null),
+    getHours(branch.branch_id),
+  ]);
+
+  const photos = allPhotos(branch);
+  const timezone = salon.extras?.timezone ?? 'Asia/Kolkata';
 
   // Booking closed for a reason the customer should see up front, rather than after
   // they have picked services and hit an empty slot grid.
   const blocked = bookingBlockedReason(salon.extras?.google_business_status, branch.is_booking_enabled, salon.extras?.is_accepting_bookings, salon.extras?.pause_reason);
 
   return (
-    <div className="shell">
-      <Garland />
-      <main className="wrap">
-        <SalonHeader salon={branch} extras={salon.extras} />
+    // When booking is blocked there is no stub bar, so the space reserved for it would
+    // leave a gap under the footer.
+    <div className="shell" style={blocked ? { paddingBottom: 'var(--sp-8)' } : undefined}>
+      <SalonHeader salon={branch} extras={salon.extras} cover={heroPhoto(branch)} />
 
-        {blocked ? (
-          <div className="sheet">
-            <div className="block">
-              <div className="notice">
-                <span className="notice__glyph" aria-hidden="true">
-                  ✻
-                </span>
-                <div>
+      <main>
+        <div className="wrap">
+          {blocked ? (
+            <div className="card card--lifted">
+              <section className="section">
+                <div className="notice">
                   <span className="notice__title">{blocked.title}</span>
                   <p className="notice__text">{blocked.text}</p>
                 </div>
-              </div>
-              {branch.public_phone && (
-                <a
-                  className="btn btn--green btn--block"
-                  href={`tel:${branch.public_phone}`}
-                  style={{ marginTop: '1.25rem' }}
-                >
-                  Call the salon
-                </a>
-              )}
-            </div>
-          </div>
-        ) : (
-          <BookingFlow
-            slug={slug}
-            branch={branch}
-            extras={salon.extras}
-            services={services}
-            prefillPhone={phone ?? ''}
-            rememberedPhone={rememberedPhone}
-          />
-        )}
 
-        <Footer />
+                {branch.public_phone && (
+                  <a
+                    className="btn btn--primary btn--block"
+                    href={`tel:${branch.public_phone}`}
+                    style={{ marginTop: 'var(--sp-5)' }}
+                  >
+                    Call the salon
+                  </a>
+                )}
+              </section>
+            </div>
+          ) : (
+            <BookingFlow
+              slug={slug}
+              branch={branch}
+              extras={salon.extras}
+              services={services}
+              offers={offers}
+              prefillPhone={phone ?? ''}
+              rememberedPhone={rememberedPhone}
+            />
+          )}
+        </div>
+
+        {/* Full-bleed, so the strip can run off the right edge — hence outside .wrap. */}
+        <Gallery photos={photos} />
+
+        <div className="wrap">
+          <VisitDetails
+            salon={branch}
+            extras={salon.extras}
+            hours={hours}
+            todayIso={todayInTimezone(timezone)}
+          />
+          <Footer />
+        </div>
       </main>
     </div>
   );

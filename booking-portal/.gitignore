@@ -15,3 +15,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .vercel
+
+# Design-review output from scripts/shoot*.mjs — regenerable, and binaries do not belong
+# in the history of a source repo.
+/screenshots/

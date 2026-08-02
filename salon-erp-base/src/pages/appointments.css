@@ -206,21 +206,40 @@
   flex-shrink: 0;
 }
 
-.apt-capacity-dots {
-  display: flex;
-  gap: 0.25rem;
+/* Text label, not dots — a row of same-size circles where only shade tells "filled"
+   from "empty" reads as noise at a glance (border-color is deliberately near-invisible
+   elsewhere in this app, so reusing it here to carry meaning fought its own purpose).
+   An explicit "1/2 booked" needs no decoding, and the three states get distinct colors
+   so "still open" vs "full" is a color read, not a count-the-dots exercise. */
+.apt-capacity-label {
   flex-shrink: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.1875rem 0.5rem;
+  border-radius: var(--radius-full);
 }
 
-.apt-capacity-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--border-color);
+.apt-capacity-label.open {
+  color: var(--text-tertiary);
+  background: var(--bg-tertiary);
 }
 
-.apt-capacity-dot.filled {
-  background: var(--accent-secondary);
+.apt-capacity-label.partial {
+  color: var(--accent-secondary);
+  background: var(--accent-secondary-light);
+}
+
+.apt-capacity-label.full {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.apt-slot-full-label {
+  margin-left: auto;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  font-style: italic;
 }
 
 .apt-slot-add {
@@ -516,6 +535,35 @@
   flex-shrink: 0;
   padding: 1rem 1.25rem;
   border-top: 1px solid var(--border-color);
+}
+
+/* ---------- Held offer (booking detail sheet) ----------
+   The offer the customer was shown on the portal, waiting to be applied at billing. Set
+   apart from the notes and reference lines because it is the one thing on this sheet that
+   costs money if it is missed. */
+.apt-held-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  margin-top: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+  border-left: 3px solid var(--accent-primary);
+}
+
+.apt-held-offer-label {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+}
+
+.apt-held-offer-value {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 /* ---------- Sheet form sections ---------- */

@@ -1,6 +1,6 @@
 /**
  * Shapes returned by the database RPCs. These mirror the RETURNS TABLE columns in
- * migrations 001–003 exactly; if you change a function signature there, change it here.
+ * migrations 001–009 exactly; if you change a function signature there, change it here.
  */
 
 /** get_public_salon_by_slug() — one row per bookable branch. */
@@ -55,12 +55,48 @@ export interface SalonExtras {
   requires_approval: boolean;
 }
 
+/**
+ * Menu sections, in the order get_public_services() returns them (migration 009).
+ * `null` means the owner has not sorted that service yet — those come last.
+ */
+export type ServiceCategory = 'HAIR' | 'COLOUR' | 'SKIN' | 'NAILS' | 'GROOMING';
+
 /** get_public_services() */
 export interface ServiceRow {
   id: string;
   name: string;
   default_price: number;
   duration_minutes: number;
+  /** Menu grouping only. Never affects price, duration, or availability. */
+  category: ServiceCategory | null;
+}
+
+/**
+ * get_public_offers() — offers this branch is running that this customer qualifies for.
+ *
+ * Terms, not amounts. The database says "20% off colour"; the portal works out what that
+ * is worth for the services in front of the customer. Nothing here is a price.
+ */
+export interface OfferRow {
+  offer_id: string;
+  campaign_id: string;
+  title: string;
+  discount_type: 'PERCENTAGE' | 'FLAT';
+  discount_value: number;
+  applies_to_all_services: boolean;
+  /** Empty when applies_to_all_services is true. */
+  service_ids: string[];
+  /** True only when the offer reached this customer by name, via target_customer_ids. */
+  is_personal: boolean;
+}
+
+/** get_public_hours() — always seven rows, Monday first. */
+export interface HoursRow {
+  day_of_week: number;
+  day_label: string;
+  open_time: string | null;
+  close_time: string | null;
+  is_closed: boolean;
 }
 
 /** get_branch_availability() */
@@ -100,7 +136,13 @@ export interface CreateBookingResult {
   out_error_message: string | null;
 }
 
-/** A service as staged in the wizard, and as snapshotted into appointments.services. */
+/**
+ * A service as staged in the wizard, and as snapshotted into appointments.services.
+ *
+ * Deliberately narrower than ServiceRow: `category` is a menu label and has no business
+ * being frozen into an appointment row, where it would go stale the moment an owner
+ * re-files the service.
+ */
 export interface SelectedService {
   id: string;
   name: string;

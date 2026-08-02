@@ -1,7 +1,5 @@
 import type { Metadata } from 'next';
 
-import Garland from '@/components/Garland';
-
 /**
  * Portal home.
  *
@@ -12,6 +10,11 @@ import Garland from '@/components/Garland';
  *
  * If a searchable directory is wanted later, it should be an opt-in flag per salon
  * (`salon_profiles.list_publicly`) rather than an implicit consequence of publishing.
+ *
+ * Two audiences reach this URL, and the page is written for both: a customer who typed
+ * the domain instead of following their salon's link, and an owner sizing Hivance up
+ * before they pay for it. The customer needs one instruction; the owner needs to see the
+ * product is composed. Neither needs a marketing page.
  */
 export const metadata: Metadata = {
   title: 'Hivance Bookings',
@@ -19,48 +22,60 @@ export const metadata: Metadata = {
     'Book your next salon appointment in under a minute. Ask your salon for their booking link.',
 };
 
+/**
+ * Three facts about how a booking link works — a definition list, not numbered steps.
+ * There is no sequence to follow here: these are properties of the link, and numbering
+ * them would claim an order the content does not have.
+ */
+const FACTS = [
+  {
+    term: 'The link',
+    desc: 'Every salon on Hivance has its own address. Ask them for it, or find it in their Instagram bio or on WhatsApp.',
+  },
+  {
+    term: 'The menu',
+    desc: 'Their real services at their real prices, with how long each one takes. Nothing is an estimate.',
+  },
+  {
+    term: 'The time',
+    desc: 'Only slots that are genuinely free. Confirm your number and the salon has your booking.',
+  },
+];
+
 export default function HomePage() {
   return (
-    <div className="shell" style={{ paddingBottom: '2rem' }}>
-      <Garland />
-
+    <div className="shell" style={{ paddingBottom: 'var(--sp-8)' }}>
       <main className="wrap">
         <div className="home">
-          <h1 className="home__title">Book your salon in under a minute</h1>
-          <p className="home__lede">
-            Your salon has a Hivance link. Open it to see their menu, pick a time that
-            suits you, and get a WhatsApp confirmation straight away.
+          <p className="home__eyebrow rise">Hivance Bookings</p>
+
+          <h1 className="home__title rise" style={{ '--i': 1 } as React.CSSProperties}>
+            Your salon, one link away
+          </h1>
+
+          <p className="home__lede rise" style={{ '--i': 2 } as React.CSSProperties}>
+            This is where salons on Hivance take their bookings. Open your salon’s own link
+            to see their menu, pick a time that suits you, and get a WhatsApp confirmation
+            straight away.
           </p>
 
-          <div className="home__card">
-            <h2 className="block__title" style={{ marginBottom: '1.25rem' }}>
-              How it works
-            </h2>
-            <ol className="home__how">
-              <li className="home__step">
-                <span className="home__num">1</span>
-                <p className="home__step-text">
-                  Ask your salon for their booking link, or find it on their WhatsApp or
-                  Instagram.
-                </p>
-              </li>
-              <li className="home__step">
-                <span className="home__num">2</span>
-                <p className="home__step-text">
-                  Choose your services. We show the real price and how long it takes.
-                </p>
-              </li>
-              <li className="home__step">
-                <span className="home__num">3</span>
-                <p className="home__step-text">
-                  Pick a time from the slots that are genuinely free, confirm your number,
-                  and you’re done.
-                </p>
-              </li>
-            </ol>
+          <div className="home__card rise" style={{ '--i': 3 } as React.CSSProperties}>
+            <p className="eyebrow">How a booking link works</p>
+
+            <dl className="home__facts">
+              {FACTS.map((fact) => (
+                <div className="home__fact" key={fact.term}>
+                  <dt className="home__fact-term">{fact.term}</dt>
+                  <dd className="home__fact-desc">{fact.desc}</dd>
+                </div>
+              ))}
+            </dl>
           </div>
 
-          <p className="field__help" style={{ marginTop: '1.75rem' }}>
+          <p
+            className="policy rise"
+            style={{ marginTop: 'var(--sp-8)', '--i': 4 } as React.CSSProperties}
+          >
             Run a salon?{' '}
             <a href="https://hivance.app" target="_blank" rel="noopener noreferrer">
               See how Hivance works

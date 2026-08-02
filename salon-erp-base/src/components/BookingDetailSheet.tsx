@@ -5,11 +5,14 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import {
   fetchAvailability,
+  fetchHeldOffer,
   updateAppointmentStatus,
   rescheduleAppointment,
   type Appointment,
   type AvailabilitySlot,
+  type HeldOffer,
 } from '../services/bookingService';
+import { bridgePost } from '../services/whatsappService';
 import '../pages/appointments.css';
 import '../pages/auth/auth.css';
 
@@ -30,6 +33,13 @@ const PILL_LABEL: Record<string, string> = {
   NO_SHOW: 'No-show',
 };
 
+/** "20% off" / "₹300 off" — the offer's terms, which is all the portal ever promised. */
+function offerTerms(offer: HeldOffer): string {
+  return offer.discount_type === 'PERCENTAGE'
+    ? `${offer.discount_value}% off`
+    : `₹${offer.discount_value} off`;
+}
+
 function buildRescheduleDateStrip(): { value: string; label: string }[] {
   const out: { value: string; label: string }[] = [];
   for (let i = 0; i < 7; i++) {
@@ -42,25 +52,32 @@ function buildRescheduleDateStrip(): { value: string; label: string }[] {
   return out;
 }
 
+/**
+ * Tell a customer their booking changed.
+ *
+ * Goes through bridgePost so the staff member's access token is attached: the bridge
+ * authenticates every send and reads the branch from that token. This used to be a bare
+ * fetch with only a Content-Type header, which sent the branch in the body and no identity
+ * at all.
+ *
+ * Still fire-and-forget — a failed notice must not block the reschedule or cancellation
+ * the staff member just performed.
+ */
 async function sendWhatsAppNotice(args: {
   phone: string;
-  branchId: string | null;
   orgName: string;
   text: string;
 }) {
   try {
-    const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
-    if (!bridgeUrl || !args.phone) return;
-    await fetch(`${bridgeUrl}/send`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        to: args.phone,
-        text: args.text,
-        branchId: args.branchId,
-        messageType: 'booking',
-      }),
+    if (!args.phone) return;
+    const res = await bridgePost('send', {
+      to: args.phone,
+      text: args.text,
+      messageType: 'booking',
     });
+    if (!res.ok) {
+      console.error('Failed to send WhatsApp notice:', res.status, await res.text().catch(() => ''));
+    }
   } catch (e) {
     console.error('Failed to send WhatsApp notice', e);
   }
@@ -93,6 +110,34 @@ export default function BookingDetailSheet({ appointment: app, onClose, onChange
   const hasStarted = now !== null && now >= startDateTime.getTime();
 
   const dateStrip = useMemo(() => buildRescheduleDateStrip(), []);
+
+  /**
+   * The offer this customer was shown when they booked online.
+   *
+   * Loaded on demand and allowed to fail silently — most appointments have none, and a
+   * staff member who opens a booking must see the booking regardless. When it does load,
+   * it is the whole point of the show-and-hold decision: the portal promised something,
+   * and this is where the counter finds out what.
+   *
+   * The result is stored WITH the id it was fetched for, and read back only on a match.
+   * That keeps the effect to a single setState in its async callback, and means a stale
+   * result can never be shown against a different offer — which, on a screen whose job is
+   * to tell staff what discount to give, would be the worst possible bug.
+   */
+  const [loadedOffer, setLoadedOffer] = useState<{ offerId: string; offer: HeldOffer | null } | null>(null);
+  const intendedOfferId = app.intended_campaign_offer_id;
+
+  useEffect(() => {
+    if (!intendedOfferId) return;
+    let cancelled = false;
+    fetchHeldOffer(intendedOfferId).then((offer) => {
+      if (!cancelled) setLoadedOffer({ offerId: intendedOfferId, offer });
+    });
+    return () => { cancelled = true; };
+  }, [intendedOfferId]);
+
+  const heldOffer =
+    intendedOfferId && loadedOffer?.offerId === intendedOfferId ? loadedOffer.offer : null;
 
   function openReschedule() {
     setRescheduling(true);
@@ -132,7 +177,6 @@ export default function BookingDetailSheet({ appointment: app, onClose, onChange
       const formattedDate = new Date(newDate).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
       await sendWhatsAppNotice({
         phone: app.customer_phone,
-        branchId: workspace?.branchId ?? null,
         orgName: workspace?.orgName ?? '',
         text: `Hi ${app.customer_name || 'there'},\n\nYour appointment at ${workspace?.orgName} has been rescheduled to ${formattedDate} at ${formatTimeLabel(newTime)}.\n\nSee you then!`,
       });
@@ -167,7 +211,6 @@ export default function BookingDetailSheet({ appointment: app, onClose, onChange
       const formattedDate = new Date(app.appointment_date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
       await sendWhatsAppNotice({
         phone: app.customer_phone,
-        branchId: workspace?.branchId ?? null,
         orgName: workspace?.orgName ?? '',
         text: `Hi ${app.customer_name || 'there'},\n\nWe sincerely apologize, but your appointment at ${workspace?.orgName} on ${formattedDate} has been cancelled due to unforeseen circumstances. Please contact us to reschedule.\n\nThank you for your understanding.`,
       });
@@ -214,6 +257,19 @@ export default function BookingDetailSheet({ appointment: app, onClose, onChange
               )}
               {app.reference_code && (
                 <p className="text-small" style={{ marginTop: '0.375rem' }}>Ref: {app.reference_code}</p>
+              )}
+
+              {/* The held offer. Deliberately worded as something to apply rather than
+                  something already applied — estimated_total above is the full amount, and
+                  the discount is only real once it is on the invoice. */}
+              {heldOffer && (
+                <div className="apt-held-offer">
+                  <span className="apt-held-offer-label">Offer to apply at billing</span>
+                  <span className="apt-held-offer-value">
+                    {heldOffer.title} · {offerTerms(heldOffer)}
+                    {heldOffer.applies_to_all_services ? '' : ' · selected services only'}
+                  </span>
+                </div>
               )}
             </div>
           ) : (

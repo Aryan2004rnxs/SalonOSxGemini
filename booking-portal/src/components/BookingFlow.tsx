@@ -3,10 +3,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { addDays, dateLabels, formatDateLong, formatTime, todayInTimezone } from '@/lib/dates';
-import type { DayStatus, SalonExtras, SalonRow, ServiceRow, SlotRow } from '@/lib/types';
+import { groupByCategory } from '@/lib/menu';
+import { bestOffer } from '@/lib/offers';
+import type {
+  DayStatus,
+  OfferRow,
+  SalonExtras,
+  SalonRow,
+  ServiceRow,
+  SlotRow,
+} from '@/lib/types';
 
 import DetailsSheet from './DetailsSheet';
 import Confirmation from './Confirmation';
+import OfferNote from './OfferNote';
 
 /**
  * The booking wizard.
@@ -19,20 +29,29 @@ import Confirmation from './Confirmation';
  *     Sections they cannot act on yet are dimmed rather than removed, so the shape of
  *     the task is visible from the start.
  *
- *  2. AUTO-ADVANCE BY SCROLL. Choosing a service scrolls the day strip into view;
+ *  2. THE MENU IS GROUPED, as a printed salon menu is. Hair, Colour, Skin, Nails,
+ *     Grooming — the owner files each service under one (migration 009), and a salon with
+ *     forty services becomes readable instead of a wall. Services the owner has not filed
+ *     yet fall under "More services" at the end rather than disappearing.
+ *
+ *  3. AUTO-ADVANCE BY SCROLL. Choosing a service scrolls the day strip into view;
  *     choosing a day scrolls to times. Momentum without taking control away.
  *
- *  3. TIMES GROUPED BY PART OF DAY. "Morning / Afternoon / Evening" is how people
+ *  4. TIMES GROUPED BY PART OF DAY. "Morning / Afternoon / Evening" is how people
  *     actually think about when they can get to a salon. A flat 20-slot grid is a
  *     database view, not a human one.
  *
- *  4. DURATION IS VISIBLE AND HONEST. The hint shows the real total, and the slot grid
+ *  5. DURATION IS VISIBLE AND HONEST. The hint shows the real total, and the slot grid
  *     re-fetches when services change, because a 90-minute colour genuinely has fewer
  *     start times than a 15-minute trim. Surfacing that prevents the "why is my time
  *     gone?" confusion.
  *
- *  5. SCARCITY, ONLY WHEN TRUE. "1 left" appears only when remaining === 1. It is
+ *  6. SCARCITY, ONLY WHEN TRUE. "1 left" appears only when remaining === 1. It is
  *     derived from real capacity, never a nudge.
+ *
+ *  7. THE OFFER IS SHOWN, NOT APPLIED. The amount recorded on the appointment is always
+ *     the full price; the offer is held on the row for staff to apply at billing. Every
+ *     line of copy about money therefore says "at the salon".
  */
 
 type Props = {
@@ -40,6 +59,8 @@ type Props = {
   branch: SalonRow;
   extras: SalonExtras | null;
   services: ServiceRow[];
+  /** Offers this customer qualifies for, resolved server-side. */
+  offers: OfferRow[];
   prefillPhone: string;
   /** Verified number remembered for this browser (30-day cookie), or ''. */
   rememberedPhone: string;
@@ -48,6 +69,15 @@ type Props = {
 type Result = {
   referenceCode: string | null;
   needsApproval: boolean;
+  /**
+   * Whether the offer is really on the appointment, as read back from the row.
+   *
+   * The ticket shows the discount line only when this is true. An offer that expired while
+   * the customer was choosing a time is dropped by create_booking(), and printing it
+   * anyway would send them to the counter expecting a reduction nobody there has a record
+   * of — the exact failure the show-and-hold design exists to prevent.
+   */
+  offerHeld: boolean;
   message: string | null;
 };
 
@@ -62,6 +92,7 @@ export default function BookingFlow({
   branch,
   extras,
   services,
+  offers,
   prefillPhone,
   rememberedPhone,
 }: Props) {
@@ -75,6 +106,18 @@ export default function BookingFlow({
   const [slots, setSlots] = useState<SlotRow[]>([]);
   const [dayStatus, setDayStatus] = useState<DayStatus | null>(null);
   const [loadingSlots, setLoadingSlots] = useState(false);
+  /**
+   * True when the availability request itself failed, as opposed to succeeding and
+   * returning nothing.
+   *
+   * Kept apart from `slots` and `dayStatus` because an empty slot list has two completely
+   * different meanings — "every place is taken" and "we could not find out" — and telling
+   * a customer the salon is fully booked when the network dropped sends them somewhere
+   * else for a haircut that was actually available.
+   */
+  const [slotsFailed, setSlotsFailed] = useState(false);
+  /** Bumped by the retry button; it is in the availability effect's dependency list. */
+  const [retry, setRetry] = useState(0);
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
@@ -88,6 +131,24 @@ export default function BookingFlow({
   );
   const totalMinutes = chosen.reduce((sum, s) => sum + s.duration_minutes, 0);
   const totalPrice = chosen.reduce((sum, s) => sum + Number(s.default_price), 0);
+
+  /**
+   * The single offer worth showing for this basket, recomputed as it changes.
+   *
+   * Not applied to any total — `held` is what staff will take off at the counter, and the
+   * booking still records `totalPrice`.
+   */
+  const held = useMemo(() => bestOffer(offers, chosen), [offers, chosen]);
+
+  /** Services inside the held offer's scope, for the hairline under their price. */
+  const offeredIds = useMemo(() => {
+    if (!held) return new Set<string>();
+    if (held.offer.applies_to_all_services) return new Set(chosen.map((s) => s.id));
+    return new Set(held.offer.service_ids);
+  }, [held, chosen]);
+
+  /** The menu, grouped as a printed menu is. Order comes from the database. */
+  const groups = useMemo(() => groupByCategory(services), [services]);
 
   const days = useMemo(() => {
     const horizon = Math.min(branch.max_advance_days ?? 14, 21);
@@ -135,11 +196,13 @@ export default function BookingFlow({
           }))
         );
         setDayStatus(data.dayStatus);
+        setSlotsFailed(false);
       })
       .catch((err) => {
         if ((err as Error).name !== 'AbortError') {
           setSlots([]);
           setDayStatus(null);
+          setSlotsFailed(true);
         }
       })
       .finally(() => {
@@ -147,7 +210,7 @@ export default function BookingFlow({
       });
 
     return () => controller.abort();
-  }, [slug, branch.branch_id, date, totalMinutes, chosen.length]);
+  }, [slug, branch.branch_id, date, totalMinutes, chosen.length, retry]);
 
   const toggleService = useCallback(
     (id: string) => {
@@ -185,6 +248,10 @@ export default function BookingFlow({
         time={time}
         services={chosen}
         totalPrice={totalPrice}
+        // Gated on the row, not on what was on screen a moment ago: if create_booking()
+        // dropped the offer, the ticket must show the full price.
+        offerTitle={result.offerHeld ? (held?.offer.title ?? null) : null}
+        offerAmount={result.offerHeld ? (held?.amount ?? 0) : 0}
         referenceCode={result.referenceCode}
         needsApproval={result.needsApproval}
         message={result.message}
@@ -203,70 +270,91 @@ export default function BookingFlow({
 
   return (
     <>
-      <div className="sheet">
+      <div className="card card--lifted rise" style={{ '--i': 7 } as React.CSSProperties}>
         {/* ---------------- Services ---------------- */}
-        <section className="block" aria-labelledby="h-services">
-          <div className="block__head">
-            <h2 className="block__title" id="h-services">
+        <section className="section" aria-labelledby="h-services">
+          <div className="section__head">
+            <h2 className="section__title" id="h-services">
               Choose your services
             </h2>
-            <span className="block__hint">
-              {hasServices ? `${chosen.length} chosen · ${formatDuration(totalMinutes)}` : 'None yet'}
+            <span className="section__hint">
+              {hasServices ? `${chosen.length} chosen · ${formatDuration(totalMinutes)}` : null}
             </span>
           </div>
 
           {services.length === 0 ? (
             <div className="notice notice--quiet">
-              <span className="notice__glyph" aria-hidden="true">
-                ✻
-              </span>
-              <div>
-                <span className="notice__title">No services listed yet</span>
-                <p className="notice__text">
-                  This salon has not published its menu. Please call to book.
-                </p>
-              </div>
+              <span className="notice__title">No services listed yet</span>
+              <p className="notice__text">
+                This salon has not published its menu. Give them a call and they will book
+                you in.
+              </p>
             </div>
           ) : (
-            <div className="services">
-              {services.map((s) => {
-                const on = selectedIds.includes(s.id);
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className="service"
-                    aria-pressed={on}
-                    onClick={() => toggleService(s.id)}
-                  >
-                    <span className="service__mark" aria-hidden="true">
-                      ✓
-                    </span>
-                    <span className="service__body">
-                      <span className="service__name">{s.name}</span>
-                      <span className="service__duration">
-                        {formatDuration(s.duration_minutes)}
-                      </span>
-                    </span>
-                    <span className="service__price">{rupees(s.default_price)}</span>
-                  </button>
-                );
-              })}
+            <div className="menu">
+              {groups.map((group) => (
+                <div className="menu__group" key={group.key}>
+                  {/* A single-group menu needs no heading: the section title above already
+                      says what these are, and a lone "Hair" label would be noise. */}
+                  {groups.length > 1 && <p className="menu__heading">{group.label}</p>}
+
+                  {group.services.map((s) => {
+                    const on = selectedIds.includes(s.id);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className="service"
+                        aria-pressed={on}
+                        onClick={() => toggleService(s.id)}
+                      >
+                        <span className="service__mark" aria-hidden="true">
+                          ✓
+                        </span>
+                        <span className="service__body">
+                          <span className="service__name">{s.name}</span>
+                          <span className="service__duration">
+                            {formatDuration(s.duration_minutes)}
+                          </span>
+                        </span>
+                        <span
+                          className={`service__price${
+                            on && offeredIds.has(s.id) ? ' service__price--offered' : ''
+                          }`}
+                        >
+                          {rupees(s.default_price)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {held && (
+            <div style={{ marginTop: '1.25rem' }}>
+              <OfferNote
+                offer={held.offer}
+                amount={held.amount}
+                chosen={chosen}
+                rupees={rupees}
+              />
             </div>
           )}
         </section>
 
         {/* ---------------- Day ---------------- */}
         <section
-          className={`block${hasServices ? '' : ' block--waiting'}`}
+          className={`section${hasServices ? '' : ' section--waiting'}`}
           aria-labelledby="h-day"
           ref={daysRef}
         >
-          <div className="block__head">
-            <h2 className="block__title" id="h-day">
+          <div className="section__head">
+            <h2 className="section__title" id="h-day">
               Pick a day
             </h2>
-            <span className="block__hint">Next {days.length} days</span>
+            <span className="section__hint">Next {days.length} days</span>
           </div>
 
           <div className="days" role="group" aria-label="Choose a date">
@@ -292,22 +380,22 @@ export default function BookingFlow({
 
         {/* ---------------- Time ---------------- */}
         <section
-          className={`block${hasServices ? '' : ' block--waiting'}`}
+          className={`section${hasServices ? '' : ' section--waiting'}`}
           aria-labelledby="h-time"
           ref={timesRef}
         >
-          <div className="block__head">
-            <h2 className="block__title" id="h-time">
+          <div className="section__head">
+            <h2 className="section__title" id="h-time">
               Pick a time
             </h2>
-            <span className="block__hint">
+            <span className="section__hint">
               {hasServices ? `${formatDuration(totalMinutes)} needed` : ''}
             </span>
           </div>
 
           <div aria-live="polite">
             {!hasServices ? (
-              <p className="notice__text" style={{ color: 'var(--muted)' }}>
+              <p className="notice__text">
                 Choose a service first and we will show the open times.
               </p>
             ) : loadingSlots ? (
@@ -315,6 +403,24 @@ export default function BookingFlow({
                 {Array.from({ length: 8 }, (_, i) => (
                   <div className="skeleton" key={i} />
                 ))}
+              </div>
+            ) : slotsFailed ? (
+              /* Not "fully booked" — we do not know. Offering the next day here would be
+                 advice we cannot stand behind, so the action is to ask again. */
+              <div className="notice notice--error">
+                <span className="notice__title">Couldn’t load the times</span>
+                <p className="notice__text">
+                  The connection dropped before the open times came through. This is on us,
+                  not on the salon — try again.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  style={{ marginTop: '0.875rem' }}
+                  onClick={() => setRetry((n) => n + 1)}
+                >
+                  Try again
+                </button>
               </div>
             ) : availableSlots.length === 0 ? (
               <ClosedNotice status={visibleDayStatus} onNextDay={() => pickDate(addDays(date, 1))} />
@@ -364,18 +470,32 @@ export default function BookingFlow({
         </section>
       </div>
 
-      {/* ---------------- Sticky summary ---------------- */}
+      {/* ---------------- The stub ----------------
+          The signature element. A card assembles itself here as the booking becomes real:
+          the brass spine first, then the services, then the day and time, then the amount.
+          On success this same object resolves into the ticket carrying the reference code.
+          Each line is keyed so it re-animates only when its content actually changes. */}
       <div className="bar">
         <div className="bar__inner">
-          <div className="bar__info">
-            <div className="bar__when">
+          <div className="stub">
+            <div className="stub__line" key={stubServicesKey(chosen)}>
               {!hasServices
-                ? 'Choose services to begin'
+                ? 'Nothing chosen yet'
+                : `${chosen.map((s) => s.name).join(' · ')}`}
+            </div>
+            <div className="stub__line" key={`${date}-${time ?? 'none'}`}>
+              {!hasServices
+                ? 'Pick a service to begin'
                 : time
-                  ? `${formatDateLong(date)} at ${formatTime(time)}`
+                  ? `${formatDateLong(date)}, ${formatTime(time)}`
                   : `${formatDateLong(date)} · pick a time`}
             </div>
-            <div className="bar__amount">{rupees(totalPrice)}</div>
+            {hasServices && (
+              <div className="stub__amount" key={`${totalPrice}-${held?.amount ?? 0}`}>
+                {rupees(held ? totalPrice - held.amount : totalPrice)}
+                {held && <span className="stub__was">{rupees(totalPrice)}</span>}
+              </div>
+            )}
           </div>
           <button
             type="button"
@@ -383,7 +503,7 @@ export default function BookingFlow({
             disabled={!hasServices || !time}
             onClick={() => setSheetOpen(true)}
           >
-            Book now
+            Continue
           </button>
         </div>
       </div>
@@ -397,6 +517,9 @@ export default function BookingFlow({
           time={time}
           services={chosen}
           totalPrice={totalPrice}
+          offerTitle={held?.offer.title ?? null}
+          offerAmount={held?.amount ?? 0}
+          intendedOfferId={held?.offer.offer_id ?? null}
           requireOtp={branch.require_otp}
           cancellationPolicy={branch.cancellation_policy}
           prefillPhone={prefillPhone}
@@ -421,6 +544,11 @@ type ApiSlot = {
   reason: 'TOO_SOON' | 'FULL' | null;
   remaining: number;
 };
+
+/** Stable key for the stub's services line, so it animates on change and not on re-render. */
+function stubServicesKey(chosen: { id: string }[]): string {
+  return chosen.map((s) => s.id).join(',') || 'empty';
+}
 
 function toMinutes(t: string): number {
   const [h, m] = t.split(':').map(Number);
@@ -538,27 +666,22 @@ function ClosedNotice({
 
   return (
     <div className="notice">
-      <span className="notice__glyph" aria-hidden="true">
-        ✻
-      </span>
-      <div>
-        <span className="notice__title">{isFull ? 'Fully booked' : copy?.title}</span>
-        <p className="notice__text">
-          {isFull
-            ? 'Every place is taken on this day. The next day usually has room.'
-            : copy?.text}
-        </p>
-        {(isFull || status?.status_code === 'WEEKLY_OFF' || status?.status_code === 'HOLIDAY') && (
-          <button
-            type="button"
-            className="btn btn--ghost"
-            style={{ marginTop: '0.875rem', padding: '0.5rem 1rem', fontSize: '0.875rem' }}
-            onClick={onNextDay}
-          >
-            Try the next day
-          </button>
-        )}
-      </div>
+      <span className="notice__title">{isFull ? 'Fully booked' : copy?.title}</span>
+      <p className="notice__text">
+        {isFull
+          ? 'Every place is taken on this day. The next day usually has room.'
+          : copy?.text}
+      </p>
+      {(isFull || status?.status_code === 'WEEKLY_OFF' || status?.status_code === 'HOLIDAY') && (
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          style={{ marginTop: '0.875rem' }}
+          onClick={onNextDay}
+        >
+          Try the next day
+        </button>
+      )}
     </div>
   );
 }

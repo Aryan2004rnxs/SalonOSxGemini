@@ -5,6 +5,7 @@ import { ArrowLeft, Search, CheckCircle2, User, Plus, X, IndianRupee, Loader2, G
 import { GoogleGenAI, Type } from '@google/genai';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { bridgePost } from '../services/whatsappService';
 import './dashboard.css';
 import './auth/auth.css';
 import '../components/InvoiceEditModal.css';
@@ -1323,24 +1324,20 @@ export default function NewWalkInPage() {
       const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
       if (cleanPhone.length === 10) {
         // Fire-and-forget: the receipt send must never block the success screen's navigation.
-        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
         const serviceNames = selectedServices.map(s => s.name).join(', ');
         const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace?.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
-        fetch(`${bridgeUrl}/send`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            to: cleanPhone,
-            text: receiptMessage, // Fallback for manual routes if needed
-            templateVariables: [
-              name.trim() || 'Customer', // {{1}}
-              workspace?.orgName || 'SalonOS', // {{2}}
-              serviceNames, // {{3}}
-              totalAmount // {{4}}
-            ],
-            branchId: workspace?.branchId,
-            messageType: 'billing'
-          })
+        // bridgePost attaches the staff access token. The bridge authenticates every send
+        // and reads the branch from that token, so branchId is no longer sent in the body.
+        bridgePost('send', {
+          to: cleanPhone,
+          text: receiptMessage, // Fallback for manual routes if needed
+          templateVariables: [
+            name.trim() || 'Customer', // {{1}}
+            workspace?.orgName || 'SalonOS', // {{2}}
+            serviceNames, // {{3}}
+            totalAmount // {{4}}
+          ],
+          messageType: 'billing'
         }).catch(e => console.error('Failed to send receipt via WhatsApp', e));
       }
 
@@ -1417,24 +1414,19 @@ export default function NewWalkInPage() {
       // Send automated WhatsApp Receipt if phone exists.
       // Fire-and-forget: must never block the success screen's navigation.
       if (cleanPhone.length === 10) {
-        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
         const serviceNames = selectedServices.map(s => s.name).join(', ');
         const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
-        fetch(`${bridgeUrl}/send`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            to: cleanPhone,
-            text: receiptMessage, // Fallback
-            templateVariables: [
-              name.trim() || 'Customer', // {{1}}
-              workspace.orgName || 'SalonOS', // {{2}}
-              serviceNames, // {{3}}
-              totalAmount // {{4}}
-            ],
-            branchId: workspace.branchId,
-            messageType: 'billing'
-          })
+        // Authenticated via bridgePost; the branch is derived from the token server-side.
+        bridgePost('send', {
+          to: cleanPhone,
+          text: receiptMessage, // Fallback
+          templateVariables: [
+            name.trim() || 'Customer', // {{1}}
+            workspace.orgName || 'SalonOS', // {{2}}
+            serviceNames, // {{3}}
+            totalAmount // {{4}}
+          ],
+          messageType: 'billing'
         }).catch(e => console.error('Failed to send receipt via WhatsApp', e));
       }
 

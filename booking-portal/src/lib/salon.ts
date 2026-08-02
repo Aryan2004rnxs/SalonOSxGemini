@@ -3,6 +3,8 @@ import 'server-only';
 import { getServiceClient } from './supabase-server';
 import type {
   DayStatus,
+  HoursRow,
+  OfferRow,
   ResolvedSalon,
   SalonExtras,
   SalonRow,
@@ -146,6 +148,53 @@ export async function getServices(branchId: string): Promise<ServiceRow[]> {
     return [];
   }
   return (data ?? []) as ServiceRow[];
+}
+
+/**
+ * The week, as the owner maintains it in Booking Setup → Hours.
+ *
+ * Always seven rows, Monday first (the RPC rotates Postgres's 0=Sunday). A weekday with
+ * no row in branch_operating_hours comes back is_closed, so a gap in the data reads as
+ * "closed" rather than vanishing from the week.
+ */
+export async function getHours(branchId: string): Promise<HoursRow[]> {
+  const supabase = getServiceClient();
+  const { data, error } = await supabase.rpc('get_public_hours', {
+    p_branch_id: branchId,
+  });
+
+  if (error) {
+    logRpcError('getHours', { branchId }, error);
+    return [];
+  }
+  return (data ?? []) as HoursRow[];
+}
+
+/**
+ * Offers this branch is running that this phone number qualifies for.
+ *
+ * `phone` is optional and is never echoed back: the RPC returns the same shape whether
+ * the number is known or not, so a caller cannot use this to test whether a phone belongs
+ * to an existing customer. Pass null before the customer has identified themselves.
+ *
+ * Returns [] on any failure, deliberately. An offer is a bonus; a broken offers read must
+ * never be able to stop someone from booking a haircut.
+ */
+export async function getOffers(
+  branchId: string,
+  phone: string | null = null
+): Promise<OfferRow[]> {
+  const supabase = getServiceClient();
+  const { data, error } = await supabase.rpc('get_public_offers', {
+    p_branch_id: branchId,
+    p_phone: phone,
+  });
+
+  if (error) {
+    logRpcError('getOffers', { branchId, hasPhone: Boolean(phone) }, error);
+    return [];
+  }
+  return (data ?? []) as OfferRow[];
 }
 
 /**

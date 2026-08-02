@@ -10,7 +10,7 @@ import {
   sendSmsCode,
   verifySmsCode,
 } from '@/lib/firebase-client';
-import type { ServiceRow } from '@/lib/types';
+import type { SelectedService } from '@/lib/types';
 
 import { formatDuration, rupees } from './BookingFlow';
 
@@ -40,8 +40,19 @@ type Props = {
   salonName: string;
   date: string;
   time: string;
-  services: ServiceRow[];
+  services: SelectedService[];
   totalPrice: number;
+  /** The held offer's title, or null. Display only. */
+  offerTitle: string | null;
+  /** What the offer is worth on this basket, in whole rupees. 0 when there is none. */
+  offerAmount: number;
+  /**
+   * The offer id to record on the appointment so staff can apply it at billing.
+   *
+   * Sent to the server, where create_booking() re-checks eligibility and stores NULL if
+   * the check fails. It never reduces the recorded total.
+   */
+  intendedOfferId: string | null;
   requireOtp: boolean;
   cancellationPolicy: string | null;
   prefillPhone: string;
@@ -51,6 +62,8 @@ type Props = {
   onBooked: (r: {
     referenceCode: string | null;
     needsApproval: boolean;
+    /** True only if the offer survived create_booking()'s re-check and is on the row. */
+    offerHeld: boolean;
     message: string | null;
   }) => void;
 };
@@ -68,6 +81,9 @@ export default function DetailsSheet(props: Props) {
     time,
     services,
     totalPrice,
+    offerTitle,
+    offerAmount,
+    intendedOfferId,
     requireOtp,
     cancellationPolicy,
     prefillPhone,
@@ -187,6 +203,7 @@ export default function DetailsSheet(props: Props) {
         customerName: name,
         serviceIds: services.map((s) => s.id),
         customerNotes: notes,
+        ...(intendedOfferId ? { intendedOfferId } : {}),
         ...(firebaseIdToken ? { firebaseIdToken } : {}),
       }),
     });
@@ -204,6 +221,7 @@ export default function DetailsSheet(props: Props) {
     onBooked({
       referenceCode: data.referenceCode ?? null,
       needsApproval: Boolean(data.needsApproval),
+      offerHeld: Boolean(data.offerHeld),
       message: data.message ?? null,
     });
   }
@@ -302,10 +320,30 @@ export default function DetailsSheet(props: Props) {
                 </span>
                 <span className="recap__value">{formatDuration(totalMinutes)}</span>
               </div>
+
+              {/* The offer, as a line the customer can read against the total — not as a
+                  new price. The total below is what they pay after staff apply it, and the
+                  footnote says who applies it, because the appointment itself records the
+                  full amount until the counter does. */}
+              {offerTitle && offerAmount > 0 && (
+                <div className="recap__row recap__row--offer">
+                  <span className="recap__label">{offerTitle}</span>
+                  <span className="recap__value">−{rupees(offerAmount)}</span>
+                </div>
+              )}
+
               <div className="recap__row recap__row--total">
                 <span>Pay at the salon</span>
-                <span className="recap__value">{rupees(totalPrice)}</span>
+                <span className="recap__value">
+                  {rupees(Math.max(0, totalPrice - offerAmount))}
+                </span>
               </div>
+
+              {offerTitle && offerAmount > 0 && (
+                <p className="recap__foot">
+                  The salon applies your offer when you pay. Show this booking at reception.
+                </p>
+              )}
             </div>
 
             <div className="field">
@@ -382,9 +420,6 @@ export default function DetailsSheet(props: Props) {
 
             {error && (
               <div className="notice notice--error" role="alert" style={{ marginBottom: '1rem' }}>
-                <span className="notice__glyph" aria-hidden="true">
-                  !
-                </span>
                 <p className="notice__text">{error}</p>
               </div>
             )}
@@ -453,16 +488,13 @@ export default function DetailsSheet(props: Props) {
 
             {error && (
               <div className="notice notice--error" role="alert" style={{ marginBottom: '1rem' }}>
-                <span className="notice__glyph" aria-hidden="true">
-                  !
-                </span>
                 <p className="notice__text">{error}</p>
               </div>
             )}
 
             <button
               type="button"
-              className="btn btn--green btn--block"
+              className="btn btn--primary btn--block"
               disabled={busy || code.length !== 6}
               onClick={verifyAndBook}
             >

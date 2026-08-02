@@ -7,7 +7,7 @@ import {
   Store
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { getWhatsAppSettings, getWhatsAppPermissions, type WhatsAppSettings, type WhatsAppPermissions } from '../services/whatsappService';
+import { getWhatsAppSettings, getWhatsAppPermissions, bridgePost, type WhatsAppSettings, type WhatsAppPermissions } from '../services/whatsappService';
 import { fetchBranchSlug } from '../services/bookingSetupService';
 import './customers.css';
 
@@ -776,25 +776,17 @@ export default function CustomersPage() {
 
     if (deliveryChannel === 'AUTOMATED') {
       try {
-        const bridgeUrl = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'https://salonosxgemini.onrender.com/api/whatsapp';
-        if (bridgeUrl) {
-          const res = await fetch(`${bridgeUrl}/campaign/send`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              targets: campaignTargets,
-              branchId: workspace?.branchId,
-              messageType: 'campaign'
-            })
-          });
-          
-          if (!res.ok) {
-            const errData = await res.json();
-            alert(`Campaign failed: ${errData.error || 'Unknown error'}`);
-            return;
-          }
-        } else {
-          console.warn('VITE_WHATSAPP_BRIDGE_URL is not set. Sending is mocked.');
+        // Campaigns are staff-only on the bridge and are authorised by the access token
+        // bridgePost attaches; the branch is read from that token, not from this body.
+        const res = await bridgePost('campaign/send', {
+          targets: campaignTargets,
+          messageType: 'campaign'
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => null);
+          alert(`Campaign failed: ${errData?.error || res.statusText || 'Unknown error'}`);
+          return;
         }
 
         // Deduct local credits for UI feel, but actual wallet is verified by backend

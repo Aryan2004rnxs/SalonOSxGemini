@@ -52,6 +52,7 @@ export async function POST(request: Request) {
     serviceIds,
     customerNotes,
     firebaseIdToken,
+    intendedOfferId,
   } = parsed.data;
 
   // 1. Resolve and authorize the salon/branch pair.
@@ -140,6 +141,11 @@ export async function POST(request: Request) {
   const uniqueServices = Array.from(new Map(services.map((s) => [s.id, s])).values());
 
   // 4. Create the booking. All remaining validation lives in the RPC.
+  //
+  //    p_intended_offer_id records the offer the customer was shown so staff see it at
+  //    billing. It is NOT applied here and does NOT reduce estimated_total: the RPC
+  //    re-checks eligibility (offer_is_eligible_for) and stores NULL if it fails, so an
+  //    offer id belonging to another salon is silently dropped rather than honoured.
   const supabase = getServiceClient();
   const { data, error } = await supabase.rpc('create_booking', {
     p_branch_id: branchId,
@@ -151,6 +157,7 @@ export async function POST(request: Request) {
     p_customer_notes: customerNotes?.trim() || null,
     p_source: 'PUBLIC_PORTAL',
     p_is_phone_verified: true,
+    p_intended_offer_id: intendedOfferId ?? null,
   });
 
   if (error) {
@@ -183,14 +190,12 @@ export async function POST(request: Request) {
   // when the response is returned, which kills fire-and-forget promises.
   const salonName = salonDisplayName(branch);
   const whatsappStatus = await sendConfirmation({
-    phone,
     customerName: customerName?.trim() || null,
     salonName,
     branchName: branch.branch_name,
     date,
     startTime,
     referenceCode: result.out_reference_code,
-    branchId,
     appointmentId: result.out_appointment_id,
     googleMapsUrl: branch.google_maps_url,
     contactNumber: branch.public_phone || branch.whatsapp_number,
@@ -200,25 +205,52 @@ export async function POST(request: Request) {
   // confirms manually, so the UI must not promise a confirmed slot.
   const needsApproval = result.out_error_code === 'NEEDS_APPROVAL';
 
+  /**
+   * Whether the offer actually landed on the row.
+   *
+   * create_booking() re-checks the offer through offer_is_eligible_for() and silently
+   * stores NULL if it no longer holds — the right call, because a campaign that ended
+   * while someone was picking a time must not fail a booking they have already made. But
+   * silent on the database side cannot mean silent on the screen: the confirmation would
+   * otherwise print "−₹1,200" for a discount no longer on the appointment, and the
+   * customer would arrive expecting money off that the counter knows nothing about.
+   *
+   * Read back rather than inferred, so the ticket states what the appointment says.
+   */
+  let offerHeld = false;
+  if (intendedOfferId && result.out_appointment_id) {
+    const { data: row } = await supabase
+      .from('appointments')
+      .select('intended_campaign_offer_id')
+      .eq('id', result.out_appointment_id)
+      .maybeSingle();
+    offerHeld = row?.intended_campaign_offer_id === intendedOfferId;
+  }
+
   return NextResponse.json({
     ok: true,
     appointmentId: result.out_appointment_id,
     referenceCode: result.out_reference_code,
     needsApproval,
+    offerHeld,
     message: needsApproval ? result.out_error_message : null,
   });
 }
 
-/** Fire-and-forget confirmation message. Errors are logged, never thrown. */
+/**
+ * Fire-and-forget confirmation message. Errors are logged, never thrown.
+ *
+ * Note what is absent: no phone, no branch id. The bridge reads both off the appointment
+ * row identified by `appointmentId`, so this function cannot influence who gets messaged or
+ * whose wallet pays — see the body comment for why that matters.
+ */
 async function sendConfirmation(args: {
-  phone: string;
   customerName: string | null;
   salonName: string;
   branchName: string;
   date: string;
   startTime: string;
   referenceCode: string | null;
-  branchId: string;
   appointmentId: string | null;
   googleMapsUrl?: string | null;
   contactNumber?: string | null;
@@ -246,14 +278,49 @@ async function sendConfirmation(args: {
   }
   text += `.\n\nSee you soon!\n\nReply STOP to unsubscribe.`;
 
+  /**
+   * The shared secret the bridge authenticates this call with.
+   *
+   * No fallback literal. The previous `|| 'salonos-internal-bridge-key'` meant that if the
+   * variable was ever missing in production, the portal happily authenticated with a string
+   * published in the repository — and the bridge, which had the same default, accepted it.
+   * A missing secret now fails this one send instead of silently downgrading the whole
+   * trust boundary to a known value.
+   */
+  const serviceKey = process.env.INTERNAL_SERVICE_KEY;
+  if (!serviceKey) {
+    console.error('[sendConfirmation] INTERNAL_SERVICE_KEY is not set; refusing to call the bridge');
+    return { success: false, error: 'NO_SERVICE_KEY' };
+  }
+
+  if (!args.appointmentId) {
+    // The bridge derives the branch and the recipient from this id, so there is nothing
+    // for it to authorise without one.
+    console.error('[sendConfirmation] no appointmentId; cannot dispatch');
+    return { success: false, error: 'NO_APPOINTMENT_ID' };
+  }
+
   try {
+    const timestamp = Date.now().toString();
+
     const res = await fetch(`${bridgeUrl.replace(/\/+$/, '')}/send`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ 
-        to: args.phone, 
-        text, 
-        branchId: args.branchId,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Internal-Service-Key': serviceKey,
+        'X-Timestamp': timestamp
+      },
+      body: JSON.stringify({
+        /*
+         * The branch and the recipient phone are NOT sent.
+         *
+         * The bridge reads both from the appointment row instead. Sending them would mean a
+         * leaked service key could name any branch (debiting that salon's wallet) and any
+         * number (redirecting a paid message). The appointment id is a claim the bridge can
+         * verify against the database; a branch id in a request body is not.
+         */
+        appointmentId: args.appointmentId,
+        text,
         messageType: 'booking_confirmation',
         templateVariables: [
           args.customerName || 'Customer',

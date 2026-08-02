@@ -2,8 +2,6 @@
 
 import { useEffect } from 'react';
 
-import Garland from '@/components/Garland';
-
 /**
  * Unexpected failure boundary — a database timeout, a bad RPC response, anything the
  * happy paths did not anticipate.
@@ -12,42 +10,46 @@ import Garland from '@/components/Garland';
  * better than asking someone to start their booking again. We never surface the raw
  * error text, which can leak internals.
  */
-export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function Error({
+  error,
+  reset,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+}) {
   useEffect(() => {
     console.error('[booking-portal] unhandled error', error);
   }, [error]);
 
   return (
-    <div className="shell" style={{ paddingBottom: '2rem' }}>
-      <Garland beads={5} />
-
+    <div className="shell" style={{ paddingBottom: 'var(--sp-8)' }}>
       <main className="wrap">
         <div className="home">
-          <h1 className="home__title">Something went wrong</h1>
-          <p className="home__lede">
+          <p className="home__eyebrow rise">Not completed</p>
+
+          <h1 className="home__title rise" style={{ '--i': 1 } as React.CSSProperties}>
+            Something went wrong
+          </h1>
+
+          <p className="home__lede rise" style={{ '--i': 2 } as React.CSSProperties}>
             Your booking was not completed. Nothing has been charged and no slot has been
             held.
           </p>
 
-          <div className="home__card">
+          <div className="home__card rise" style={{ '--i': 3 } as React.CSSProperties}>
             <div className="notice notice--error">
-              <span className="notice__glyph" aria-hidden="true">
-                !
-              </span>
-              <div>
-                <span className="notice__title">Try again</span>
-                <p className="notice__text">
-                  This is usually a brief connection problem. If it keeps happening, call
-                  the salon and they will book you in directly.
-                </p>
-              </div>
+              <span className="notice__title">What happened</span>
+              <p className="notice__text">
+                This is usually a brief connection problem. If it keeps happening, call the
+                salon and they will book you in directly.
+              </p>
             </div>
 
             <button
               type="button"
               className="btn btn--primary btn--block"
               onClick={reset}
-              style={{ marginTop: '1.25rem' }}
+              style={{ marginTop: 'var(--sp-5)' }}
             >
               Try again
             </button>

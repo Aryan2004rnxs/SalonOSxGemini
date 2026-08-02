@@ -1,20 +1,22 @@
 'use client';
 
 import { formatDateLong, formatTime } from '@/lib/dates';
-import type { ServiceRow } from '@/lib/types';
+import type { SelectedService } from '@/lib/types';
 
 import { formatDuration, rupees } from './BookingFlow';
 
 /**
  * The confirmation.
  *
- * This screen decides whether someone books again, so it does three jobs rather than
- * one: it reassures (the bloom + the reference code), it removes the next friction
- * (add to calendar, directions, call), and it tells the truth about what happens next.
+ * This screen decides whether someone books again, so it does three jobs rather than one:
+ * it reassures, it removes the next friction (calendar, directions, call), and it tells
+ * the truth about what happens next.
  *
- * The bloom is a marigold opening — the payoff for the garland at the top of the page.
- * It plays once, only on success, and resolves to a static flower under
- * prefers-reduced-motion rather than disappearing.
+ * There is no ornament here. The stub the customer has been assembling along the bottom of
+ * the screen — brass spine, tabular figures, the same measure — resolves into this ticket
+ * with a reference code printed on it. The thing they were building turns out to be the
+ * thing they receive, which is a stronger payoff than any animation, and it is the one
+ * signature element the whole design spends its boldness on.
  */
 
 type Props = {
@@ -27,8 +29,12 @@ type Props = {
   whereLabel: string;
   date: string;
   time: string | null;
-  services: ServiceRow[];
+  services: SelectedService[];
   totalPrice: number;
+  /** The held offer's title, or null. */
+  offerTitle: string | null;
+  /** What it is worth on this basket. Staff apply it at the counter. */
+  offerAmount: number;
   referenceCode: string | null;
   needsApproval: boolean;
   message: string | null;
@@ -43,6 +49,8 @@ export default function Confirmation({
   time,
   services,
   totalPrice,
+  offerTitle,
+  offerAmount,
   referenceCode,
   needsApproval,
   message,
@@ -50,24 +58,12 @@ export default function Confirmation({
   mapsUrl,
 }: Props) {
   const totalMinutes = services.reduce((s, x) => s + x.duration_minutes, 0);
+  const hasOffer = Boolean(offerTitle) && offerAmount > 0;
+  const payable = Math.max(0, totalPrice - offerAmount);
 
   return (
-    <div className="done">
-      <div className="bloom" aria-hidden="true">
-        {Array.from({ length: 8 }, (_, i) => (
-          <span
-            key={i}
-            className="bloom__petal"
-            style={
-              {
-                '--rot': `${i * 45}deg`,
-                animationDelay: `${i * 42}ms`,
-              } as React.CSSProperties
-            }
-          />
-        ))}
-        <span className="bloom__core">✓</span>
-      </div>
+    <div className="done wrap">
+      <p className="done__eyebrow">{needsApproval ? 'Awaiting confirmation' : 'Confirmed'}</p>
 
       <h1 className="done__title">{needsApproval ? 'Request sent' : 'You’re booked'}</h1>
 
@@ -108,17 +104,29 @@ export default function Confirmation({
             <span className="ticket__key">Time needed</span>
             <span className="ticket__val">{formatDuration(totalMinutes)}</span>
           </div>
+          {hasOffer && (
+            <div className="ticket__row">
+              <span className="ticket__key">{offerTitle}</span>
+              <span className="ticket__val ticket__val--offer">−{rupees(offerAmount)}</span>
+            </div>
+          )}
           <div className="ticket__row">
             <span className="ticket__key">Pay at the salon</span>
-            <span className="ticket__val">{rupees(totalPrice)}</span>
+            <span className="ticket__val">{rupees(payable)}</span>
           </div>
         </div>
       </div>
 
+      {hasOffer && (
+        <p className="policy" style={{ margin: '-0.75rem 0 1.5rem' }}>
+          Your offer is on the booking. The salon takes it off when you pay.
+        </p>
+      )}
+
       <div className="done__actions">
         {time && (
           <a
-            className="btn btn--green btn--block"
+            className="btn btn--primary"
             href={calendarUrl({ salonName, whereLabel, date, time, totalMinutes, services })}
             target="_blank"
             rel="noopener noreferrer"
@@ -129,7 +137,7 @@ export default function Confirmation({
 
         {mapsUrl && (
           <a
-            className="btn btn--ghost btn--block"
+            className="btn btn--ghost"
             href={mapsUrl}
             target="_blank"
             rel="noopener noreferrer"
@@ -139,13 +147,13 @@ export default function Confirmation({
         )}
 
         {phone && (
-          <a className="btn btn--ghost btn--block" href={`tel:${phone}`}>
+          <a className="btn btn--ghost" href={`tel:${phone}`}>
             Call the salon
           </a>
         )}
       </div>
 
-      <p className="field__help" style={{ marginTop: '1.5rem' }}>
+      <p className="policy" style={{ marginTop: '1.5rem' }}>
         Need to change or cancel? Call the salon and quote{' '}
         {referenceCode ? <strong>{referenceCode}</strong> : 'your booking'}.
       </p>
@@ -166,7 +174,7 @@ function calendarUrl(args: {
   date: string;
   time: string;
   totalMinutes: number;
-  services: ServiceRow[];
+  services: SelectedService[];
 }): string {
   const { salonName, whereLabel, date, time, totalMinutes, services } = args;
 

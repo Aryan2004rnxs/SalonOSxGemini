@@ -62,6 +62,10 @@ export default function AppointmentsPage() {
   const [selected, setSelected] = useState<Appointment | null>(null);
 
   const isToday = date === todayIso();
+  // Whether the page should keep following the calendar's "today" as it advances.
+  // Set to false the moment the staff member manually navigates to a specific date, so
+  // rolling past midnight doesn't yank them back to a day they chose on purpose.
+  const followingTodayRef = useRef(true);
   const slotRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   function scrollToSlot(time: string) {
@@ -100,17 +104,30 @@ export default function AppointmentsPage() {
     return () => { supabase.removeChannel(sub); };
   }, [workspace?.branchId, load]);
 
-  // The "now" line only makes sense on today's view, and needs to actually move.
+  // The page's heartbeat. This used to only run `if (isToday)` — which meant the instant
+  // midnight passed while viewing "today", isToday flipped to false and tore this timer
+  // down, so nothing was left to ever notice the day had changed. A page can't detect
+  // "it's now tomorrow" without something ticking regardless of what it's currently
+  // showing — so this must run unconditionally, every day, forever.
   useEffect(() => {
-    if (!isToday) return;
-    const t = setInterval(() => setNowLabel(new Date().toTimeString().slice(0, 8)), 30_000);
+    const t = setInterval(() => {
+      setNowLabel(new Date().toTimeString().slice(0, 8));
+      if (followingTodayRef.current) {
+        const real = todayIso();
+        setDate(prev => (prev === real ? prev : real));
+      }
+    }, 30_000);
     return () => clearInterval(t);
-  }, [isToday]);
+  }, []);
 
   function shiftDate(days: number) {
     const d = new Date(date);
     d.setDate(d.getDate() + days);
-    setDate(d.toISOString().split('T')[0]);
+    const next = d.toISOString().split('T')[0];
+    // Paging back onto today's actual date resumes auto-follow; paging anywhere else
+    // (browsing tomorrow, or yesterday's history) turns it off until that happens.
+    followingTodayRef.current = next === todayIso();
+    setDate(next);
   }
 
   const filteredAppointments = useMemo(() => {
@@ -229,19 +246,26 @@ export default function AppointmentsPage() {
                   <div className="apt-now-line"><span className="apt-now-label">now · {formatTimeLabel(nowLabel)}</span></div>
                 )}
                 <div className="apt-slot">
-                  {isEmpty ? (
-                    <div className="apt-slot-empty">
-                      <span className="apt-slot-time">{formatTimeLabel(slot.time)}</span>
-                      <div className="apt-capacity-dots">
-                        {Array.from({ length: Math.max(slot.capacity, 1) }).map((_, i) => (
-                          <span key={i} className={`apt-capacity-dot ${i < slot.bookedCount ? 'filled' : ''}`} />
-                        ))}
+                  {isEmpty ? (() => {
+                    const isFull = slot.capacity > 0 && slot.bookedCount >= slot.capacity;
+                    return (
+                      <div className="apt-slot-empty">
+                        <span className="apt-slot-time">{formatTimeLabel(slot.time)}</span>
+                        <span className={`apt-capacity-label ${isFull ? 'full' : slot.bookedCount > 0 ? 'partial' : 'open'}`}>
+                          {slot.capacity > 0
+                            ? `${slot.bookedCount}/${slot.capacity} booked${isFull ? ' · Full' : ''}`
+                            : 'Open'}
+                        </span>
+                        {isFull ? (
+                          <span className="apt-slot-full-label">No slots left</span>
+                        ) : (
+                          <button className="apt-slot-add" onClick={() => setCreating({ time: slot.time })}>
+                            <Plus size={12} /> Add
+                          </button>
+                        )}
                       </div>
-                      <button className="apt-slot-add" onClick={() => setCreating({ time: slot.time })}>
-                        <Plus size={12} /> Add
-                      </button>
-                    </div>
-                  ) : (
+                    );
+                  })() : (
                     <div className="apt-slot-filled">
                       <span className="apt-slot-time">{formatTimeLabel(slot.time)}</span>
                       <div className="apt-slot-cards">

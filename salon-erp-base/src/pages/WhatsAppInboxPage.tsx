@@ -7,7 +7,8 @@ import type { WhatsAppConversation, WhatsAppMessage } from '../services/whatsapp
 import './whatsapp-inbox.css';
 
 export default function WhatsAppInboxPage() {
-    const { user, workspace } = useAuth();
+    // No workspace needed: the bridge resolves the sending branch from the access token.
+    const { user } = useAuth();
     const [conversations, setConversations] = useState<WhatsAppConversation[]>([]);
     const [activeConversation, setActiveConversation] = useState<WhatsAppConversation | null>(null);
     const [messages, setMessages] = useState<WhatsAppMessage[]>([]);
@@ -92,8 +93,7 @@ export default function WhatsAppInboxPage() {
                 activeConversation.id,
                 activeConversation.phone_number,
                 newMessage.trim(),
-                user.id,
-                workspace?.branchId || ''
+                user.id
             );
             setNewMessage('');
             // Optimistic update could go here, but Supabase realtime will catch it quickly

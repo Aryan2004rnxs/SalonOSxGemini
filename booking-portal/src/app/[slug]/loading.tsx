@@ -1,53 +1,53 @@
-import Garland from '@/components/Garland';
-
 /**
- * Skeleton for the salon page. Mirrors the real layout's proportions so the page does
- * not jump when content lands — the garland is real, everything below is a placeholder.
+ * Skeleton for the salon page.
+ *
+ * Mirrors the real geometry so nothing jumps when content lands: the ink crown is real —
+ * it is flat ink whether or not the salon has a cover photograph, so it can be drawn
+ * before any data arrives — and the card below it holds placeholders at the heights the
+ * menu will occupy.
+ *
+ * There is no stub bar here. The bar only exists once a customer has chosen something,
+ * and a fixed bar that appears empty and then fills would draw the eye to the one part
+ * of the page that has nothing in it yet.
  */
 export default function Loading() {
   return (
-    <div className="shell">
-      <Garland />
-      <main className="wrap">
-        <div className="salon">
+    <div className="shell" style={{ paddingBottom: 'var(--sp-8)' }}>
+      <header className="crown">
+        <div className="wrap crown__inner">
           <div
-            className="skeleton"
-            style={{ height: '0.75rem', width: '7rem', margin: '0 auto 0.75rem' }}
+            className="skeleton skeleton--onInk"
+            style={{ height: '0.6875rem', width: '6rem', marginBottom: 'var(--sp-3)' }}
           />
           <div
-            className="skeleton"
-            style={{ height: '2.75rem', width: '80%', margin: '0 auto 0.75rem' }}
+            className="skeleton skeleton--onInk"
+            style={{ height: '2.75rem', width: '78%', marginBottom: 'var(--sp-4)' }}
           />
-          <div className="skeleton" style={{ height: '1rem', width: '60%', margin: '0 auto' }} />
           <div
-            style={{
-              display: 'flex',
-              justifyContent: 'center',
-              gap: '0.5rem',
-              marginTop: '1.25rem',
-            }}
-          >
-            {[7, 5, 6].map((w, i) => (
+            className="skeleton skeleton--onInk"
+            style={{ height: '1.0625rem', width: '58%' }}
+          />
+          <div
+            className="skeleton skeleton--onInk"
+            style={{ height: '0.8125rem', width: '11rem', marginTop: 'var(--sp-8)' }}
+          />
+        </div>
+      </header>
+
+      <main>
+        <div className="wrap">
+          <div className="card card--lifted">
+            <section className="section">
               <div
                 className="skeleton"
-                key={i}
-                style={{ height: '1.875rem', width: `${w}rem`, borderRadius: '100px' }}
+                style={{ height: '1.375rem', width: '11rem', marginBottom: 'var(--sp-5)' }}
               />
-            ))}
-          </div>
-        </div>
-
-        <div className="sheet">
-          <div className="block">
-            <div
-              className="skeleton"
-              style={{ height: '1.375rem', width: '12rem', marginBottom: '1rem' }}
-            />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
-              {Array.from({ length: 4 }, (_, i) => (
-                <div className="skeleton" key={i} style={{ height: '4rem' }} />
-              ))}
-            </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                {Array.from({ length: 4 }, (_, i) => (
+                  <div className="skeleton" key={i} style={{ height: '3.5rem' }} />
+                ))}
+              </div>
+            </section>
           </div>
         </div>
       </main>

@@ -32,6 +32,24 @@ export interface Appointment {
   customer_notes: string | null;
   reference_code: string | null;
   source: string | null;
+  /**
+   * The offer the customer was shown on the booking portal (migration 009).
+   *
+   * INTENDED, not applied. estimated_total is never discounted by it — staff apply the
+   * real discount at billing via invoices.applied_campaign_offer_id. Its only job here is
+   * to tell whoever is at the counter what the customer was promised, so the portal's
+   * promise and the till agree.
+   */
+  intended_campaign_offer_id: string | null;
+}
+
+/** campaign_offers row, as the detail sheet needs it: terms, not an amount. */
+export interface HeldOffer {
+  id: string;
+  title: string;
+  discount_type: 'PERCENTAGE' | 'FLAT';
+  discount_value: number;
+  applies_to_all_services: boolean;
 }
 
 export interface AvailabilitySlot {
@@ -66,13 +84,39 @@ export async function fetchAppointmentsForDate(
 ): Promise<Appointment[]> {
   const { data, error } = await supabase
     .from('appointments')
-    .select('id, customer_id, customer_name, customer_phone, appointment_date, start_time, end_time, total_duration_minutes, status, services, estimated_total, customer_notes, reference_code, source')
+    .select('id, customer_id, customer_name, customer_phone, appointment_date, start_time, end_time, total_duration_minutes, status, services, estimated_total, customer_notes, reference_code, source, intended_campaign_offer_id')
     .eq('branch_id', branchId)
     .eq('appointment_date', date)
     .order('start_time', { ascending: true });
 
   if (error) throw error;
   return (data ?? []) as Appointment[];
+}
+
+/**
+ * The offer terms behind an appointment's intended_campaign_offer_id.
+ *
+ * Fetched on demand by the detail sheet rather than joined into the day's list: on a
+ * typical day no appointment has one, and this must never be able to break the list
+ * itself. Returns null on any failure for the same reason — a staff member looking at a
+ * booking should see the booking, and a missing offer line is a smaller problem than an
+ * empty sheet.
+ *
+ * Read under the caller's own session, so the Offers_Select policy applies: the offer
+ * resolves only if it belongs to this org and (unless they are an OWNER) their branch.
+ */
+export async function fetchHeldOffer(offerId: string): Promise<HeldOffer | null> {
+  const { data, error } = await supabase
+    .from('campaign_offers')
+    .select('id, title, discount_type, discount_value, applies_to_all_services')
+    .eq('id', offerId)
+    .maybeSingle();
+
+  if (error) {
+    console.error('Failed to load the held offer:', error);
+    return null;
+  }
+  return (data as HeldOffer | null) ?? null;
 }
 
 export async function fetchAvailability(

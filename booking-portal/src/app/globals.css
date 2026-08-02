@@ -1,72 +1,93 @@
 /* ====================================================================================
-   HIVANCE BOOKING PORTAL — MARIGOLD
+   HIVANCE BOOKING PORTAL — MIRROR & BRASS
    ====================================================================================
-   Design intent: the warmth of a neighbourhood parlour, not a SaaS form. Marigold and
-   deep leaf green are the colours of a shop-doorway garland. One calm sheet, generous
-   type, and exactly one flourish (the garland strand) so the boldness sits in a single
-   place and everything else stays quiet.
+   The page has one job: a stranger, on a phone, deciding whether to trust this salon
+   with ₹3,000. It has a second job the owner cares about — they show this page to other
+   owners, so it is also Hivance's showroom.
 
-   Structure of this file:
-     1. Tokens
-     2. Reset + base
-     3. Layout primitives
-     4. Garland (signature)
-     5. Salon header
-     6. Sheet + blocks
-     7. Services
-     8. Days
-     9. Times
-    10. Notices (closed / empty / error)
-    11. Summary bar
-    12. Sheet modal (details + OTP)
-    13. Confirmation
-    14. Branch picker
-    15. Home / directory
-    16. Utilities + motion
+   Direction comes from the salon's own material world, not from festival imagery:
+   polished concrete, brass fittings, mirror bulbs, black leather, and the printed card
+   at reception. Atelier, not garland.
 
-   Selector discipline: every block owns a single class prefix and sets its own spacing.
-   No element-type selectors for layout, so nothing cancels out later.
+   Rules this file follows:
+     · Brass is always a LINE, never a mass — a hairline, a rule, a spine, a mark.
+       Selection and emphasis are carried by ink. The moment brass fills an area it
+       stops reading as a fitting and starts reading as a highlighter.
+     · Every photograph is optional. The no-cover state keeps identical geometry, so a
+       salon that has uploaded nothing still gets a composed page, not a broken one.
+     · One orchestrated page-load, then stillness. Motion is a stagger on arrival and
+       nothing else.
+     · Boldness is spent once, on the stub — see section 12.
+
+   Structure:
+      1. Tokens
+      2. Reset + base
+      3. Layout
+      4. Crown (salon header)
+      5. Gallery
+      6. Card + sections
+      7. Menu (services, by category)
+      8. Days
+      9. Times
+     10. Offer
+     11. Notices
+     12. Stub — the signature
+     13. Buttons
+     14. Modal + fields
+     15. Recap
+     16. Confirmation (ticket)
+     17. Visit (about, hours, contact)
+     18. Branch picker
+     19. Home
+     20. Utilities + motion
+
+   Selector discipline: one class prefix per block, each owning its own spacing. No
+   element-type selectors for layout, so nothing cancels out further down.
    ==================================================================================== */
 
 /* ---------- 1. TOKENS ---------- */
 :root {
-  /* Surface */
-  --bg: #fff9ef;
-  --bg-warm: #fdf3e3;
+  /* Surface — warm greys, the colour of concrete and paper stock, not cream. */
+  --paper: #f7f5f2;
   --card: #ffffff;
-  --card-soft: #fffdfa;
-  --card-sunk: #f7f2ea;
+  --sunk: #f1eee9;
+  --ink: #17130f;
+  --ink-lift: #221d18; /* one step off black, for layering inside the crown */
 
-  /* Ink */
-  --ink: #231b12;
-  --ink-2: #574f47;
-  --muted: #8a7a66;
-  --faint: #b0a490;
+  /* Ink scale */
+  --on-ink: #f7f5f2;
+  --on-ink-2: #b9b0a5;
+  --ink-2: #46403a;
+  --stone: #78716c;
+  --faint: #a8a09a;
 
-  /* Brand */
-  --green: #0f4632;
-  --green-2: #165c43;
-  --green-lt: #e7f0ea;
-  --marigold: #e8862b;
-  --marigold-2: #d2761f;
-  --marigold-lt: #fdefd9;
-  --rose: #b2415c;
+  /* Accent — one, and scarce. */
+  --brass: #b0813f;
+  --brass-deep: #8f6730;
+  --brass-wash: #f6efe2;
 
   /* Lines */
-  --line: #efe4d2;
-  --line-2: #e0d0b6;
+  --line: #e3ded7;
+  --line-firm: #cfc7bd;
+  --line-ink: rgba(247, 245, 242, 0.16);
+
+  /* Alert — desaturated so it reads as information, not danger. */
+  --flag: #9d3b48;
+  --flag-wash: #f9eef0;
 
   /* Type */
-  --display: var(--font-alegreya), Georgia, 'Times New Roman', serif;
-  --body: var(--font-karla), system-ui, -apple-system, sans-serif;
+  --display: var(--font-bricolage), 'Helvetica Neue', Arial, sans-serif;
+  --body: var(--font-inter-tight), system-ui, -apple-system, sans-serif;
+  --quote: var(--font-newsreader), Georgia, 'Times New Roman', serif;
 
   /* Scale */
+  --step--2: 0.6875rem;
   --step--1: 0.8125rem;
-  --step-0: 0.96875rem;
+  --step-0: 0.9375rem;
   --step-1: 1.0625rem;
-  --step-2: 1.3125rem;
-  --step-3: 1.625rem;
-  --step-4: clamp(2.125rem, 9vw, 3.125rem);
+  --step-2: 1.375rem;
+  --step-3: 1.75rem;
+  --step-4: clamp(2.375rem, 10.5vw, 3.75rem);
 
   /* Space */
   --sp-1: 0.25rem;
@@ -77,21 +98,22 @@
   --sp-6: 1.5rem;
   --sp-8: 2rem;
   --sp-10: 2.75rem;
+  --sp-12: 3.5rem;
 
-  /* Shape */
-  --r-sm: 10px;
-  --r-md: 14px;
-  --r-lg: 18px;
-  --r-pill: 100px;
+  /* Shape — tight, machined. Not pills (consumer app), not zero (broadsheet). */
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
 
-  --shadow-sheet: 0 14px 40px -32px rgba(35, 27, 18, 0.5);
-  --shadow-bar: 0 -10px 30px -24px rgba(35, 27, 18, 0.55);
-  --shadow-modal: 0 -8px 60px -12px rgba(35, 27, 18, 0.35);
+  --shadow-card: 0 1px 2px rgba(23, 19, 15, 0.04), 0 12px 32px -24px rgba(23, 19, 15, 0.4);
+  --shadow-bar: 0 -12px 32px -28px rgba(23, 19, 15, 0.5);
+  --shadow-modal: 0 -10px 60px -16px rgba(23, 19, 15, 0.32);
 
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  /* Height reserved for the fixed summary bar. Measured against the bar's real content
-     (two stacked lines + padding), with headroom so the footer never slides under it. */
-  --bar-h: 6.5rem;
+
+  /* Height reserved for the fixed stub bar: two stacked lines plus padding, with
+     headroom so the footer never slides underneath it. */
+  --bar-h: 6.25rem;
 }
 
 /* ---------- 2. RESET + BASE ---------- */
@@ -104,11 +126,12 @@
 html {
   -webkit-text-size-adjust: 100%;
   scroll-behavior: smooth;
+  background: var(--ink); /* so the crown bleeds into the notch, not white */
 }
 
 body {
   margin: 0;
-  background: var(--bg);
+  background: var(--paper);
   color: var(--ink);
   font-family: var(--body);
   font-size: var(--step-0);
@@ -124,21 +147,23 @@ button {
 }
 
 input,
-textarea {
+textarea,
+select {
   font: inherit;
   color: inherit;
 }
 
 a {
-  color: var(--green);
+  color: var(--ink);
+  text-decoration-color: var(--brass);
   text-decoration-thickness: 1px;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
 
 :focus-visible {
-  outline: 2.5px solid var(--green);
+  outline: 2px solid var(--brass);
   outline-offset: 2px;
-  border-radius: 3px;
+  border-radius: 2px;
 }
 
 /* Screen-reader-only, still focusable. */
@@ -154,6 +179,17 @@ a {
   border: 0;
 }
 
+/* The one typographic device used throughout: a wide-tracked caps eyebrow. It labels,
+   it never decorates — every instance names what follows it. */
+.eyebrow {
+  margin: 0;
+  font-size: var(--step--2);
+  font-weight: 600;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  color: var(--stone);
+}
+
 /* ---------- 3. LAYOUT ---------- */
 .shell {
   min-height: 100dvh;
@@ -166,258 +202,363 @@ a {
   padding: 0 var(--sp-4);
 }
 
-/* ---------- 4. GARLAND — the one flourish ---------- */
-/* A strand of marigold and leaf beads, as hung over a shop door. Purely decorative,
-   hidden from assistive tech, and the only ornament in the whole design. */
-.garland {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4375rem;
-  height: 1.625rem;
-  padding-top: 0.875rem;
-}
-
-.garland__bead {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--marigold);
-  opacity: 0.85;
-  animation: bead-in 0.5s var(--ease) backwards;
-}
-
-.garland__bead:nth-child(even) {
-  width: 5px;
-  height: 5px;
-  background: var(--green);
-  opacity: 0.7;
-}
-
-@keyframes bead-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-}
-
-/* ---------- 5. SALON HEADER ---------- */
-.salon {
-  text-align: center;
-  padding: var(--sp-4) var(--sp-2) var(--sp-6);
-}
-
-.salon__logo {
-  width: 4rem;
-  height: 4rem;
-  border-radius: 50%;
-  object-fit: cover;
-  border: 1px solid var(--line);
-  background: var(--card);
-  margin: 0 auto var(--sp-3);
-  display: block;
-}
-
-.salon__locality {
-  margin: 0 0 0.625rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--marigold);
-}
-
-.salon__name {
-  margin: 0;
-  font-family: var(--display);
-  font-weight: 800;
-  font-size: var(--step-4);
-  line-height: 1.02;
-  letter-spacing: -0.015em;
-  color: var(--green);
-  text-wrap: balance;
-}
-
-.salon__tagline {
-  margin: 0.5625rem 0 0;
-  font-family: var(--display);
-  font-style: italic;
-  font-size: var(--step-1);
-  color: var(--muted);
-  text-wrap: balance;
-}
-
-.salon__meta {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sp-2);
-  margin-top: var(--sp-5);
-}
-
-.pill {
-  padding: 0.375rem 0.8125rem;
-  border: 1px solid var(--line);
-  border-radius: var(--r-pill);
-  background: var(--card);
-  font-size: var(--step--1);
-  color: var(--ink-2);
-  white-space: nowrap;
-}
-
-.pill--rating {
-  border-color: var(--green);
-  background: var(--green);
-  color: #fff;
-  font-weight: 600;
-}
-
-.salon__amenities {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sp-2);
-  margin-top: var(--sp-3);
-}
-
-.amenity-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.375rem 0.75rem 0.375rem 0.625rem;
-  border: 1px solid var(--green-lt);
-  border-radius: var(--r-pill);
-  background: var(--green-lt);
-  font-size: var(--step--1);
-  font-weight: 600;
-  color: var(--green);
-  white-space: nowrap;
-}
-
-.amenity-pill__tick {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1rem;
-  height: 1rem;
-  border-radius: 50%;
-  background: var(--green);
-  color: #fff;
-  font-size: 0.625rem;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
-.salon__actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sp-2);
-  margin-top: var(--sp-4);
-}
-
-.btn--sm {
-  padding: 0.5rem 1.125rem;
-  font-size: var(--step--1);
-  font-weight: 600;
-}
-
-/* ---------- 6. SHEET + BLOCKS ---------- */
-.sheet {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-sheet);
+/* ---------- 4. CROWN — the salon header ----------
+   An ink band carrying the salon's name at the largest size on the page, with the cover
+   photograph behind it at low luminance. The band is the same block whether or not a
+   photograph exists: with one it is a dimmed image, without one it is flat ink. The
+   booking card below overlaps its lower edge, which is the only place in the design
+   where two planes stack. */
+.crown {
+  position: relative;
+  isolation: isolate;
+  background: var(--ink);
+  color: var(--on-ink);
+  padding: var(--sp-8) 0 var(--sp-12);
   overflow: hidden;
 }
 
-.block {
+.crown__media {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+
+.crown__media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* Heavily dimmed and desaturated on purpose: this is a ground, not a picture. The
+     gallery below is where photographs are shown as photographs. */
+  filter: grayscale(0.45) brightness(0.42) contrast(1.05);
+}
+
+/* A vertical wash so the type sits on near-solid ink at the bottom regardless of what
+   the photograph happens to contain. */
+.crown__media::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(23, 19, 15, 0.55) 0%,
+    rgba(23, 19, 15, 0.72) 55%,
+    var(--ink) 100%
+  );
+}
+
+.crown__inner {
+  position: relative;
+}
+
+.crown__logo {
+  display: block;
+  width: 3.25rem;
+  height: 3.25rem;
+  margin: 0 0 var(--sp-5);
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--card);
+  /* A brass ring — the one place brass touches the logo, and the reason it reads as a
+     fitting rather than a border. */
+  box-shadow: 0 0 0 1px var(--brass);
+}
+
+.crown__eyebrow {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--step--2);
+  font-weight: 600;
+  letter-spacing: 0.19em;
+  text-transform: uppercase;
+  color: var(--brass);
+}
+
+.crown__name {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: var(--step-4);
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.crown__tagline {
+  margin: var(--sp-4) 0 0;
+  max-width: 24rem;
+  font-family: var(--quote);
+  font-style: italic;
+  font-size: var(--step-1);
+  line-height: 1.45;
+  color: var(--on-ink-2);
+  text-wrap: pretty;
+}
+
+.crown__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-5);
+  border-top: 1px solid var(--line-ink);
+  font-size: var(--step--1);
+  color: var(--on-ink-2);
+}
+
+.crown__fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  white-space: nowrap;
+}
+
+/* The Google rating, the one number a stranger actually weighs. Brass, because it is
+   the page's single claim of value. */
+.crown__rating {
+  color: var(--brass);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.crown__rating-count {
+  color: var(--on-ink-2);
+  font-weight: 400;
+}
+
+/* Facts of practical consequence — parking, wheelchair access, women-only area. Set as
+   plain text separated by rules rather than chips: a row of pills reads as marketing,
+   a rule-separated line reads as a specification. */
+.crown__amenities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  margin: var(--sp-4) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--step--1);
+  color: var(--on-ink-2);
+}
+
+.crown__amenity + .crown__amenity {
+  padding-left: var(--sp-3);
+  border-left: 1px solid var(--line-ink);
+}
+
+.crown__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-6);
+}
+
+/* ---------- 5. GALLERY ----------
+   The owner's own photographs, shown as photographs: a filmstrip that bleeds off the
+   right edge so it is obvious there is more to scroll. Google's photos come last and
+   carry their attribution, per the Maps Platform terms. */
+.gallery {
+  /* Full-bleed: it sits outside .wrap so the strip can run past the right edge. The
+     strip itself carries the gutter, so the two line up with the card above it. */
+  margin-top: var(--sp-8);
+}
+
+.gallery__strip {
+  display: flex;
+  gap: var(--sp-2);
+  overflow-x: auto;
+  /* The left gutter matches .wrap's content edge on any viewport, so the first photo
+     lines up with the card above; the right side is free to bleed. */
+  padding: 0 var(--sp-4) var(--sp-3)
+    max(var(--sp-4), calc((100% - 35rem) / 2 + var(--sp-4)));
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.gallery__strip::-webkit-scrollbar {
+  display: none;
+}
+
+.gallery__item {
+  position: relative;
+  flex: 0 0 auto;
+  width: 63%;
+  max-width: 15rem;
+  aspect-ratio: 4 / 5;
+  margin: 0;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--sunk);
+  scroll-snap-align: start;
+}
+
+.gallery__item:first-child {
+  width: 78%;
+  max-width: 18rem;
+}
+
+/* One photograph is not a filmstrip. It becomes a single landscape plate, matched to the
+   card's measure, so it reads as a considered image rather than a truncated row. */
+.gallery--one .gallery__strip {
+  padding-right: max(var(--sp-4), calc((100% - 35rem) / 2 + var(--sp-4)));
+}
+
+.gallery--one .gallery__item:first-child {
+  width: 100%;
+  max-width: none;
+  aspect-ratio: 16 / 10;
+}
+
+.gallery__item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gallery__credit {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 1.25rem 0.5rem 0.375rem;
+  background: linear-gradient(to top, rgba(23, 19, 15, 0.7), transparent);
+  color: rgba(247, 245, 242, 0.85);
+  font-size: 0.625rem;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 6. CARD + SECTIONS ---------- */
+.card {
+  position: relative;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+/* The card lifts over the crown's lower edge. The only stacked plane in the design. */
+.card--lifted {
+  margin-top: calc(var(--sp-8) * -1);
+}
+
+.section {
   padding: var(--sp-6) var(--sp-5);
   border-top: 1px solid var(--line);
 }
 
-.block:first-child {
+.section:first-child {
   border-top: none;
 }
 
-/* A block the customer cannot act on yet: visible, so they can see what is coming,
-   but clearly not the current task. */
-.block--waiting {
-  opacity: 0.45;
+/* A section the customer cannot act on yet: visible so they can see what is coming,
+   plainly not the current task. */
+.section--waiting {
+  opacity: 0.4;
   pointer-events: none;
 }
 
-.block__head {
+.section__head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--sp-3);
-  margin: 0 0 var(--sp-4);
+  margin: 0 0 var(--sp-5);
 }
 
-.block__title {
+.section__title {
   margin: 0;
   font-family: var(--display);
-  font-weight: 700;
+  font-weight: 600;
   font-size: var(--step-2);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.025em;
 }
 
-.block__hint {
-  font-size: var(--step--1);
-  color: var(--muted);
-  text-align: right;
+.section__hint {
   flex-shrink: 0;
+  font-size: var(--step--1);
+  color: var(--stone);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
-/* ---------- 7. SERVICES ---------- */
-.services {
+/* ---------- 7. MENU ----------
+   Grouped by the category the owner filed each service under (migration 009). The
+   grouping is the structure: a salon menu genuinely has sections, so headings here
+   encode something true rather than numbering steps that have no order. */
+.menu {
   display: flex;
   flex-direction: column;
-  gap: 0.625rem;
+  gap: var(--sp-6);
+}
+
+.menu__group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.menu__heading {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: 0 0 0.125rem;
+  font-size: var(--step--2);
+  font-weight: 600;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  color: var(--stone);
+}
+
+.menu__heading::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
 }
 
 .service {
   display: flex;
   align-items: center;
-  gap: 0.875rem;
+  gap: var(--sp-3);
   width: 100%;
-  padding: 0.9375rem var(--sp-4);
-  border: 1.5px solid var(--line);
+  padding: 0.8125rem 0.875rem;
+  border: 1px solid var(--line);
   border-radius: var(--r-md);
-  background: var(--card-soft);
+  background: var(--card);
   text-align: left;
   transition: border-color 0.16s var(--ease), background 0.16s var(--ease);
 }
 
-.service:hover {
-  border-color: var(--line-2);
+.service:hover:not(:disabled) {
+  border-color: var(--line-firm);
 }
 
 .service[aria-pressed='true'] {
-  border-color: var(--green);
-  background: var(--green-lt);
+  border-color: var(--ink);
+  background: var(--sunk);
 }
 
 .service__mark {
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  border: 1.5px solid #cdbea8;
-  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line-firm);
+  border-radius: var(--r-sm);
   color: transparent;
-  font-size: 0.75rem;
+  font-size: 0.6875rem;
   font-weight: 700;
   transition: background 0.16s var(--ease), border-color 0.16s var(--ease),
     color 0.16s var(--ease);
 }
 
 .service[aria-pressed='true'] .service__mark {
-  border-color: var(--green);
-  background: var(--green);
-  color: #fff;
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--on-ink);
 }
 
 .service__body {
@@ -427,96 +568,157 @@ a {
 
 .service__name {
   display: block;
-  font-weight: 600;
-  font-size: var(--step-1);
+  font-weight: 500;
+  font-size: var(--step-0);
+  letter-spacing: -0.005em;
 }
 
 .service__duration {
   display: block;
   margin-top: 1px;
   font-size: var(--step--1);
-  color: var(--muted);
+  color: var(--stone);
+  font-variant-numeric: tabular-nums;
 }
 
 .service__price {
   flex-shrink: 0;
-  font-family: var(--display);
-  font-weight: 700;
-  font-size: var(--step-1);
+  font-size: var(--step-0);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+/* A service inside the offer's scope. A brass hairline under the price, nothing more —
+   the offer block above has already explained what it means. */
+.service__price--offered {
+  border-bottom: 1px solid var(--brass);
+  padding-bottom: 1px;
+}
+
+/* The same menu, read-only — used by /preview, where nothing may be pressable. Rules
+   instead of boxes, because the absence of a tap target is the point. */
+.plain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-4);
+  padding: 0.625rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.line:last-child {
+  border-bottom: none;
+}
+
+.line__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.line__name {
+  display: block;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+
+.line__meta {
+  display: block;
+  margin-top: 1px;
+  font-size: var(--step--1);
+  color: var(--stone);
+  font-variant-numeric: tabular-nums;
+}
+
+.line__price {
+  flex-shrink: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
   white-space: nowrap;
 }
 
 /* ---------- 8. DAYS ---------- */
 .days {
   display: flex;
-  gap: 0.5625rem;
+  gap: 0.375rem;
   overflow-x: auto;
   padding: 2px 0 var(--sp-2);
-  scrollbar-width: thin;
+  scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+}
+
+.days::-webkit-scrollbar {
+  display: none;
 }
 
 .day {
   flex-shrink: 0;
-  width: 3.875rem;
-  padding: 0.6875rem 0;
-  border: 1.5px solid var(--line);
+  width: 3.5rem;
+  padding: 0.625rem 0;
+  border: 1px solid var(--line);
   border-radius: var(--r-md);
-  background: var(--card-soft);
+  background: var(--card);
   text-align: center;
   transition: border-color 0.16s var(--ease), background 0.16s var(--ease);
 }
 
 .day:hover:not(:disabled) {
-  border-color: var(--line-2);
+  border-color: var(--line-firm);
 }
 
 .day__weekday {
   display: block;
-  font-size: 0.6875rem;
+  font-size: 0.625rem;
   font-weight: 600;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.11em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--stone);
 }
 
 .day__date {
   display: block;
-  font-family: var(--display);
-  font-weight: 700;
   font-size: var(--step-2);
-  line-height: 1.28;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
 }
 
 .day__month {
   display: block;
-  font-size: 0.65625rem;
-  letter-spacing: 0.05em;
-  color: var(--muted);
+  font-size: 0.625rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--stone);
 }
 
 .day[aria-pressed='true'] {
-  border-color: var(--marigold);
-  background: var(--marigold);
+  border-color: var(--ink);
+  background: var(--ink);
 }
 
 .day[aria-pressed='true'] .day__weekday,
 .day[aria-pressed='true'] .day__month {
-  color: rgba(255, 255, 255, 0.88);
+  color: var(--on-ink-2);
 }
 
 .day[aria-pressed='true'] .day__date {
-  color: #fff;
+  color: var(--on-ink);
 }
 
 .day:disabled {
-  opacity: 0.42;
+  opacity: 0.4;
   cursor: not-allowed;
-}
-
-.day:disabled .day__date {
-  text-decoration: line-through;
+  background: var(--sunk);
 }
 
 /* ---------- 9. TIMES ---------- */
@@ -527,13 +729,13 @@ a {
 .part__label {
   display: flex;
   align-items: center;
-  gap: 0.625rem;
-  margin: 0 0 0.6875rem;
-  font-size: 0.71875rem;
-  font-weight: 700;
-  letter-spacing: 0.15em;
+  gap: var(--sp-3);
+  margin: 0 0 0.625rem;
+  font-size: var(--step--2);
+  font-weight: 600;
+  letter-spacing: 0.17em;
   text-transform: uppercase;
-  color: var(--marigold);
+  color: var(--stone);
 }
 
 .part__label::after {
@@ -545,104 +747,146 @@ a {
 
 .slots {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr));
-  gap: 0.5625rem;
+  grid-template-columns: repeat(auto-fill, minmax(4.75rem, 1fr));
+  gap: 0.375rem;
 }
 
 .slot {
-  padding: 0.75rem 0.25rem;
-  border: 1.5px solid var(--line);
-  border-radius: 12px;
-  background: var(--card-soft);
+  padding: 0.6875rem 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--card);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
   transition: border-color 0.14s var(--ease), background 0.14s var(--ease),
     color 0.14s var(--ease);
 }
 
 .slot:hover:not(:disabled) {
-  border-color: var(--green);
-  color: var(--green);
+  border-color: var(--line-firm);
 }
 
 .slot[aria-pressed='true'] {
-  border-color: var(--green);
-  background: var(--green);
-  color: #fff;
-  font-weight: 700;
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--on-ink);
+  font-weight: 600;
 }
 
 .slot:disabled {
-  opacity: 0.38;
+  opacity: 0.35;
   cursor: not-allowed;
-  background: var(--card-sunk);
+  background: var(--sunk);
 }
 
 .slot__scarce {
   display: block;
-  margin-top: 2px;
-  font-size: 0.625rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--rose);
+  margin-top: 1px;
+  font-size: 0.5625rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--flag);
 }
 
 .slot[aria-pressed='true'] .slot__scarce {
-  color: #ffd9c2;
+  color: #e6a9b0;
 }
 
-/* ---------- 10. NOTICES ---------- */
+/* ---------- 10. OFFER ----------
+   Shown, held, and applied by staff at the counter — never subtracted from the recorded
+   total. The copy has to be honest about that, so the amount is labelled as what the
+   customer will pay at the salon, not as a new price.
+
+   Deliberately restrained: a brass spine and a rule, no badge, no percentage roundel.
+   A luxury salon's discount is a courtesy, and courtesies are stated quietly. */
+.offer {
+  border-left: 2px solid var(--brass);
+  padding: var(--sp-4) var(--sp-5);
+  background: var(--brass-wash);
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+}
+
+.offer__eyebrow {
+  margin: 0 0 0.25rem;
+  font-size: var(--step--2);
+  font-weight: 600;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  color: var(--brass-deep);
+}
+
+.offer__title {
+  margin: 0;
+  font-size: var(--step-1);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.offer__note {
+  margin: 0.375rem 0 0;
+  font-size: var(--step--1);
+  color: var(--ink-2);
+}
+
+.offer__amount {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------- 11. NOTICES ---------- */
 .notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.8125rem;
   padding: var(--sp-4) var(--sp-5);
   border-radius: var(--r-md);
-  background: var(--marigold-lt);
+  background: var(--sunk);
+  border-left: 2px solid var(--line-firm);
 }
 
 .notice--error {
-  background: #fdeaee;
+  background: var(--flag-wash);
+  border-left-color: var(--flag);
 }
 
 .notice--quiet {
-  background: var(--card-sunk);
-}
-
-.notice__glyph {
-  flex-shrink: 0;
-  font-size: 1.25rem;
-  line-height: 1.3;
-  color: var(--marigold);
-}
-
-.notice--error .notice__glyph {
-  color: var(--rose);
+  background: var(--sunk);
+  border-left-color: var(--line-firm);
 }
 
 .notice__title {
   display: block;
-  margin-bottom: 2px;
-  font-family: var(--display);
-  font-weight: 700;
-  font-size: var(--step-1);
+  margin-bottom: 0.125rem;
+  font-weight: 600;
+  font-size: var(--step-0);
+  letter-spacing: -0.01em;
 }
 
 .notice__text {
   margin: 0;
-  font-size: 0.875rem;
-  color: #7a6448;
+  font-size: var(--step--1);
+  color: var(--ink-2);
 }
 
-.notice--error .notice__text {
-  color: #8a3049;
+.notice--error .notice__title {
+  color: var(--flag);
 }
 
 .notice--quiet .notice__text {
-  color: var(--muted);
+  color: var(--stone);
 }
 
-/* ---------- 11. SUMMARY BAR ---------- */
+/* ---------- 12. STUB — the signature ----------
+   One object, in two states, and the only thing on the page that could not be lifted
+   into another design.
+
+   As the customer chooses, a card assembles itself along the bottom of the screen: a
+   brass spine, then the services, the time, and the amount, each line appearing as it
+   becomes true. On success that same object — same spine, same measure, same tabular
+   figures — resolves into the ticket carrying their reference code (section 16). The
+   thing they were building turns out to be the thing they receive.
+
+   This replaces a decorative flourish with an artifact the interaction earns. */
 .bar {
   position: fixed;
   inset: auto 0 0 0;
@@ -656,82 +900,123 @@ a {
 .bar__inner {
   display: flex;
   align-items: center;
-  gap: 0.9375rem;
+  gap: var(--sp-4);
   max-width: 35rem;
   margin: 0 auto;
 }
 
-.bar__info {
+/* The spine. Shared with .ticket, which is the whole point. */
+.stub {
   flex: 1;
   min-width: 0;
+  padding-left: 0.6875rem;
+  border-left: 2px solid var(--brass);
 }
 
-.bar__when {
+.stub__line {
   font-size: var(--step--1);
-  color: var(--muted);
+  color: var(--stone);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.bar__amount {
-  font-family: var(--display);
-  font-weight: 800;
-  font-size: var(--step-2);
-  /* line-height 1 on a display serif clips the rupee glyph's descender. */
-  line-height: 1.25;
-  letter-spacing: -0.01em;
-  color: var(--green);
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- BUTTONS ---------- */
+.stub__amount {
+  display: block;
+  margin-top: 1px;
+  font-size: var(--step-2);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Struck-through full price beside the held amount, when an offer is in play. */
+.stub__was {
+  margin-left: 0.4375rem;
+  font-size: var(--step--1);
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+/* Each line arrives as it becomes true. 60ms apart, once, then still. */
+.stub__line,
+.stub__amount {
+  animation: stub-line 0.34s var(--ease) backwards;
+}
+
+.stub__amount {
+  animation-delay: 60ms;
+}
+
+@keyframes stub-line {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* ---------- 13. BUTTONS ---------- */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  padding: 0.875rem 1.625rem;
-  border: none;
-  border-radius: var(--r-pill);
+  padding: 0.8125rem 1.375rem;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
   font-family: var(--body);
-  font-weight: 700;
+  font-weight: 600;
   font-size: var(--step-0);
+  letter-spacing: -0.005em;
   text-decoration: none;
-  transition: background 0.16s var(--ease), transform 0.1s var(--ease);
+  white-space: nowrap;
+  transition: background 0.16s var(--ease), border-color 0.16s var(--ease),
+    color 0.16s var(--ease), transform 0.1s var(--ease);
 }
 
 .btn:active:not(:disabled) {
   transform: translateY(1px);
 }
 
+/* The commitment. Ink, not brass — brass is a fitting, and a fitting is not a button. */
 .btn--primary {
-  background: var(--marigold);
-  color: #fff;
+  background: var(--ink);
+  color: var(--on-ink);
 }
 
 .btn--primary:hover:not(:disabled) {
-  background: var(--marigold-2);
-}
-
-.btn--green {
-  background: var(--green);
-  color: #fff;
-}
-
-.btn--green:hover:not(:disabled) {
-  background: var(--green-2);
+  background: var(--ink-lift);
 }
 
 .btn--ghost {
   background: transparent;
-  border: 1.5px solid var(--line-2);
+  border-color: var(--line-firm);
   color: var(--ink-2);
-  font-weight: 600;
 }
 
 .btn--ghost:hover:not(:disabled) {
-  background: var(--card-sunk);
+  background: var(--sunk);
+}
+
+/* On the crown's ink ground, where a bordered light button is the only legible ghost. */
+.btn--onInk {
+  background: transparent;
+  border-color: var(--line-ink);
+  color: var(--on-ink);
+}
+
+.btn--onInk:hover:not(:disabled) {
+  background: rgba(247, 245, 242, 0.08);
+  border-color: rgba(247, 245, 242, 0.32);
+}
+
+.btn--sm {
+  padding: 0.5rem 0.9375rem;
+  font-size: var(--step--1);
 }
 
 .btn--block {
@@ -739,22 +1024,24 @@ a {
 }
 
 .btn:disabled {
-  background: #e2d6c4;
-  color: #fff;
+  background: var(--sunk);
+  border-color: var(--line);
+  color: var(--faint);
   cursor: not-allowed;
 }
 
-.btn--ghost:disabled {
+.btn--ghost:disabled,
+.btn--onInk:disabled {
   background: transparent;
   border-color: var(--line);
   color: var(--faint);
 }
 
 .btn__spinner {
-  width: 15px;
-  height: 15px;
-  border: 2px solid rgba(255, 255, 255, 0.4);
-  border-top-color: #fff;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid rgba(247, 245, 242, 0.35);
+  border-top-color: var(--on-ink);
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
 }
@@ -765,13 +1052,13 @@ a {
   }
 }
 
-/* ---------- 12. MODAL (details + OTP) ---------- */
+/* ---------- 14. MODAL + FIELDS ---------- */
 .scrim {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: rgba(35, 27, 18, 0.42);
-  backdrop-filter: blur(2px);
+  background: rgba(23, 19, 15, 0.5);
+  backdrop-filter: blur(3px);
   animation: fade 0.2s var(--ease);
 }
 
@@ -812,17 +1099,17 @@ a {
   @keyframes pop {
     from {
       opacity: 0;
-      transform: translate(-50%, -46%) scale(0.97);
+      transform: translate(-50%, -46%) scale(0.98);
     }
   }
 }
 
 .modal__grip {
   width: 2.25rem;
-  height: 4px;
+  height: 3px;
   margin: 0 auto var(--sp-4);
   border-radius: 2px;
-  background: var(--line-2);
+  background: var(--line-firm);
 }
 
 @media (min-width: 36rem) {
@@ -834,19 +1121,17 @@ a {
 .modal__title {
   margin: 0 0 var(--sp-1);
   font-family: var(--display);
-  font-weight: 700;
+  font-weight: 600;
   font-size: var(--step-3);
-  letter-spacing: -0.015em;
-  color: var(--green);
+  letter-spacing: -0.032em;
 }
 
 .modal__lede {
   margin: 0 0 var(--sp-5);
-  font-size: 0.9375rem;
-  color: var(--muted);
+  font-size: var(--step-0);
+  color: var(--stone);
 }
 
-/* ---------- FIELDS ---------- */
 .field {
   margin-bottom: var(--sp-4);
 }
@@ -854,7 +1139,7 @@ a {
 .field__label {
   display: block;
   margin-bottom: 0.375rem;
-  font-size: 0.8125rem;
+  font-size: var(--step--1);
   font-weight: 600;
   color: var(--ink-2);
 }
@@ -864,30 +1149,31 @@ a {
   color: var(--faint);
 }
 
-/* "· verified" beside the phone label for a returning customer. Green because it is
-   reassurance, not a warning. */
+/* "· verified" beside the phone label for a returning customer: reassurance, so brass
+   rather than the flag colour. */
 .field__verified {
   font-weight: 600;
-  color: var(--green);
+  color: var(--brass-deep);
 }
 
 .field__control {
   display: flex;
   align-items: center;
-  border: 1.5px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--card-soft);
-  transition: border-color 0.16s var(--ease);
+  border: 1px solid var(--line-firm);
+  border-radius: var(--r-md);
+  background: var(--card);
+  transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
 }
 
 .field__control:focus-within {
-  border-color: var(--green);
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px rgba(23, 19, 15, 0.06);
 }
 
 .field__prefix {
   padding-left: 0.875rem;
   font-size: var(--step-0);
-  color: var(--muted);
+  color: var(--stone);
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
@@ -906,53 +1192,47 @@ a {
   color: var(--faint);
 }
 
-.field__error {
-  margin: 0.375rem 0 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--rose);
-}
-
 .field__help {
   margin: 0.375rem 0 0;
-  font-size: 0.8125rem;
-  color: var(--muted);
+  font-size: var(--step--1);
+  color: var(--stone);
 }
 
-/* OTP boxes: one input, styled as six cells via letter-spacing. Keeps mobile keyboards
-   and autofill working, which a six-input version breaks. */
+/* One input styled as six cells via letter-spacing. A six-input version breaks mobile
+   keyboards and SMS autofill, which matters more than the visual. */
 .otp {
   width: 100%;
   padding: 0.875rem;
-  border: 1.5px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--card-soft);
-  font-family: var(--display);
-  font-size: 1.75rem;
-  font-weight: 700;
+  border: 1px solid var(--line-firm);
+  border-radius: var(--r-md);
+  background: var(--card);
+  font-family: var(--body);
+  font-size: 1.625rem;
+  font-weight: 600;
   text-align: center;
-  letter-spacing: 0.5em;
-  text-indent: 0.5em;
+  letter-spacing: 0.42em;
+  text-indent: 0.42em;
   font-variant-numeric: tabular-nums;
   outline: none;
-  transition: border-color 0.16s var(--ease);
+  transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
 }
 
 .otp:focus {
-  border-color: var(--green);
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px rgba(23, 19, 15, 0.06);
 }
 
 .otp::placeholder {
-  color: #ddd2c0;
-  letter-spacing: 0.5em;
+  color: #ddd7cf;
+  letter-spacing: 0.42em;
 }
 
-/* ---------- RECAP ---------- */
+/* ---------- 15. RECAP ---------- */
 .recap {
   margin-bottom: var(--sp-5);
   padding: var(--sp-4);
   border-radius: var(--r-md);
-  background: var(--card-sunk);
+  background: var(--sunk);
 }
 
 .recap__row {
@@ -960,17 +1240,21 @@ a {
   justify-content: space-between;
   gap: var(--sp-3);
   padding: 0.1875rem 0;
-  font-size: 0.9375rem;
+  font-size: var(--step-0);
+}
+
+.recap__row--offer {
+  color: var(--brass-deep);
+  font-weight: 600;
 }
 
 .recap__row--total {
-  margin-top: 0.5rem;
-  padding-top: 0.625rem;
-  border-top: 1px solid var(--line);
-  font-family: var(--display);
-  font-weight: 800;
+  margin-top: 0.4375rem;
+  padding-top: 0.5625rem;
+  border-top: 1px solid var(--line-firm);
+  font-weight: 600;
   font-size: var(--step-1);
-  color: var(--green);
+  letter-spacing: -0.015em;
 }
 
 .recap__value {
@@ -982,159 +1266,244 @@ a {
   color: var(--ink-2);
 }
 
-/* ---------- 13. CONFIRMATION ---------- */
+.recap__foot {
+  margin: 0.5rem 0 0;
+  font-size: var(--step--2);
+  line-height: 1.5;
+  color: var(--stone);
+}
+
+/* ---------- 16. CONFIRMATION ----------
+   The stub, completed. Same brass spine, same tabular figures — the object the customer
+   assembled, now issued to them with a reference code on it. */
 .done {
-  text-align: center;
-  padding: var(--sp-10) var(--sp-5) var(--sp-8);
+  padding: var(--sp-10) 0 var(--sp-8);
 }
 
-/* The bloom: a marigold opening. Signature moment, shown once, on success only. */
-.bloom {
-  position: relative;
-  width: 5.5rem;
-  height: 5.5rem;
-  margin: 0 auto var(--sp-6);
-}
-
-.bloom__petal {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  width: 1.375rem;
-  height: 2.5rem;
-  border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
-  background: var(--marigold);
-  opacity: 0;
-  transform-origin: 50% 100%;
-  animation: petal 0.5s var(--ease) forwards;
-}
-
-@keyframes petal {
-  from {
-    opacity: 0;
-    transform: rotate(var(--rot)) translateY(0) scale(0.3);
-  }
-  to {
-    opacity: 0.9;
-    transform: rotate(var(--rot)) translateY(-1.0625rem) scale(1);
-  }
-}
-
-.bloom__core {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: 50%;
-  background: var(--green);
-  display: grid;
-  place-items: center;
-  color: #fff;
-  font-size: 1rem;
-  font-weight: 700;
-  opacity: 0;
-  animation: core 0.36s var(--ease) 0.42s forwards;
-}
-
-@keyframes core {
-  from {
-    opacity: 0;
-    transform: scale(0.4);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
+.done__eyebrow {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--step--2);
+  font-weight: 600;
+  letter-spacing: 0.19em;
+  text-transform: uppercase;
+  color: var(--brass-deep);
 }
 
 .done__title {
-  margin: 0 0 0.5rem;
+  margin: 0 0 var(--sp-3);
   font-family: var(--display);
-  font-weight: 800;
+  font-weight: 600;
   font-size: var(--step-3);
-  letter-spacing: -0.015em;
-  color: var(--green);
+  letter-spacing: -0.032em;
+  text-wrap: balance;
 }
 
 .done__lede {
-  margin: 0 auto var(--sp-6);
+  margin: 0 0 var(--sp-6);
   max-width: 26rem;
   color: var(--ink-2);
 }
 
 .ticket {
-  max-width: 22rem;
-  margin: 0 auto var(--sp-6);
+  margin: 0 0 var(--sp-6);
   border: 1px solid var(--line);
-  border-radius: var(--r-md);
+  border-left: 2px solid var(--brass);
+  border-radius: 0 var(--r-md) var(--r-md) 0;
   background: var(--card);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
-  text-align: left;
+  animation: ticket-in 0.42s var(--ease) backwards;
+}
+
+@keyframes ticket-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 .ticket__ref {
-  padding: 0.875rem var(--sp-4);
-  background: var(--green);
-  color: #fff;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--sp-3);
+  padding: 0.875rem var(--sp-4);
+  border-bottom: 1px solid var(--line);
 }
 
 .ticket__ref-label {
-  font-size: 0.6875rem;
-  letter-spacing: 0.14em;
+  font-size: var(--step--2);
+  font-weight: 600;
+  letter-spacing: 0.17em;
   text-transform: uppercase;
-  opacity: 0.75;
+  color: var(--stone);
 }
 
 .ticket__ref-code {
-  font-family: var(--display);
-  font-weight: 800;
-  font-size: var(--step-1);
-  letter-spacing: 0.04em;
+  font-size: var(--step-2);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--brass-deep);
 }
 
 .ticket__body {
-  padding: var(--sp-4);
+  padding: var(--sp-2) var(--sp-4) var(--sp-4);
 }
 
 .ticket__row {
   display: flex;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding: 0.3125rem 0;
-  font-size: 0.9375rem;
+  padding: 0.4375rem 0;
+  font-size: var(--step-0);
 }
 
 .ticket__row + .ticket__row {
-  border-top: 1px solid #f6f0e7;
+  border-top: 1px solid var(--line);
 }
 
 .ticket__key {
-  color: var(--muted);
+  color: var(--stone);
+  flex-shrink: 0;
 }
 
 .ticket__val {
-  font-weight: 600;
+  font-weight: 500;
   text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ticket__val--offer {
+  color: var(--brass-deep);
+  font-weight: 600;
 }
 
 .done__actions {
   display: flex;
   flex-direction: column;
-  gap: 0.625rem;
-  max-width: 22rem;
-  margin: 0 auto;
+  gap: 0.5rem;
 }
 
-/* ---------- 14. BRANCH PICKER ---------- */
+@media (min-width: 26rem) {
+  .done__actions {
+    flex-direction: row;
+  }
+
+  .done__actions .btn {
+    flex: 1;
+  }
+}
+
+/* ---------- 17. VISIT — about, hours, contact ----------
+   Everything a customer checks after they have decided but before they leave the house.
+   Below the booking card because it answers second-order questions, not the first one. */
+.visit {
+  margin-top: var(--sp-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.visit__block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+/* The owner's own words. Newsreader italic, used here and in the crown tagline and
+   nowhere else — a guest voice, invited twice. */
+.about {
+  margin: 0;
+  padding-left: var(--sp-4);
+  border-left: 1px solid var(--brass);
+  font-family: var(--quote);
+  font-size: var(--step-1);
+  line-height: 1.6;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.hours {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.125rem var(--sp-4);
+  font-size: var(--step-0);
+  font-variant-numeric: tabular-nums;
+}
+
+.hours__day {
+  color: var(--stone);
+}
+
+.hours__time {
+  text-align: right;
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.hours__row--today .hours__day,
+.hours__row--today .hours__time {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.hours__row--closed .hours__time {
+  color: var(--faint);
+}
+
+/* display: contents so each row's two cells land in the parent grid's columns while the
+   row itself stays addressable for the today/closed states. */
+.hours__row {
+  display: contents;
+}
+
+.contact {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: var(--step-0);
+  color: var(--ink-2);
+}
+
+.contact__line {
+  margin: 0;
+}
+
+.socials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--step--1);
+}
+
+.socials a {
+  color: var(--ink-2);
+  text-decoration: none;
+  border-bottom: 1px solid var(--brass);
+  padding-bottom: 1px;
+}
+
+.socials a:hover {
+  color: var(--ink);
+}
+
+.policy {
+  margin: 0;
+  font-size: var(--step--1);
+  line-height: 1.6;
+  color: var(--stone);
+}
+
+/* ---------- 18. BRANCH PICKER ---------- */
 .branches {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.5rem;
 }
 
 .branch {
@@ -1142,17 +1511,16 @@ a {
   align-items: center;
   gap: var(--sp-4);
   padding: var(--sp-4) var(--sp-5);
-  border: 1.5px solid var(--line);
+  border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--card);
   text-decoration: none;
   color: inherit;
-  transition: border-color 0.16s var(--ease), transform 0.12s var(--ease);
+  transition: border-color 0.16s var(--ease);
 }
 
 .branch:hover {
-  border-color: var(--green);
-  transform: translateY(-1px);
+  border-color: var(--ink);
 }
 
 .branch__body {
@@ -1162,47 +1530,56 @@ a {
 
 .branch__name {
   display: block;
-  font-family: var(--display);
-  font-weight: 700;
+  font-weight: 600;
   font-size: var(--step-1);
+  letter-spacing: -0.015em;
 }
 
 .branch__where {
   display: block;
   margin-top: 1px;
   font-size: var(--step--1);
-  color: var(--muted);
+  color: var(--stone);
 }
 
 .branch__go {
   flex-shrink: 0;
-  color: var(--marigold);
-  font-weight: 700;
-  font-size: 1.125rem;
+  color: var(--brass);
+  font-size: 1rem;
 }
 
-/* ---------- 15. HOME ---------- */
+/* ---------- 19. HOME ----------
+   Not a directory: publishing a list of salons here would be a tenant-enumeration
+   endpoint (migration 002d closed those deliberately). So this page explains what a
+   Hivance booking link is and points owners at the app. */
 .home {
-  padding: var(--sp-8) 0 var(--sp-10);
-  text-align: center;
+  padding: var(--sp-12) 0 var(--sp-10);
+}
+
+.home__eyebrow {
+  margin: 0 0 var(--sp-4);
+  font-size: var(--step--2);
+  font-weight: 600;
+  letter-spacing: 0.19em;
+  text-transform: uppercase;
+  color: var(--brass-deep);
 }
 
 .home__title {
-  margin: 0 0 var(--sp-3);
+  margin: 0 0 var(--sp-4);
   font-family: var(--display);
-  font-weight: 800;
+  font-weight: 700;
   font-size: var(--step-4);
-  line-height: 1.03;
-  letter-spacing: -0.02em;
-  color: var(--green);
+  line-height: 1;
+  letter-spacing: -0.035em;
   text-wrap: balance;
 }
 
 .home__lede {
-  margin: 0 auto var(--sp-8);
+  margin: 0 0 var(--sp-8);
   max-width: 28rem;
   font-size: var(--step-1);
-  color: var(--muted);
+  color: var(--ink-2);
 }
 
 .home__card {
@@ -1210,65 +1587,73 @@ a {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--card);
-  box-shadow: var(--shadow-sheet);
-  text-align: left;
+  box-shadow: var(--shadow-card);
 }
 
-.home__how {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+/* A definition list, not numbered steps: these are three facts about how a link works,
+   and facts have no order. */
+.home__facts {
+  margin: var(--sp-4) 0 0;
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
 }
 
-.home__step {
+.home__fact {
   display: flex;
-  gap: 0.875rem;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 0.125rem;
 }
 
-.home__num {
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  width: 1.625rem;
-  height: 1.625rem;
-  border-radius: 50%;
-  background: var(--marigold-lt);
-  color: #7a5720;
-  font-size: 0.8125rem;
-  font-weight: 700;
+.home__fact-term {
+  font-size: var(--step--2);
+  font-weight: 600;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  color: var(--stone);
 }
 
-.home__step-text {
+.home__fact-desc {
   margin: 0;
-  font-size: 0.9375rem;
+  font-size: var(--step-0);
   color: var(--ink-2);
 }
 
-/* ---------- 16. UTILITIES + MOTION ---------- */
+/* ---------- 20. UTILITIES + MOTION ---------- */
 .footer {
-  margin: var(--sp-8) 0 0;
+  margin: var(--sp-10) 0 0;
   padding-bottom: var(--sp-6);
-  text-align: center;
-  font-size: 0.6875rem;
-  letter-spacing: 0.16em;
+  font-size: var(--step--2);
+  letter-spacing: 0.15em;
   text-transform: uppercase;
   color: var(--faint);
 }
 
 .footer a {
-  color: var(--muted);
+  color: var(--stone);
   text-decoration: none;
 }
 
+.footer a:hover {
+  color: var(--ink);
+}
+
 .skeleton {
-  border-radius: 12px;
-  background: linear-gradient(90deg, var(--card-sunk) 25%, #fbf6ee 50%, var(--card-sunk) 75%);
+  border-radius: var(--r-md);
+  background: linear-gradient(90deg, var(--sunk) 25%, #f8f6f3 50%, var(--sunk) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.3s linear infinite;
+}
+
+/* The same placeholder on the crown's ink ground, where the paper-tinted one is invisible. */
+.skeleton--onInk {
+  background: linear-gradient(
+    90deg,
+    rgba(247, 245, 242, 0.07) 25%,
+    rgba(247, 245, 242, 0.13) 50%,
+    rgba(247, 245, 242, 0.07) 75%
+  );
+  background-size: 200% 100%;
 }
 
 @keyframes shimmer {
@@ -1279,12 +1664,26 @@ a {
 
 .slots--loading {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr));
-  gap: 0.5625rem;
+  grid-template-columns: repeat(auto-fill, minmax(4.75rem, 1fr));
+  gap: 0.375rem;
 }
 
 .slots--loading .skeleton {
-  height: 2.875rem;
+  height: 2.75rem;
+}
+
+/* The page-load sequence: one orchestrated arrival, then nothing moves again. `--i` is
+   the element's place in the sequence, set inline. */
+.rise {
+  animation: rise-in 0.5s var(--ease) backwards;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1300,13 +1699,11 @@ a {
     transition-duration: 0.01ms !important;
   }
 
-  /* The bloom must still resolve to its final state, not vanish. */
-  .bloom__petal {
-    opacity: 0.9;
-    transform: rotate(var(--rot)) translateY(-1.0625rem);
-  }
-
-  .bloom__core {
+  /* Everything that animates in must resolve to its final state, never to nothing. */
+  .rise,
+  .stub__line,
+  .stub__amount,
+  .ticket {
     opacity: 1;
     transform: none;
   }
