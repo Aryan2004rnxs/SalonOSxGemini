@@ -14,15 +14,19 @@ export default defineConfig({
         navigateFallbackAllowlist: [/^\/(?!api)/],
         // Pre-cache app shell assets
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        // Runtime caching for Supabase API calls
+        // Runtime caching for Supabase API calls (Optimized)
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/.*\.supabase\.co\/rest\/.*/i,
             handler: 'NetworkFirst',
+            method: 'GET', // CRITICAL: Only cache read requests. Never intercept POST/PATCH/DELETE mutations.
             options: {
               cacheName: 'supabase-api',
-              expiration: { maxEntries: 50, maxAgeSeconds: 300 },
-              networkTimeoutSeconds: 5,
+              expiration: { maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 }, // Retain offline data for 24 hours
+              networkTimeoutSeconds: 15, // Give the network 15 seconds before failing over to cache (fixes the no-response error on slow connections)
+              cacheableResponse: {
+                statuses: [0, 200] // Only cache successful responses
+              }
             },
           },
           {
