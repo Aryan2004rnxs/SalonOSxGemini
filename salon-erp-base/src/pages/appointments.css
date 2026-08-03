@@ -355,6 +355,69 @@
 .apt-pill-cancelled { background: rgba(239, 68, 68, 0.1); color: #ef4444; }
 .apt-pill-no_show { background: rgba(245, 158, 11, 0.12); color: #d97706; }
 
+/* ARRIVED — the customer is in the salon right now. Given the same live accent as the "now"
+   line rather than a status colour of its own, because it means the same thing: this is
+   happening at this moment. The subtle pulse is the only animated pill, and it earns that by
+   marking the one row where someone is physically waiting. */
+.apt-pill-arrived {
+  background: rgba(139, 92, 246, 0.14);
+  color: #7c3aed;
+  animation: aptArrivedPulse 2.8s ease-in-out infinite;
+}
+
+@keyframes aptArrivedPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apt-pill-arrived { animation: none; }
+}
+
+/* ---------- Stale unresolved bookings (reference, not a nag) ----------
+   One quiet line, deliberately. The app-level ArrivalPrompt is what actively asks about
+   overdue bookings; this only exists so a booking sitting on a PAST date is reachable at all,
+   instead of requiring staff to guess which day to page back to. Making it loud would mean
+   two things shouting the same thing. */
+.apt-stale-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.5625rem 0.75rem;
+  margin-bottom: 0.75rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-left: 3px solid #d97706;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.apt-stale-row:hover {
+  background: var(--bg-tertiary);
+}
+
+.apt-stale-row > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.apt-stale-row svg:first-child {
+  flex-shrink: 0;
+  color: #d97706;
+}
+
+.apt-stale-row svg:last-child {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
 /* ---------- The "now" line — signature element ---------- */
 .apt-now-line {
   display: flex;
@@ -656,13 +719,284 @@
   width: 100%;
 }
 
+/* ====================================================================================
+   NEEDS-ATTENTION BAND (migration 012)
+   ====================================================================================
+   Sits above the timeline and answers "what needs me" before the timeline answers "what
+   is on this date". Amber, not red: an overdue booking is a prompt, not an error — the
+   customer may simply be ten minutes late. Red is reserved for destructive actions
+   (see the Cancel button) and using it here would cry wolf several times a day.
+   ==================================================================================== */
+.apt-attention {
+  margin-bottom: 1rem;
+  padding: 0.75rem;
+  border-radius: var(--radius-lg);
+  background: rgba(245, 158, 11, 0.06);
+  border: 1px solid rgba(245, 158, 11, 0.22);
+}
+
+.apt-attention-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.625rem;
+}
+
+.apt-attention-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.apt-attention-title.urgent {
+  color: #d97706;
+}
+
+.apt-attention-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.apt-attention-card {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  /* The left edge carries the urgency, so the row reads at a glance without colouring the
+     whole card — a fully tinted card competes with the band's own ground. */
+  border-left-width: 3px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+
+.apt-attention-card:hover {
+  background: var(--bg-secondary);
+}
+
+.apt-attention-card:active {
+  transform: scale(0.995);
+}
+
+.apt-attention-overdue  { border-left-color: #d97706; }
+.apt-attention-starting { border-left-color: var(--accent-secondary); }
+.apt-attention-due_soon { border-left-color: var(--text-tertiary); }
+
+.apt-attention-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.apt-attention-name {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.apt-attention-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+}
+
+.apt-attention-meta .sep {
+  opacity: 0.5;
+}
+
+.apt-attention-rel {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.apt-attention-overdue .apt-attention-rel {
+  color: #d97706;
+}
+
+.apt-attention-hint {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.apt-attention-chevron {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+/* ---------- Cross-day density strip ---------- */
+.apt-density-row {
+  display: flex;
+  gap: 0.375rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+  margin-bottom: 1rem;
+  scrollbar-width: none;
+}
+
+.apt-density-row::-webkit-scrollbar {
+  display: none;
+}
+
+.apt-density-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.125rem;
+  flex-shrink: 0;
+  min-width: 3.25rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.apt-density-chip:hover {
+  background: var(--bg-tertiary);
+}
+
+.apt-density-chip.selected {
+  background: var(--accent-primary-light);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+/* A day with nothing booked stays legible but recedes — it is information ("nothing here"),
+   not an invitation. Without this the strip reads as ten equally-weighted buttons and the
+   density it exists to convey is lost. */
+.apt-density-chip.empty:not(.selected) {
+  opacity: 0.5;
+}
+
+.apt-density-day {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.apt-density-count {
+  font-size: 0.875rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.apt-summary-ahead {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+/* ---------- Overdue resolution prompt (detail sheet) ---------- */
+.apt-overdue-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-md);
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.25);
+}
+
+.apt-overdue-prompt-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #d97706;
+}
+
+.apt-overdue-prompt-text {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+/* ---------- "We missed you" opt-in ---------- */
+.apt-noshow-notify {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  padding: 0 0.125rem;
+}
+
+/* The native input stays in the DOM (focusable, announced, form-associated) and the visible
+   box is drawn beside it — clip rather than display:none, which would remove it from the
+   accessibility tree and from keyboard reach entirely. */
+.apt-noshow-notify input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.apt-noshow-notify-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.0625rem;
+  height: 1.0625rem;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: #fff;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.apt-noshow-notify input:checked + .apt-noshow-notify-box {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+.apt-noshow-notify input:focus-visible + .apt-noshow-notify-box {
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 2px;
+}
+
+/* Awaiting an approved WhatsApp template. Dimmed and not-allowed rather than hidden, so the
+   feature reads as "coming" instead of vanishing — and the title attribute carries the real
+   reason for anyone who hovers. */
+.apt-noshow-notify--disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* ---------- Focus visibility (keyboard operability) ---------- */
 .apt-card:focus-visible,
 .apt-slot-add:focus-visible,
 .apt-filter-chip:focus-visible,
 .apt-jump-chip:focus-visible,
 .apt-chip:focus-visible,
-.apt-date-nav-btn:focus-visible {
+.apt-date-nav-btn:focus-visible,
+.apt-attention-card:focus-visible,
+.apt-density-chip:focus-visible {
   outline: 2px solid var(--accent-secondary);
   outline-offset: 2px;
 }

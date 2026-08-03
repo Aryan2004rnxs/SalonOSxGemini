@@ -1,7 +1,9 @@
+const crypto = require('crypto');
 const db = require('../services/dbService');
 const ycloud = require('../services/ycloudService');
 const ai = require('../services/aiService');
 const { normalizePhoneToE164, sanitizeTemplateVariables } = require('../utils/sanitizer');
+const { runReminderBatch } = require('../scheduler/reminderScheduler');
 
 /**
  * Handle incoming webhooks from YCloud
@@ -145,15 +147,48 @@ async function handleStatusUpdate(statusData) {
  *
  * `template: null` means free text — only staff, only when they typed it themselves.
  */
+/*
+ * `button` names the dynamic URL suffix each template expects, per
+ * WHATSAPP_MESSAGE_DESIGN.md §8. The base path is fixed at approval time — the caller sends
+ * only the varying part:
+ *
+ *   'manage'  → booking.hivance.app/m/  + manage token   (T1, T2, T4)
+ *   'receipt' → booking.hivance.app/r/  + public_token   (T5–T8)
+ *   'slug'    → booking.hivance.app/    + salon slug     (T3, T9 — nothing left to manage)
+ *   null      → no dynamic button
+ *
+ * Every language is en_IN. A template registered under one code and sent with another simply
+ * fails, which is why the stray 'en' in the campaign path below was a real bug.
+ */
 const MESSAGE_TYPES = {
-    manual:               { template: null,                        language: null },
-    billing:              { template: 'salon_walkin_receipt',       language: 'en_IN' },
-    booking:              { template: null,                        language: null },
-    booking_confirmation: { template: 'salon_booking_confirmation', language: 'en_IN' },
-    booking_cancellation: { template: null,                        language: null },
-    invoice_edit:         { template: 'salon_invoice_edit',         language: 'en_IN' },
-    invoice_void:         { template: 'salon_invoice_void',         language: 'en_IN' },
-    invoice_refund:       { template: 'salon_invoice_refund',       language: 'en_IN' }
+    manual:               { template: null,                                  language: null,    button: null },
+
+    // ---- Bookings (T1–T4) ----
+    booking_confirmation: { template: 'hivance_booking_confirmed_v1',         language: 'en_IN', button: 'manage' },
+    booking_rescheduled:  { template: 'hivance_booking_rescheduled_v1',       language: 'en_IN', button: 'manage' },
+    booking_cancellation: { template: 'hivance_booking_cancelled_v1',         language: 'en_IN', button: 'slug' },
+    booking_reminder:     { template: 'hivance_booking_reminder_v1',          language: 'en_IN', button: 'manage' },
+
+    // ---- Bills (T5–T8) ----
+    billing:              { template: 'hivance_receipt_v1',                   language: 'en_IN', button: 'receipt' },
+    invoice_edit:         { template: 'hivance_bill_corrected_v1',            language: 'en_IN', button: 'receipt' },
+    invoice_void:         { template: 'hivance_bill_cancelled_v1',            language: 'en_IN', button: 'receipt' },
+    invoice_refund:       { template: 'hivance_refund_issued_v1',             language: 'en_IN', button: 'receipt' },
+
+    // ---- Marketing (T9) ----
+    campaign:             { template: 'hivance_salon_offer_v1',               language: 'en_IN', button: 'slug' },
+
+    /*
+     * DEPRECATED. `booking` mapped to template:null, so it fell through to a free-text send —
+     * and WhatsApp only permits free-form business messages inside the 24-hour window that
+     * opens when the CUSTOMER messages first. Almost no reschedule happens inside it, so the
+     * send was rejected, the error went to a log nobody reads, and the staff app still toasted
+     * "Appointment rescheduled" while the customer was never told.
+     *
+     * Kept as an alias to the rescheduled template rather than deleted, so an older client
+     * still sending `booking` gets a message that actually delivers instead of a 400.
+     */
+    booking:              { template: 'hivance_booking_rescheduled_v1',       language: 'en_IN', button: 'manage' }
 };
 
 /**
@@ -207,6 +242,30 @@ exports.handleSendMessage = async (req, res) => {
                 if (convo.branch_id && convo.branch_id !== branchId) {
                     return res.status(403).json({ error: 'Conversation belongs to another branch.' });
                 }
+            }
+
+            /*
+             * Booking notices (reschedule / cancellation from the hub's booking sheet)
+             * identify the customer by appointment id rather than by a phone number in the
+             * body, so the recipient is read from the appointment row here too.
+             *
+             * The branch still comes from the token — that was never in question on this
+             * path — but the destination number was, and a recipient the client names is a
+             * recipient nothing verifies. The appointment must belong to the caller's own
+             * branch, otherwise a staff member at salon A could message salon B's customer.
+             *
+             * `to` remains supported for the inbox's own free-text replies, which have a
+             * conversation rather than an appointment.
+             */
+            if (appointmentId) {
+                const appt = await db.getAppointmentDispatchContext(appointmentId);
+                if (!appt) {
+                    return res.status(404).json({ error: 'Appointment not found.' });
+                }
+                if (appt.branch_id !== branchId) {
+                    return res.status(403).json({ error: 'Appointment belongs to another branch.' });
+                }
+                recipientOverride = appt.customer_phone;
             }
         } else if (req.user?.authPath === 'SERVICE_KEY') {
             if (!req.user.allowedTypes.includes(messageType)) {
@@ -280,9 +339,41 @@ exports.handleSendMessage = async (req, res) => {
 
         // 3. Send via YCloud, using the resolved type's template
         const spec = MESSAGE_TYPES[messageType];
+
+        /*
+         * The button's dynamic URL suffix, resolved from the DATABASE rather than the request.
+         *
+         * This is the same discipline the recipient phone already follows: a suffix taken from
+         * the body would let a caller point a salon's "Manage booking" button at any token they
+         * named — including another customer's booking, in a message that salon paid for. The
+         * appointment/invoice id is a claim we can verify; a token in a request body is not.
+         *
+         * A missing suffix is non-fatal. The button then resolves to its static base, which is
+         * a real page (the portal root or the salon page) rather than a broken link — a degraded
+         * button must never cost the customer the whole message.
+         */
+        let buttonSuffix = null;
+        if (spec.button) {
+            try {
+                buttonSuffix = await db.resolveButtonSuffix(spec.button, {
+                    appointmentId,
+                    invoiceId: req.body.invoiceId,
+                    branchId
+                });
+            } catch (err) {
+                console.error('[send] could not resolve button suffix', {
+                    messageType, kind: spec.button, error: err.message
+                });
+            }
+        }
+
         let ycloudRes;
         if (spec.template && sanitizedVars) {
-            ycloudRes = await ycloud.sendWhatsAppTemplate(normalizedTo, spec.template, spec.language, sanitizedVars);
+            ycloudRes = await ycloud.sendWhatsAppTemplate(
+                normalizedTo, spec.template, spec.language, sanitizedVars,
+                // Sanitized like any other variable — it is caller-adjacent data going into a URL.
+                { buttonSuffix: buttonSuffix ? sanitizeTemplateVariables([buttonSuffix])[0] : null }
+            );
         } else if (spec.template) {
             // A template type with no variables cannot be sent as one, and silently
             // downgrading it to free text is how a template-only path becomes an
@@ -379,6 +470,22 @@ exports.handleSendBulkCampaign = async (req, res) => {
         // 4. Return initial 200 OK response
         res.status(200).json({ success: true, message: `Started sending ${optedInTargets.length} campaign messages`, skipped });
 
+        /*
+         * Resolved once, outside the loop: the slug and the banner are per-BRANCH, not per
+         * recipient, so looking them up per target would be N identical queries.
+         *
+         * headerImageUrl is optional — T9's image header is only sent when the caller supplies a
+         * banner. Without one the template must be approved with a static or no header, so this
+         * stays undefined rather than guessing a URL.
+         */
+        const campaignSuffix = await db
+            .resolveButtonSuffix('slug', { branchId })
+            .catch(() => null);
+        const campaignHeaderImage =
+            typeof req.body.headerImageUrl === 'string' && /^https:\/\//.test(req.body.headerImageUrl)
+                ? req.body.headerImageUrl
+                : null;
+
         // 5. Asynchronously process campaign dispatches in background
         //    The whole list was debited up front, so every failure below owes a refund.
         let failed = 0;
@@ -394,9 +501,35 @@ exports.handleSendBulkCampaign = async (req, res) => {
 
                 const vars = target.templateVariables ? sanitizeTemplateVariables(target.templateVariables) : null;
 
+                /*
+                 * Template name and language come from MESSAGE_TYPES, not hardcoded here.
+                 *
+                 * This previously sent 'salon_marketing_offer' with language 'en' while every
+                 * other path used 'en_IN'. A template is registered under ONE language code —
+                 * sending it with a different one fails outright, so this call could only ever
+                 * have worked if a separate 'en' template existed. Reading from the table means
+                 * the campaign path and the /send path can no longer drift.
+                 *
+                 * T9's image header and slug button (§8) come from the same options object the
+                 * transactional path uses.
+                 */
+                const campaignSpec = MESSAGE_TYPES.campaign;
+
                 let ycloudRes;
                 if (vars) {
-                    ycloudRes = await ycloud.sendWhatsAppTemplate(targetPhone, 'salon_marketing_offer', 'en', vars);
+                    ycloudRes = await ycloud.sendWhatsAppTemplate(
+                        targetPhone,
+                        campaignSpec.template,
+                        campaignSpec.language,
+                        vars,
+                        {
+                            // Resolved from the branch, never from the per-target payload: a
+                            // caller-supplied suffix could point a salon's own "Book now" button
+                            // at somebody else's page.
+                            buttonSuffix: campaignSuffix,
+                            headerImageUrl: campaignHeaderImage,
+                        }
+                    );
                 } else {
                     ycloudRes = await ycloud.sendWhatsAppMessage(targetPhone, target.message);
                 }
@@ -447,4 +580,49 @@ exports.handleSendBulkCampaign = async (req, res) => {
             res.status(500).json({ error: 'Failed to start campaign' });
         }
     }
+};
+
+/**
+ * POST /api/whatsapp/run-reminders — external trigger for the reminder batch.
+ *
+ * Exists because this service runs on Render's free tier, which sleeps an idle instance and
+ * takes the in-process interval down with it. That happens precisely overnight, when the
+ * salon is closed and nothing else is calling us — which is exactly when the next day's
+ * reminders come due. An external scheduler hitting this endpoint is what makes reminders
+ * happen at all on that tier; the interval is only a warm-instance optimisation.
+ *
+ * Authenticated by CRON_TRIGGER_KEY rather than the portal's service-key path, because that
+ * path mandates a fresh X-Timestamp for replay protection and a generic cron service cannot
+ * compute one. Separating the credential also means this endpoint cannot be used to send
+ * arbitrary messages even if its key leaks: the only thing it can do is ask the database for
+ * reminders that are already due, which is bounded work with no caller-supplied input at all.
+ *
+ * Idempotent and safe to call as often as you like — claim_due_reminders() hands each booking
+ * to exactly one caller, so a redundant hit simply finds nothing to do.
+ */
+exports.handleRunReminders = async (req, res) => {
+    const configured = (process.env.CRON_TRIGGER_KEY || '').trim();
+
+    if (!configured || configured.length < 32) {
+        // Fail closed and say why: an unauthenticated endpoint that dispatches paid messages
+        // is worse than one that is switched off.
+        console.error('[reminders] CRON_TRIGGER_KEY is unset or too short; refusing to run');
+        return res.status(503).json({ error: 'Reminder trigger is not configured.' });
+    }
+
+    const supplied = (req.headers['x-cron-key'] || '').toString().trim();
+
+    // Length-guarded before timingSafeEqual, which throws on a length mismatch rather than
+    // returning false.
+    const supplied_buf = Buffer.from(supplied);
+    const configured_buf = Buffer.from(configured);
+    const ok = supplied_buf.length === configured_buf.length &&
+        crypto.timingSafeEqual(supplied_buf, configured_buf);
+
+    if (!ok) {
+        return res.status(401).json({ error: 'Invalid trigger key.' });
+    }
+
+    const summary = await runReminderBatch();
+    return res.status(200).json({ ok: true, ...summary });
 };

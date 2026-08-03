@@ -13,6 +13,7 @@ import {
   type CatalogService,
   type CustomerMatch,
 } from '../services/bookingService';
+import { formatTimeLabel, shortDateLabel, todayPlus } from '../lib/dates';
 import '../pages/appointments.css';
 import '../pages/auth/auth.css';
 
@@ -23,25 +24,24 @@ interface Props {
   onCreated: () => void;
 }
 
-function formatTimeLabel(t: string) {
-  return new Date(`2000-01-01T${t}`).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
 function fmtMoney(n: number) {
   return '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 });
 }
 
-/** Next 7 days including today, as a horizontal date strip. */
+/**
+ * Next 7 days including today, as a horizontal date strip.
+ *
+ * Built from local calendar parts via lib/dates.ts. The previous `toISOString()` version
+ * shifted a day back in IST for any local time before 05:30, so a salon working its late
+ * shift was offered a strip that started yesterday and labelled it "Today" — and creating
+ * a booking from it wrote the wrong date.
+ */
 function buildDateStrip(): { value: string; label: string }[] {
-  const out: { value: string; label: string }[] = [];
-  for (let i = 0; i < 7; i++) {
-    const d = new Date();
-    d.setDate(d.getDate() + i);
-    const value = d.toISOString().split('T')[0];
-    const label = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' });
-    out.push({ value, label });
-  }
-  return out;
+  return Array.from({ length: 7 }, (_, i) => {
+    const value = todayPlus(i);
+    const label = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : shortDateLabel(value);
+    return { value, label };
+  });
 }
 
 export default function CreateBookingSheet({ initialDate, initialTime, onClose, onCreated }: Props) {

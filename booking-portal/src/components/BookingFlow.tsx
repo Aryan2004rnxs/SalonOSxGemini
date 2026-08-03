@@ -78,6 +78,13 @@ type Result = {
    * of — the exact failure the show-and-hold design exists to prevent.
    */
   offerHeld: boolean;
+  /**
+   * The customer's manage link (migration 014), or null if minting it failed.
+   *
+   * Shown on the ticket as well as sent over WhatsApp: someone who realises straight away that
+   * they picked the wrong day should not have to go and find the message first.
+   */
+  manageLink?: string | null;
   message: string | null;
 };
 
@@ -257,6 +264,7 @@ export default function BookingFlow({
         message={result.message}
         phone={branch.public_phone}
         mapsUrl={branch.google_maps_url}
+        manageLink={result.manageLink ?? null}
       />
     );
   }

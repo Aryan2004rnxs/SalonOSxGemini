@@ -8,7 +8,15 @@ import { supabase } from '../lib/supabase';
  * same convention as bookingSetupService.ts.
  */
 
-export type AppointmentStatus = 'SCHEDULED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
+/**
+ * ARRIVED (migration 013) records that a human saw the customer in the salon.
+ *
+ * Worth being precise about why this is a stored status when OVERDUE deliberately is not:
+ * overdue is a function of the clock and becomes true on its own, so storing it would mean
+ * writing a row for an event nobody caused. Arrival is a fact somebody observed — the clock
+ * cannot derive it. A stored status is right exactly when it records a decision.
+ */
+export type AppointmentStatus = 'SCHEDULED' | 'ARRIVED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
 
 export interface AppointmentService {
   id?: string;
@@ -32,6 +40,8 @@ export interface Appointment {
   customer_notes: string | null;
   reference_code: string | null;
   source: string | null;
+  /** The DRAFT invoice opened at check-in (migration 013). Null until they arrive. */
+  invoice_id: string | null;
   /**
    * The offer the customer was shown on the booking portal (migration 009).
    *
@@ -50,6 +60,45 @@ export interface HeldOffer {
   discount_type: 'PERCENTAGE' | 'FLAT';
   discount_value: number;
   applies_to_all_services: boolean;
+}
+
+/**
+ * How much a booking needs attention right now — derived server-side from the clock in the
+ * salon's own timezone, never stored on the row (migration 012).
+ *
+ * Not a status. `status` records what a human decided; urgency records what the passage of
+ * time implies about a booking nobody has decided about yet. A stored column would be
+ * wrong the moment the clock moved, because no row changes when 2pm becomes 2:16pm.
+ */
+export type AppointmentUrgency =
+  | 'OVERDUE'     // past start + grace, still SCHEDULED — nobody has said what happened
+  | 'STARTING'    // from 10 min before start until start + grace
+  | 'DUE_SOON'    // within the next hour
+  | 'IN_SERVICE'  // ARRIVED — customer is here and being served; needs nothing
+  | 'UPCOMING'    // further out
+  | 'RESOLVED';   // terminal status
+
+/** A live booking plus its derived urgency, as the queue returns it. */
+export interface QueuedAppointment extends Appointment {
+  reminder_sent_at: string | null;
+  arrived_at: string | null;
+  urgency: AppointmentUrgency;
+  urgency_rank: number;
+  /** Signed minutes until start — negative once the start time has passed. */
+  minutes_until: number;
+}
+
+/** One day's booking counts, for the date navigator. */
+export interface DaySummary {
+  day: string;
+  scheduled_count: number;
+  arrived_count: number;
+  completed_count: number;
+  cancelled_count: number;
+  no_show_count: number;
+  first_start_time: string | null;
+  last_start_time: string | null;
+  expected_revenue: number;
 }
 
 export interface AvailabilitySlot {
@@ -84,13 +133,129 @@ export async function fetchAppointmentsForDate(
 ): Promise<Appointment[]> {
   const { data, error } = await supabase
     .from('appointments')
-    .select('id, customer_id, customer_name, customer_phone, appointment_date, start_time, end_time, total_duration_minutes, status, services, estimated_total, customer_notes, reference_code, source, intended_campaign_offer_id')
+    .select('id, customer_id, customer_name, customer_phone, appointment_date, start_time, end_time, total_duration_minutes, status, services, estimated_total, customer_notes, reference_code, source, invoice_id, intended_campaign_offer_id')
     .eq('branch_id', branchId)
     .eq('appointment_date', date)
     .order('start_time', { ascending: true });
 
   if (error) throw error;
   return (data ?? []) as Appointment[];
+}
+
+/**
+ * The salon's public phone for a branch, as WhatsApp templates print it.
+ *
+ * Prefers public_phone over whatsapp_number: the first is what the salon tells customers to
+ * ring, the second may be a shared or internal number. Returns null rather than throwing —
+ * every caller formats it through messageFormat.contactNumber(), which turns null into "the
+ * salon" so the sentence stays grammatical instead of printing "call .".
+ */
+export async function fetchBranchPublicPhone(branchId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('salon_profiles')
+    .select('public_phone, whatsapp_number')
+    .eq('branch_id', branchId)
+    .maybeSingle();
+
+  if (error) {
+    console.warn('[fetchBranchPublicPhone] lookup failed', error.message);
+    return null;
+  }
+  return data?.public_phone?.trim() || data?.whatsapp_number?.trim() || null;
+}
+
+/**
+ * One booking by id, shaped like a queue row.
+ *
+ * Needed because a notification can reference a booking that is outside the queue's window —
+ * a cancellation for next month, or one already resolved. Looking it up directly is what stops
+ * "View booking" from dead-ending on exactly the notifications most worth opening.
+ *
+ * `urgency` is computed client-side here rather than by the RPC: this is a single row fetched
+ * for display, and adding a per-id RPC to derive one string would be a round trip for nothing.
+ * The threshold matches the server's default grace period.
+ */
+export async function fetchAppointmentById(id: string): Promise<QueuedAppointment | null> {
+  const { data, error } = await supabase
+    .from('appointments')
+    .select('id, customer_id, customer_name, customer_phone, appointment_date, start_time, end_time, total_duration_minutes, status, services, estimated_total, customer_notes, reference_code, source, invoice_id, intended_campaign_offer_id, reminder_sent_at, arrived_at')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) return null;
+
+  const row = data as Omit<QueuedAppointment, 'urgency' | 'urgency_rank' | 'minutes_until'>;
+  const start = new Date(`${row.appointment_date}T${row.start_time}`);
+  const minutesUntil = (start.getTime() - Date.now()) / 60_000;
+
+  let urgency: AppointmentUrgency;
+  if (row.status === 'ARRIVED') urgency = 'IN_SERVICE';
+  else if (row.status !== 'SCHEDULED') urgency = 'RESOLVED';
+  else if (minutesUntil < -15) urgency = 'OVERDUE';
+  else if (minutesUntil <= 10) urgency = 'STARTING';
+  else if (minutesUntil <= 60) urgency = 'DUE_SOON';
+  else urgency = 'UPCOMING';
+
+  return { ...row, urgency, urgency_rank: 0, minutes_until: minutesUntil };
+}
+
+/**
+ * Every live booking from now forward, ranked by urgency — the query this app never had.
+ *
+ * fetchAppointmentsForDate() answers "what is on this date", which is why the Bookings page
+ * could only ever be a calendar. This answers "what needs me", which is the question a
+ * salon owner actually opens the app with. Crucially it INCLUDES bookings whose start time
+ * has already passed and which are still SCHEDULED — the rows that fell through every
+ * date-scoped filter and became invisible.
+ *
+ * The urgency is computed in the salon's timezone by the RPC rather than here, so the list,
+ * the notification sweep and the counts can never disagree about whether something is
+ * overdue.
+ */
+export async function fetchAppointmentQueue(
+  branchId: string,
+  opts?: { overdueDays?: number; horizonDays?: number; limit?: number }
+): Promise<QueuedAppointment[]> {
+  const { data, error } = await supabase.rpc('get_branch_appointment_queue', {
+    p_branch_id: branchId,
+    p_include_overdue_days: opts?.overdueDays ?? 3,
+    p_horizon_days: opts?.horizonDays ?? 14,
+    p_limit: opts?.limit ?? 200,
+  });
+
+  if (error) throw error;
+
+  // minutes_until arrives as a Postgres NUMERIC, which supabase-js surfaces as a string.
+  // Coercing here keeps every consumer from having to remember that.
+  return ((data ?? []) as QueuedAppointment[]).map((row) => ({
+    ...row,
+    minutes_until: Number(row.minutes_until),
+  }));
+}
+
+/**
+ * Per-day counts across the booking horizon, so the date navigator can show where the work
+ * is instead of making staff page blindly through empty days.
+ *
+ * Includes zero rows for empty days (the RPC generates the series), which is what lets the
+ * strip distinguish "nothing booked" from "not loaded yet".
+ */
+export async function fetchUpcomingSummary(
+  branchId: string,
+  horizonDays = 14
+): Promise<DaySummary[]> {
+  const { data, error } = await supabase.rpc('get_branch_upcoming_summary', {
+    p_branch_id: branchId,
+    p_horizon_days: horizonDays,
+  });
+
+  if (error) throw error;
+
+  return ((data ?? []) as DaySummary[]).map((row) => ({
+    ...row,
+    expected_revenue: Number(row.expected_revenue ?? 0),
+  }));
 }
 
 /**
@@ -259,29 +424,148 @@ export async function createStaffBooking(args: {
   };
 }
 
+/**
+ * Set a booking's outcome.
+ *
+ * `.select('id')` is not decoration — it is the correctness of this function.
+ *
+ * Under RLS, an UPDATE the caller isn't allowed to make matches zero rows and returns NO
+ * error. This used to be a bare `.update()`, so a STAFF member (whom no UPDATE policy
+ * covered until migration 011) tapped "Mark Completed", got a success toast, and nothing
+ * was written — while the booking stayed SCHEDULED and kept consuming a chair in every
+ * future availability query. Migration 011 grants STAFF that policy, but a silent no-op
+ * must never be reportable as success again, whatever the policies happen to say.
+ *
+ * So: read back the affected row and treat an empty result as the failure it is.
+ */
 export async function updateAppointmentStatus(
   appointmentId: string,
   status: AppointmentStatus
 ): Promise<void> {
-  const { error } = await supabase.from('appointments').update({ status }).eq('id', appointmentId);
+  const { data, error } = await supabase
+    .from('appointments')
+    .update({ status })
+    .eq('id', appointmentId)
+    .select('id');
+
   if (error) throw error;
+
+  if (!data || data.length === 0) {
+    throw new Error(
+      "You don't have permission to change this booking, or it no longer exists."
+    );
+  }
+}
+
+export interface CheckInResult {
+  success: boolean;
+  invoiceId: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
 }
 
 /**
- * Reschedule keeps the same row/reference code rather than cancel+recreate, so the
- * customer's original confirmation link/reference still resolves to the right booking.
- * Capacity is NOT re-validated here (the timeline UI only offers open slots to begin
- * with) — this is a direct field update, not a re-run of create_booking's checks.
+ * "They're here" — the single action that resolves a booking and starts the bill.
+ *
+ * This is the bridge that closes the gap between the two systems. Before it, staff who had a
+ * customer arrive for an online booking re-typed the phone number, re-picked the services the
+ * customer already chose, and generated a draft from scratch — leaving the appointment
+ * SCHEDULED forever and the held offer stranded on a row the billing screen never opened.
+ *
+ * check_in_appointment() (migration 013) does it in one transaction: marks them ARRIVED,
+ * opens a DRAFT invoice seeded from the booked services, carries the offer to the till, and
+ * writes appointments.invoice_id — a column that had been dead since migration 001.
+ *
+ * Idempotent under an advisory lock, so a double-tap on a slow connection returns the SAME
+ * draft rather than creating a second one. That means the caller can navigate optimistically
+ * without guarding against its own retry.
+ */
+export async function checkInAppointment(appointmentId: string): Promise<CheckInResult> {
+  const { data, error } = await supabase.rpc('check_in_appointment', {
+    p_appointment_id: appointmentId,
+  });
+
+  if (error) throw error;
+
+  const row = Array.isArray(data) ? data[0] : data;
+
+  if (!row) {
+    console.error('[checkInAppointment] RPC returned no row', { data });
+    return {
+      success: false,
+      invoiceId: null,
+      errorCode: 'MALFORMED_RESPONSE',
+      errorMessage:
+        'Check-in is not set up on this workspace yet. Contact support with error code MALFORMED_RESPONSE.',
+    };
+  }
+
+  return {
+    success: Boolean(row.out_success),
+    invoiceId: row.out_invoice_id ?? null,
+    errorCode: row.out_error_code ?? null,
+    errorMessage: row.out_error_message ?? null,
+  };
+}
+
+export interface RescheduleResult {
+  success: boolean;
+  errorCode: string | null;
+  errorMessage: string | null;
+  endTime: string | null;
+}
+
+/**
+ * Move a booking to a new date/time.
+ *
+ * Goes through the reschedule_appointment() RPC (migration 011) rather than updating the
+ * columns directly. The direct UPDATE this replaces re-validated nothing: availability was
+ * read when the sheet opened and written when Save was tapped, so two staff members could
+ * move two bookings into the same last chair and both succeed. It also recomputed end_time
+ * without buffer_minutes, so every rescheduled booking under-reserved its turnover gap.
+ *
+ * The RPC re-runs closures, horizon, slot and capacity checks under the same
+ * pg_advisory_xact_lock() create_booking() uses, and keeps the row's id and reference_code
+ * so the customer's existing confirmation still resolves to this booking.
+ *
+ * end_time is computed server-side (duration + buffer) and returned, so the caller never
+ * has to guess it.
  */
 export async function rescheduleAppointment(
   appointmentId: string,
   date: string,
-  startTime: string,
-  endTime: string | null
-): Promise<void> {
-  const { error } = await supabase
-    .from('appointments')
-    .update({ appointment_date: date, start_time: startTime, end_time: endTime })
-    .eq('id', appointmentId);
+  startTime: string
+): Promise<RescheduleResult> {
+  const { data, error } = await supabase.rpc('reschedule_appointment', {
+    p_appointment_id: appointmentId,
+    p_date: date,
+    p_start_time: startTime,
+  });
+
   if (error) throw error;
+
+  const row = Array.isArray(data) ? data[0] : data;
+
+  // Same reasoning as createStaffBooking(): the RPC always returns exactly one row with a
+  // populated error message on rejection, so a missing row means the response shape isn't
+  // one this client recognizes — most likely migration 011 hasn't been applied yet, so
+  // `authenticated` holds no EXECUTE grant. Surface that distinctly instead of letting a
+  // generic fallback hide a setup problem.
+  if (!row) {
+    console.error('[rescheduleAppointment] RPC returned no row', { data });
+    return {
+      success: false,
+      errorCode: 'MALFORMED_RESPONSE',
+      errorMessage:
+        'Rescheduling is not set up on this workspace yet. Contact support with error code MALFORMED_RESPONSE.',
+      endTime: null,
+    };
+  }
+
+  return {
+    success: Boolean(row.out_success),
+    errorCode: row.out_error_code ?? null,
+    errorMessage: row.out_error_message ?? null,
+    endTime: row.out_end_time ?? null,
+  };
 }

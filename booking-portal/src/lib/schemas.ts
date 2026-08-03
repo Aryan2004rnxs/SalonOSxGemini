@@ -93,6 +93,50 @@ export const createBookingRequestSchema = z.object({
   intendedOfferId: uuidSchema.optional(),
 });
 
+/**
+ * A manage token, as it arrives in a URL path or request body.
+ *
+ * 64 hex chars — encode(gen_random_bytes(32), 'hex') from migration 014. Validated for
+ * shape here so a malformed value never reaches the database, and so a token-shaped
+ * argument can never carry anything but hex.
+ */
+const manageTokenSchema = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/, 'invalid token');
+
+export const manageRescheduleRequestSchema = z.object({
+  token: manageTokenSchema,
+  date: dateSchema,
+  startTime: timeSchema,
+});
+
+export const manageCancelRequestSchema = z.object({
+  token: manageTokenSchema,
+  /** Optional free text the customer may leave. Stored on the appointment for staff. */
+  reason: z.string().trim().max(300).optional().or(z.literal('')),
+});
+
+/**
+ * Booking history request.
+ *
+ * `idToken` is REQUIRED and deliberately not optional — unlike /api/bookings, which accepts
+ * the 30-day cookie as proof. Listing every booking for a number reveals a pattern of visits
+ * across salons, which is strictly more sensitive than acting on one booking someone was
+ * handed a link to. So history always costs a fresh SMS; the cookie is never sufficient.
+ */
+export const bookingHistoryRequestSchema = z.object({
+  idToken: z.string().min(20).max(4096),
+});
+
+export const manageAvailabilityRequestSchema = z.object({
+  token: manageTokenSchema,
+  date: dateSchema,
+});
+
 export type AvailabilityRequest = z.infer<typeof availabilityRequestSchema>;
 export type VerifyPhoneRequest = z.infer<typeof verifyPhoneRequestSchema>;
 export type CreateBookingRequest = z.infer<typeof createBookingRequestSchema>;
+export type ManageRescheduleRequest = z.infer<typeof manageRescheduleRequestSchema>;
+export type ManageCancelRequest = z.infer<typeof manageCancelRequestSchema>;
+export type BookingHistoryRequest = z.infer<typeof bookingHistoryRequestSchema>;
+export type ManageAvailabilityRequest = z.infer<typeof manageAvailabilityRequestSchema>;

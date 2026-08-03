@@ -71,6 +71,21 @@ export interface BranchBookingSettings {
   bookings_paused_until: string | null;
   pause_reason: string | null;
   requires_approval: boolean;
+  /** Reminder lead time in hours; 0 disables reminders for the branch (migration 012). */
+  reminder_lead_hours: number;
+  /** How long past start_time a booking waits before it counts as overdue (migration 012). */
+  no_show_grace_minutes: number;
+  /**
+   * Customer self-service permissions (migration 014).
+   *
+   * Reschedule defaults TRUE and cancellation defaults FALSE, deliberately: moving a booking
+   * keeps the customer, while cancelling releases a chair the salon may not refill. A salon
+   * that has never thought about it should not silently acquire the second.
+   */
+  allow_customer_reschedule: boolean;
+  allow_customer_cancellation: boolean;
+  /** How close to the start time a customer may still change it themselves. */
+  customer_change_cutoff_hours: number;
 }
 
 export interface OperatingHourRow {

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { todayString } from '../lib/dates';
 import './staff-profile.css';
 
 interface StaffMember {
@@ -314,7 +315,7 @@ export default function StaffProfilePanel({ member, onClose, onStatusChange }: P
                     type="date" className="sp-custom-input"
                     value={customEnd}
                     min={customStart || undefined}
-                    max={new Date().toISOString().split('T')[0]}
+                    max={todayString()}
                     onChange={e => setCustomEnd(e.target.value)}
                   />
                 </div>

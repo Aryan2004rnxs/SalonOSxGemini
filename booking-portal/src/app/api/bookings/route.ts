@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { verifyPhoneToken } from '@/lib/firebase-admin';
+import { issueManageToken, manageUrl } from '@/lib/manage';
 import { hasRememberedPhone, rememberPhone } from '@/lib/phone-session';
 import { createBookingRequestSchema } from '@/lib/schemas';
 import { getSalonBySlug, getServices, salonDisplayName } from '@/lib/salon';
@@ -9,6 +10,14 @@ import { formatDateLong, formatTime } from '@/lib/dates';
 import type { CreateBookingResult, SelectedService } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
+
+/**
+ * Headroom above sendConfirmation()'s fetch timeout below (25s) — the RPC call and the
+ * rest of this handler's work also has to fit inside this budget. Raise both together if
+ * either changes; this must stay comfortably above the fetch timeout or Vercel kills the
+ * function first and the fetch's own AbortSignal never gets the chance to.
+ */
+export const maxDuration = 30;
 
 /**
  * POST /api/bookings — create the appointment.
@@ -189,6 +198,24 @@ export async function POST(request: Request) {
   // We MUST await this because Vercel serverless functions instantly freeze execution
   // when the response is returned, which kills fire-and-forget promises.
   const salonName = salonDisplayName(branch);
+
+  /**
+   * The manage link, minted before the confirmation so it can ride inside it.
+   *
+   * This is what makes the customer's booking self-serviceable: the link arrives in a message
+   * they already have, so changing the time costs one tap rather than a phone call during
+   * opening hours.
+   *
+   * Failure is non-fatal by design — issueManageToken() returns null rather than throwing. The
+   * booking already exists at this point, and a missing button must never be able to turn a
+   * successful booking into an error the customer sees. They simply get the confirmation
+   * without it, and staff can resend one later.
+   */
+  const manageToken = result.out_appointment_id
+    ? await issueManageToken(result.out_appointment_id)
+    : null;
+  const manageLink = manageToken ? manageUrl(manageToken) : null;
+
   const whatsappStatus = await sendConfirmation({
     customerName: customerName?.trim() || null,
     salonName,
@@ -199,6 +226,7 @@ export async function POST(request: Request) {
     appointmentId: result.out_appointment_id,
     googleMapsUrl: branch.google_maps_url,
     contactNumber: branch.public_phone || branch.whatsapp_number,
+    manageLink,
   });
 
   // NEEDS_APPROVAL is returned with out_success = true: the row exists but the salon
@@ -233,6 +261,9 @@ export async function POST(request: Request) {
     referenceCode: result.out_reference_code,
     needsApproval,
     offerHeld,
+    // So the confirmation screen can offer the same link the WhatsApp carries. A customer who
+    // realises they picked the wrong day should not have to go and find the message first.
+    manageLink,
     message: needsApproval ? result.out_error_message : null,
   });
 }
@@ -254,6 +285,13 @@ async function sendConfirmation(args: {
   appointmentId: string | null;
   googleMapsUrl?: string | null;
   contactNumber?: string | null;
+  /**
+   * The customer's manage link, or null if minting it failed.
+   *
+   * Passed as a variable rather than baked into the template so the same approved template
+   * serves every salon — see the button note in the body below.
+   */
+  manageLink?: string | null;
 }): Promise<any> {
   const bridgeUrl = process.env.WHATSAPP_BRIDGE_URL;
   if (!bridgeUrl) return { success: false, error: 'NO_BRIDGE_URL' };
@@ -272,6 +310,20 @@ async function sendConfirmation(args: {
     text += `\nDirections: ${args.googleMapsUrl}\n`;
   }
   
+  /**
+   * How the customer changes this booking.
+   *
+   * Wording is deliberately "change" and never "cancel", even though the page may offer
+   * cancellation. One approved WhatsApp template serves every salon, and
+   * allow_customer_cancellation is per-branch and defaults FALSE (migration 014) — so a
+   * message promising cancellation would be a lie at most salons. The PAGE decides which
+   * actions to render; the message only promises a link. Per-salon variation cannot live in
+   * shared template copy, only behind a URL.
+   */
+  if (args.manageLink) {
+    text += `\nChange your time: ${args.manageLink}\n`;
+  }
+
   text += `\nTo reschedule or cancel, please contact the salon`;
   if (args.contactNumber) {
     text += ` at ${args.contactNumber}`;
@@ -322,6 +374,19 @@ async function sendConfirmation(args: {
         appointmentId: args.appointmentId,
         text,
         messageType: 'booking_confirmation',
+        /*
+         * Positional, so ORDER IS THE CONTRACT with the approved template — inserting a
+         * variable anywhere but the end would silently shift every later one, printing a
+         * phone number where a date belongs. Appended at position 8 for that reason.
+         *
+         * {{8}} is the manage link. Sent as a variable rather than a fixed template URL
+         * because it is per-booking; a template can carry it either in the body or as a
+         * dynamic URL button suffix, and the same approved template then works for every
+         * salon regardless of what each one permits.
+         *
+         * Falls back to the salon's own page: a template variable may not be empty, and a
+         * link to somewhere useful beats a literal "-" in a customer's message.
+         */
         templateVariables: [
           args.customerName || 'Customer',
           args.salonName,
@@ -329,10 +394,24 @@ async function sendConfirmation(args: {
           formatTime(args.startTime),
           args.referenceCode || '-',
           args.googleMapsUrl || '-',
-          args.contactNumber || '-'
+          args.contactNumber || '-',
+          args.manageLink || `${(process.env.NEXT_PUBLIC_SITE_URL || 'https://booking.hivance.app').replace(/\/+$/, '')}`
         ]
       }),
-      signal: AbortSignal.timeout(10_000),
+      /*
+       * TEMPORARY, pending the bridge moving off Render's free tier.
+       *
+       * The free tier sleeps after ~15 min idle and can take 15-50+s to cold-start. This
+       * was 10s, which is shorter than a real cold start, so a confirmation sent after any
+       * idle gap silently never reached the bridge at all — the fetch aborted before the
+       * bridge finished booting, so nothing was logged on either side. 25s covers a cold
+       * start; it does not fix the underlying sleep behavior.
+       *
+       * Once the bridge is on an always-on tier (no cold starts), ask the user whether to
+       * bring this back down — 25s is generous padding for a warm instance, which normally
+       * responds in under a second.
+       */
+      signal: AbortSignal.timeout(25_000),
     });
 
     if (!res.ok) {

@@ -1686,6 +1686,198 @@ a {
   }
 }
 
+/* ====================================================================================
+   21. MANAGE + HISTORY  (migration 014)
+   ====================================================================================
+   The customer's own booking, and the list of them. Both reuse the existing vocabulary —
+   .ticket, .days, .slots, .field, .notice, .btn — because the object a customer was handed
+   at confirmation should be the object they come back to, not a differently-styled
+   "account page" for the same appointment.
+
+   Almost nothing new is needed here. What IS new:
+     · a page head, since these pages have no crown (no cover photo, no salon identity to
+       establish — the customer already knows where they booked)
+     · a history row
+     · one destructive treatment, used exactly once
+
+   Brass stays a line throughout: the head's rule, the history row's left edge on an
+   upcoming booking. Nothing here fills an area with it.
+   ==================================================================================== */
+
+.manage__head {
+  padding: var(--sp-10) 0 var(--sp-6);
+}
+
+/* The one brass mark on these pages: a hairline under the heading, the width of a
+   fingernail. Same role as the crown's rule on the salon page — it says "composed" without
+   spending colour on an area. */
+.manage__head::after {
+  content: '';
+  display: block;
+  width: 2rem;
+  height: 2px;
+  margin-top: var(--sp-5);
+  background: var(--brass);
+}
+
+.manage__title {
+  margin: var(--sp-2) 0 0;
+  font-family: var(--display);
+  font-size: var(--step-3);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.028em;
+  color: var(--ink);
+}
+
+.manage__lede {
+  margin: var(--sp-3) 0 0;
+  font-size: var(--step-0);
+  line-height: 1.5;
+  color: var(--ink-2);
+  max-width: 34ch;
+}
+
+.manage__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: var(--sp-6);
+}
+
+/* Cancel: a link, last, and quiet.
+   The layout is making a recommendation. Rescheduling keeps the customer and is reversible;
+   cancelling releases the slot immediately and for a busy salon it may be gone within
+   minutes. So the prominent path is the recoverable one, and this is deliberately the
+   deliberate one — reachable, never accidental. */
+.manage__cancel-link {
+  display: block;
+  width: 100%;
+  margin-top: var(--sp-6);
+  padding: var(--sp-3) 0;
+  border: none;
+  background: none;
+  font-family: var(--body);
+  font-size: var(--step--1);
+  color: var(--stone);
+  text-align: center;
+  text-decoration: underline;
+  text-decoration-color: var(--line-firm);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: color 0.16s var(--ease);
+}
+
+.manage__cancel-link:hover {
+  color: var(--flag);
+  text-decoration-color: currentColor;
+}
+
+/* --flag, not red-as-danger: the palette's own muted claret. A true red would be the
+   loudest thing on a page whose whole point is restraint. */
+.manage__destructive {
+  color: var(--flag);
+  border-color: var(--flag-wash);
+}
+
+.manage__destructive:hover:not(:disabled) {
+  background: var(--flag-wash);
+  border-color: var(--flag);
+}
+
+/* ---------- History list ---------- */
+.hist {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.hist__row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  /* Brass as a spine on the left edge — the same device the stub uses, so an upcoming
+     booking reads as "live" without a badge or a fill. */
+  border-left: 2px solid var(--brass);
+}
+
+/* A finished visit is history: it keeps its geometry but loses the live spine and recedes.
+   Same information, correctly weighted. */
+.hist__row--past {
+  border-left-color: var(--line);
+  background: var(--sunk);
+}
+
+.hist__main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1875rem;
+  min-width: 0;
+}
+
+.hist__salon {
+  font-family: var(--display);
+  font-size: var(--step-1);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.hist__when {
+  font-size: var(--step--1);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+.hist__services,
+.hist__where {
+  font-size: var(--step--1);
+  color: var(--stone);
+  line-height: 1.4;
+}
+
+.hist__side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+}
+
+.hist__status {
+  font-size: var(--step--2);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--stone);
+}
+
+.hist__status--scheduled { color: var(--brass-deep); }
+.hist__status--arrived   { color: var(--brass-deep); }
+.hist__status--cancelled { color: var(--flag); }
+.hist__status--no_show   { color: var(--flag); }
+
+.hist__manage {
+  font-size: var(--step--1);
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--brass);
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+.hist__manage:hover {
+  text-decoration-color: var(--ink);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

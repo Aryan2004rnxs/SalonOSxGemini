@@ -1,5 +1,6 @@
 // src/services/whatsappService.ts
 import { supabase } from '../lib/supabase';
+import * as fmt from '../lib/messageFormat';
 
 // URL of the new whatsapp-bridge service (adjust for production)
 const WHATSAPP_API_URL = import.meta.env.VITE_WHATSAPP_BRIDGE_URL || 'http://localhost:3001/api/whatsapp';
@@ -228,7 +229,7 @@ export async function sendInvoiceUpdateNotification(invoiceId: string, actionTyp
         const { data: invoice, error: invoiceError } = await supabase
             .from('invoices')
             .select(`
-                id, branch_id, total_amount,
+                id, branch_id, total_amount, created_at,
                 customers ( full_name, phone_number )
             `)
             .eq('id', invoiceId)
@@ -247,43 +248,73 @@ export async function sendInvoiceUpdateNotification(invoiceId: string, actionTyp
         }
 
         // 2. Fetch branch and organization name
+        // 2. Salon identity, preferring the owner's public display name over the raw branch name.
+        //    salon_profiles is where the customer-facing name and phone live; branches.name is an
+        //    internal label ("Main Branch" for most salons).
+        const { data: profile } = await supabase
+            .from('salon_profiles')
+            .select('display_name, public_phone, whatsapp_number')
+            .eq('branch_id', invoice.branch_id)
+            .maybeSingle();
+
         const { data: branch, error: branchError } = await supabase
             .from('branches')
             .select('name, organizations(name)')
             .eq('id', invoice.branch_id)
             .single();
-            
+
         if (branchError) {
             console.error('Error fetching branch:', branchError);
         }
-            
+
         const branchData = branch as any;
-        const orgName = branchData?.organizations?.name;
-        const branchName = branchData?.name;
-        // If they have multiple branches, it's nice to show both, else just the org name
-        const salonName = orgName ? (orgName === branchName ? orgName : `${orgName}`) : 'Our Salon';
-        const customerName = customerInfo?.full_name || 'Customer';
-        const totalAmount = Number(invoice.total_amount).toLocaleString('en-IN');
+        const salonName = fmt.nonEmpty(
+            profile?.display_name?.trim() || branchData?.organizations?.name,
+            'Your salon'
+        );
+        const salonPhone = fmt.contactNumber(profile?.public_phone || profile?.whatsapp_number);
 
-        // 3. Determine message payload
-        let messageType = '';
-        let templateVariables: string[] = [];
+        /*
+         * 3. T6 / T7 / T8 variables (WHATSAPP_MESSAGE_DESIGN.md §8).
+         *
+         * All three templates share ONE shape, which is why they can share this block:
+         *
+         *   {{1}} salon name   {{2}} amount   {{3}} original bill date   {{4}} salon phone
+         *
+         * The previous payload was [customerName, salonName, totalAmount] — a different order,
+         * a variable the templates don't have, and no date or phone. Against the approved
+         * templates that would have printed the customer's name where the salon belongs and left
+         * the closing sentence with no number to call.
+         *
+         * The amount carries no ₹: the templates supply the symbol, so including it here would
+         * render "₹₹1,200".
+         */
+        const amount = fmt.inr(invoice.total_amount);
+        const billDate = fmt.mediumDate(String(invoice.created_at).slice(0, 10));
 
-        if (actionType === 'EDIT') {
-            messageType = 'invoice_edit';
-            templateVariables = [customerName, salonName, totalAmount];
-        } else if (actionType === 'VOID') {
-            messageType = 'invoice_void';
-            templateVariables = [customerName, salonName, totalAmount];
-        } else if (actionType === 'REFUND') {
-            messageType = 'invoice_refund';
-            templateVariables = [customerName, salonName, totalAmount];
-        }
+        const MESSAGE_TYPE_BY_ACTION = {
+            EDIT: 'invoice_edit',
+            VOID: 'invoice_void',
+            REFUND: 'invoice_refund',
+        } as const;
 
-        // 4. Send via bridge (branch comes from the token, not from the invoice row)
+        const messageType = MESSAGE_TYPE_BY_ACTION[actionType];
+        const templateVariables = [salonName, amount, billDate, salonPhone];
+
+        /*
+         * 4. Send via the bridge.
+         *
+         * `invoiceId` is what lets the bridge resolve this bill's public_token for the `View bill`
+         * button (migration 015) — read from the database rather than sent as a URL, so a caller
+         * cannot aim a salon's button at another customer's bill.
+         *
+         * `to` is still sent because an invoice notification has no appointment to derive the
+         * recipient from; the branch comes from the staff token either way.
+         */
         await bridgePost('send', {
             to: phone,
-            text: `Invoice update notification for ${actionType}`, // fallback text
+            invoiceId,
+            text: `Your bill at ${salonName} was updated. Amount: ₹${amount}.`,
             staffUserId,
             messageType,
             templateVariables,

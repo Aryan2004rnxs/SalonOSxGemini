@@ -11,7 +11,12 @@ import CustomersPage from './CustomersPage';
 import WhatsAppInboxPage from './WhatsAppInboxPage';
 import AppointmentsPage from './AppointmentsPage';
 import NotificationCentre from '../components/NotificationCentre';
+import ArrivalPrompt from '../components/ArrivalPrompt';
+import BookingDetailSheet from '../components/BookingDetailSheet';
+import { fetchAppointmentById, type QueuedAppointment } from '../services/bookingService';
 import { subscribeToNotifications } from '../services/invoiceEditService';
+import { useArrivalPrompts } from '../hooks/useArrivalPrompts';
+import { nowTimeString, todayString } from '../lib/dates';
 import './dashboard.css';
 
 interface RecentTransaction {
@@ -100,6 +105,43 @@ export default function Dashboard() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  /**
+   * Overdue bookings awaiting a human answer.
+   *
+   * Lives at the Dashboard level rather than inside AppointmentsPage because `activeTab`
+   * defaults to 'home' — a prompt on the Bookings tab would only be seen by someone who had
+   * already navigated to the screen that was going to tell them to look. It comes to them
+   * instead, on whichever tab they're on.
+   *
+   * /walk-in and /ai are separate routes outside this component, so billing is never
+   * interrupted. That exclusion is structural, not a conditional that could be missed.
+   */
+  const { prompts, defer, clearSnooze, refresh: refreshPrompts } = useArrivalPrompts();
+  const activePrompt = prompts[0] ?? null;
+  const [promptDetail, setPromptDetail] = useState<QueuedAppointment | null>(null);
+
+  /**
+   * Open a booking from a notification.
+   *
+   * Fetches the row rather than searching the prompt queue: a notification can be about a
+   * booking outside the queue's window entirely (a cancellation of next week's appointment,
+   * or something already resolved), and finding nothing would make the notification a dead
+   * end again — the exact problem this is fixing.
+   */
+  const handleOpenAppointmentFromNotification = useCallback(async (appointmentId: string) => {
+    try {
+      const app = await fetchAppointmentById(appointmentId);
+      if (!app) {
+        showToast('That booking no longer exists.', 'error');
+        return;
+      }
+      setActiveTab('appointments');
+      setPromptDetail(app);
+    } catch {
+      showToast('Could not open that booking.', 'error');
+    }
+  }, [showToast]);
+
   const handleUnreadChange = useCallback((count: number) => setUnreadCount(count), []);
 
   // Bootstrap unread count on mount. Every unread notification counts here, including
@@ -141,9 +183,11 @@ export default function Dashboard() {
 
   const fetchUpcomingBookingCount = useCallback(async () => {
     if (!workspace?.branchId) return;
-    const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
-    const nowTimeStr = now.toTimeString().slice(0, 8);
+    // Local calendar parts, not toISOString(): in IST the UTC form rolls back a day for
+    // any local time before 05:30, so between midnight and dawn this badge counted
+    // YESTERDAY's remaining bookings. See lib/dates.ts.
+    const todayStr = todayString();
+    const nowTimeStr = nowTimeString();
     const { count } = await supabase
       .from('appointments')
       .select('id', { count: 'exact', head: true })
@@ -531,6 +575,37 @@ export default function Dashboard() {
         <NotificationCentre
           onClose={() => setShowNotifications(false)}
           onUnreadChange={handleUnreadChange}
+          onOpenAppointment={handleOpenAppointmentFromNotification}
+        />
+      )}
+
+      {/* One at a time, longest-waiting first. A stack of these would be a wall of cards
+          covering the app — and if three customers are unaccounted for, answering the
+          40-minutes-late one first is the right order anyway. The next surfaces as soon as
+          this one is answered or deferred. Suppressed while a sheet is open so it can't sit
+          on top of the booking detail it links to. */}
+      {activePrompt && !showNotifications && !promptDetail && (
+        <ArrivalPrompt
+          prompt={activePrompt}
+          onDefer={defer}
+          onResolved={clearSnooze}
+          onOpenDetail={setPromptDetail}
+        />
+      )}
+
+      {promptDetail && (
+        <BookingDetailSheet
+          appointment={promptDetail}
+          urgency={promptDetail.urgency}
+          onClose={() => setPromptDetail(null)}
+          onChanged={() => {
+            clearSnooze(promptDetail.id);
+            setPromptDetail(null);
+            // Re-read rather than trusting the realtime event: a reschedule moves the booking
+            // out of the overdue window, and the prompt must stop asking about it immediately
+            // rather than on the next 60s poll.
+            refreshPrompts();
+          }}
         />
       )}
 

@@ -17,6 +17,7 @@ import {
   salonDisplayName,
   shortAddress,
 } from '@/lib/salon';
+import type { SalonRow } from '@/lib/types';
 
 /**
  * The salon page — booking.hivance.app/[slug]
@@ -75,8 +76,8 @@ export default async function SalonPage({ params, searchParams }: Props) {
       // No stub bar on this screen, so the space the shell reserves for it is not needed.
       <div className="shell" style={{ paddingBottom: 'var(--sp-8)' }}>
         <SalonHeader
-          salon={salon.primary}
-          extras={salon.extras}
+          salon={chainHeaderRow(salon.primary)}
+          extras={null}
           cover={heroPhoto(salon.primary)}
         />
         <main>
@@ -173,6 +174,43 @@ export default async function SalonPage({ params, searchParams }: Props) {
       </main>
     </div>
   );
+}
+
+/**
+ * A neutral header row for the multi-branch picker screen.
+ *
+ * get_public_salon_by_slug()'s ORG-slug branch fills `display_name`, `tagline`,
+ * `public_phone`, address, amenities and rating with ONE branch's own data — correct for
+ * the picker list below, where each row must say "Baner" / "Kothrud" to be useful, but
+ * wrong for the crown above it, which represents the whole chain. Passing that row
+ * straight to SalonHeader made the banner show whichever branch happened to sort first
+ * alphabetically (its name, its tagline, its phone number) as if it belonged to Texture
+ * itself.
+ *
+ * Strips every branch-specific field so the header falls back to the org's own identity
+ * (salonDisplayName reads org_name when display_name is null) and shows nothing that
+ * would misrepresent one location as the whole salon.
+ */
+function chainHeaderRow(row: SalonRow): SalonRow {
+  return {
+    ...row,
+    display_name: null,
+    tagline: null,
+    public_phone: null,
+    whatsapp_number: null,
+    address_line1: null,
+    address_line2: null,
+    landmark: null,
+    city: null,
+    state: null,
+    pincode: null,
+    latitude: null,
+    longitude: null,
+    google_maps_url: null,
+    google_rating: null,
+    google_review_count: null,
+    amenities: null,
+  };
 }
 
 function bookingBlockedReason(

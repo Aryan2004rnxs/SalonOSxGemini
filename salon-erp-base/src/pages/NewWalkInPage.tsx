@@ -6,6 +6,9 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { bridgePost } from '../services/whatsappService';
+import { todayPlus, todayString } from '../lib/dates';
+import * as fmt from '../lib/messageFormat';
+import { fetchBranchPublicPhone } from '../services/bookingService';
 import './dashboard.css';
 import './auth/auth.css';
 import '../components/InvoiceEditModal.css';
@@ -102,6 +105,15 @@ export default function NewWalkInPage() {
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [loadingDraft, setLoadingDraft] = useState(false);
+
+  /**
+   * The salon's public phone, for the receipt's "call us about this bill" line.
+   *
+   * Loaded once per branch. A failure leaves it null, and fmt.contactNumber(null) yields
+   * "the salon" — so the sentence stays grammatical rather than printing "call ." to a customer.
+   */
+  const [salonPublicPhone, setSalonPublicPhone] = useState<string | null>(null);
+
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
 
   // Customer State
@@ -138,21 +150,9 @@ export default function NewWalkInPage() {
 
   const calculateCallbackDate = (type: 'NONE' | '15_DAYS' | '45_DAYS' | 'CUSTOM_DAYS' | 'CUSTOM_DATE', daysVal?: number) => {
     if (type === 'NONE') return '';
-    if (type === '15_DAYS') {
-      const d = new Date();
-      d.setDate(d.getDate() + 15);
-      return d.toISOString().split('T')[0];
-    }
-    if (type === '45_DAYS') {
-      const d = new Date();
-      d.setDate(d.getDate() + 45);
-      return d.toISOString().split('T')[0];
-    }
-    if (type === 'CUSTOM_DAYS') {
-      const d = new Date();
-      d.setDate(d.getDate() + (daysVal || 0));
-      return d.toISOString().split('T')[0];
-    }
+    if (type === '15_DAYS') return todayPlus(15);
+    if (type === '45_DAYS') return todayPlus(45);
+    if (type === 'CUSTOM_DAYS') return todayPlus(daysVal || 0);
     return nextCallbackDate; // for CUSTOM_DATE, keep current value
   };
 
@@ -199,7 +199,7 @@ export default function NewWalkInPage() {
   useEffect(() => {
     async function fetchActiveOffers() {
       if (!workspace?.orgId) return;
-      const today = new Date().toISOString().split('T')[0];
+      const today = todayString();
       const { data, error } = await supabase
         .from('active_campaigns')
         .select(`
@@ -288,6 +288,16 @@ export default function NewWalkInPage() {
     fetchCatalog();
     fetchStaff();
   }, [workspace?.orgId]);
+
+  useEffect(() => {
+    const branchId = workspace?.branchId;
+    if (!branchId) return;
+    let cancelled = false;
+    fetchBranchPublicPhone(branchId)
+      .then(p => { if (!cancelled) setSalonPublicPhone(p); })
+      .catch(() => { /* non-fatal: the receipt falls back to "the salon" */ });
+    return () => { cancelled = true; };
+  }, [workspace?.branchId]);
 
   // Load draft if draftId query parameter is provided
   useEffect(() => {
@@ -707,7 +717,7 @@ export default function NewWalkInPage() {
   // Helper to check if a callback date is in the past
   const isCallbackInvalidated = (dateStr: string) => {
     if (!dateStr) return false;
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = todayString();
     return dateStr < todayStr;
   };
 
@@ -905,6 +915,51 @@ export default function NewWalkInPage() {
   // One row for a single method (existing default), or one row per split-payment
   // entry — either way, sum(amount) always equals totalAmount by the time this is
   // called, since the charge buttons are disabled while a split is unbalanced.
+  /**
+   * Send the T5 receipt (`hivance_receipt_v1`).
+   *
+   * ONE function for both checkout paths. These were two copies of the same payload — the design
+   * doc flags them explicitly as "duplicated, must not drift" — and they had already drifted from
+   * the approved template: the old order was [customerName, salonName, services, total], which is
+   * a different shape entirely and would have printed the customer's name where the salon belongs,
+   * with no bill line, no payment method, no date and no phone number to call.
+   *
+   * T5's eight variables, in order:
+   *   {{1}} salon name   {{2}} customer first name   {{3}} services   {{4}} billLine
+   *   {{5}} total        {{6}} payment method        {{7}} bill date  {{8}} salon phone
+   *
+   * The total carries no rupee symbol: the template supplies it, so including one here would
+   * render it twice.
+   *
+   * `invoiceId` lets the bridge resolve this bill's public_token for the `View bill` button
+   * (migration 015) — read from the database, never sent as a URL, so a caller cannot aim a
+   * salon's button at someone else's bill.
+   *
+   * Fire-and-forget: a receipt that fails to send must never block the success screen.
+   */
+  const sendReceipt = (invoiceId: string, cleanPhone: string) => {
+    const salonName = fmt.nonEmpty(workspace?.orgName, 'Your salon');
+    const total = fmt.inr(totalAmount);
+
+    bridgePost('send', {
+      to: cleanPhone,
+      invoiceId,
+      // Fallback text, and what gets stored on the conversation thread.
+      text: `Thank you for visiting ${salonName}. Your bill total is ₹${total}.`,
+      templateVariables: [
+        salonName,
+        fmt.firstName(name),
+        fmt.serviceSummary(selectedServices.map(s => s.name)),
+        fmt.billLine(subtotalAmount, discountAmount),
+        total,
+        fmt.paymentLabel(buildPaymentRows(invoiceId).map(r => ({ method: r.payment_method }))),
+        fmt.mediumDate(todayString()),
+        fmt.contactNumber(salonPublicPhone),
+      ],
+      messageType: 'billing',
+    }).catch(e => console.error('Failed to send receipt via WhatsApp', e));
+  };
+
   function buildPaymentRows(invoiceId: string) {
     if (isSplitPayment) {
       return splitPayments
@@ -1128,7 +1183,7 @@ export default function NewWalkInPage() {
           branch_id: workspace!.branchId,
           next_callback_date: nextCallbackDate || null,
           tags: selectedTags,
-          last_visit_date: new Date().toISOString().split('T')[0]
+          last_visit_date: todayString()
         },
         { onConflict: 'org_id, phone_number' }
       )
@@ -1323,22 +1378,7 @@ export default function NewWalkInPage() {
 
       const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
       if (cleanPhone.length === 10) {
-        // Fire-and-forget: the receipt send must never block the success screen's navigation.
-        const serviceNames = selectedServices.map(s => s.name).join(', ');
-        const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace?.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
-        // bridgePost attaches the staff access token. The bridge authenticates every send
-        // and reads the branch from that token, so branchId is no longer sent in the body.
-        bridgePost('send', {
-          to: cleanPhone,
-          text: receiptMessage, // Fallback for manual routes if needed
-          templateVariables: [
-            name.trim() || 'Customer', // {{1}}
-            workspace?.orgName || 'SalonOS', // {{2}}
-            serviceNames, // {{3}}
-            totalAmount // {{4}}
-          ],
-          messageType: 'billing'
-        }).catch(e => console.error('Failed to send receipt via WhatsApp', e));
+        sendReceipt(activeInvoiceId, cleanPhone);
       }
 
       setTimeout(() => navigate('/'), 1500);
@@ -1414,20 +1454,7 @@ export default function NewWalkInPage() {
       // Send automated WhatsApp Receipt if phone exists.
       // Fire-and-forget: must never block the success screen's navigation.
       if (cleanPhone.length === 10) {
-        const serviceNames = selectedServices.map(s => s.name).join(', ');
-        const receiptMessage = `Hi ${name.trim() || 'there'}, thank you for visiting ${workspace.orgName || 'SalonOS'}!\n\nServices: ${serviceNames}\n\nYour bill total is ₹${totalAmount}. Have a great day!`;
-        // Authenticated via bridgePost; the branch is derived from the token server-side.
-        bridgePost('send', {
-          to: cleanPhone,
-          text: receiptMessage, // Fallback
-          templateVariables: [
-            name.trim() || 'Customer', // {{1}}
-            workspace.orgName || 'SalonOS', // {{2}}
-            serviceNames, // {{3}}
-            totalAmount // {{4}}
-          ],
-          messageType: 'billing'
-        }).catch(e => console.error('Failed to send receipt via WhatsApp', e));
+        sendReceipt(invoiceId, cleanPhone);
       }
 
       setTimeout(() => navigate('/'), 1500);

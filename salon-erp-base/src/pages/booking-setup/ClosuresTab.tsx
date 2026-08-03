@@ -4,6 +4,7 @@ import {
   createClosure, cancelClosure,
   type BranchClosure,
 } from '../../services/bookingSetupService';
+import { todayString } from '../../lib/dates';
 
 /**
  * Closures: "we're shut from date X to date Y" — renovation, a holiday, a staff
@@ -118,7 +119,9 @@ function ClosureForm({ branchId, isOwner, onCreated, onCancel }: {
   onCreated: (c: BranchClosure) => void;
   onCancel: () => void;
 }) {
-  const today = new Date().toISOString().slice(0, 10);
+  // Local calendar parts: the UTC form rolls back a day in IST before 05:30, so an owner
+  // adding a closure late at night was defaulted to (and floored at) yesterday.
+  const today = todayString();
   const [type, setType] = useState<BranchClosure['closure_type']>('TEMPORARY');
   const [startsOn, setStartsOn] = useState(today);
   const [endsOn, setEndsOn] = useState(today);

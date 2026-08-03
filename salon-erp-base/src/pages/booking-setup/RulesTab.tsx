@@ -40,6 +40,7 @@ export default function RulesTab({ branchId, settings, onChange, isOwner }: Prop
       <CapacityCard branchId={branchId} settings={settings} onChange={onChange} disabled={!isOwner} />
       <TimingCard branchId={branchId} settings={settings} onChange={onChange} disabled={!isOwner} />
       <VerificationCard branchId={branchId} settings={settings} onChange={onChange} disabled={!isOwner} />
+      <SelfServiceCard branchId={branchId} settings={settings} onChange={onChange} disabled={!isOwner} />
       <PolicyCard branchId={branchId} settings={settings} onChange={onChange} disabled={!isOwner} />
     </div>
   );
@@ -391,6 +392,136 @@ function VerificationCard({ branchId, settings, onChange, disabled }: CardProps)
           />
         </div>
         {error && <p className="bset-error-text">{error}</p>}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Customer self-service (migration 014)
+// ---------------------------------------------------------------------------
+
+/**
+ * What customers may do with their own booking from the link we WhatsApp them.
+ *
+ * The two toggles have different defaults on purpose, and it's worth the owner understanding
+ * why: rescheduling keeps the customer and costs the salon nothing, so it's on. Cancelling
+ * releases a chair that may not get refilled, which is a revenue decision — so it stays off
+ * until someone chooses it.
+ */
+function SelfServiceCard({ branchId, settings, onChange, disabled }: CardProps) {
+  const [allowReschedule, setAllowReschedule] = useState(settings.allow_customer_reschedule ?? true);
+  const [allowCancel, setAllowCancel] = useState(settings.allow_customer_cancellation ?? false);
+  const [cutoff, setCutoff] = useState(settings.customer_change_cutoff_hours ?? 2);
+  const [savingField, setSavingField] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { saving, saved, error: cutoffError, run } = useSaveState();
+
+  const cutoffDirty = cutoff !== (settings.customer_change_cutoff_hours ?? 2);
+
+  async function toggle(
+    field: 'allow_customer_reschedule' | 'allow_customer_cancellation',
+    value: boolean
+  ) {
+    setSavingField(field);
+    setError(null);
+    try {
+      await updateBookingSettings(branchId, { [field]: value });
+      if (field === 'allow_customer_reschedule') setAllowReschedule(value);
+      else setAllowCancel(value);
+      onChange({ ...settings, [field]: value });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update setting.');
+      // Snap back to the stored value: a switch showing a state that didn't save is worse
+      // than one that visibly refused.
+      if (field === 'allow_customer_reschedule') {
+        setAllowReschedule(settings.allow_customer_reschedule ?? true);
+      } else {
+        setAllowCancel(settings.allow_customer_cancellation ?? false);
+      }
+    } finally {
+      setSavingField(null);
+    }
+  }
+
+  function saveCutoff() {
+    run(async () => {
+      const patch = { customer_change_cutoff_hours: cutoff };
+      await updateBookingSettings(branchId, patch);
+      onChange({ ...settings, ...patch });
+    });
+  }
+
+  return (
+    <div className="bset-section">
+      <p className="bset-section-title">What customers can change</p>
+      <div className="bset-card">
+        <div className="bset-toggle-row">
+          <div className="bset-toggle-text">
+            <div className="bset-toggle-title">Let customers move their booking</div>
+            <div className="bset-toggle-desc">
+              They get a link on WhatsApp to pick a different time from your open slots. You're
+              notified when they do.
+            </div>
+          </div>
+          <button
+            className={`bset-switch ${allowReschedule ? 'on' : ''}`}
+            onClick={() => toggle('allow_customer_reschedule', !allowReschedule)}
+            disabled={disabled || savingField === 'allow_customer_reschedule'}
+            role="switch"
+            aria-checked={allowReschedule}
+            aria-label="Let customers move their booking"
+          />
+        </div>
+
+        <div className="bset-toggle-row">
+          <div className="bset-toggle-text">
+            <div className="bset-toggle-title">Let customers cancel</div>
+            <div className="bset-toggle-desc">
+              Off by default. When off, the link asks them to call you instead — better than a
+              customer who quietly doesn't turn up.
+            </div>
+          </div>
+          <button
+            className={`bset-switch ${allowCancel ? 'on' : ''}`}
+            onClick={() => toggle('allow_customer_cancellation', !allowCancel)}
+            disabled={disabled || savingField === 'allow_customer_cancellation'}
+            role="switch"
+            aria-checked={allowCancel}
+            aria-label="Let customers cancel"
+          />
+        </div>
+
+        {/* Only meaningful if they can change something at all. */}
+        {(allowReschedule || allowCancel) && (
+          <div className="bset-field">
+            <label className="bset-label">
+              Stop allowing changes{' '}
+              <span className="bset-label-optional">(this long before the appointment)</span>
+            </label>
+            <select
+              className="bset-select"
+              value={cutoff}
+              onChange={(e) => setCutoff(Number(e.target.value))}
+              disabled={disabled}
+            >
+              <option value={0}>Right up to the appointment</option>
+              <option value={1}>1 hour before</option>
+              <option value={2}>2 hours before</option>
+              <option value={4}>4 hours before</option>
+              <option value={12}>12 hours before</option>
+              <option value={24}>1 day before</option>
+              <option value={48}>2 days before</option>
+            </select>
+            <p className="bset-hint">
+              Inside this window the link tells them to call you instead.
+            </p>
+          </div>
+        )}
+
+        {error && <p className="bset-error-text">{error}</p>}
+        {cutoffError && <p className="bset-error-text">{cutoffError}</p>}
+        {cutoffDirty && !disabled && <SaveButton saving={saving} saved={saved} onClick={saveCutoff} />}
       </div>
     </div>
   );

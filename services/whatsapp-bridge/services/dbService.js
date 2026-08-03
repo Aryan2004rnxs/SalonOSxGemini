@@ -230,10 +230,28 @@ async function filterOptedInTargets(targets) {
     return targets.filter(t => !optedOut.has(digitsOf(t.phoneNumber)));
 }
 
-async function getUpcomingAppointments() {
-    // Mock implementation for reminders: fetch invoices/appointments for tomorrow
-    // This requires an appointments table or analyzing invoices depending on setup
-    return [];
+/**
+ * Claim a batch of bookings due a WhatsApp reminder.
+ *
+ * Replaces a stub that returned []. Calls claim_due_reminders() (migration 012), which does
+ * the selecting and the marking in one atomic statement and returns everything the message
+ * needs — so two bridge instances, or one restarting mid-batch, cannot both send the same
+ * reminder. `reminder_sent_at` is stamped BEFORE dispatch: at-most-once, on the grounds that
+ * a duplicate reminder costs the salon a wallet debit and annoys their customer, while a
+ * missed one is a customer who might still turn up.
+ *
+ * Which bookings are "due" is entirely the database's decision (per-branch
+ * reminder_lead_hours, evaluated in the salon's own timezone). This function deliberately
+ * holds no policy of its own.
+ */
+async function claimDueReminders(limit = 50) {
+    const { data, error } = await supabase.rpc('claim_due_reminders', { p_limit: limit });
+
+    if (error) {
+        console.error('[claimDueReminders] RPC failed:', error.message);
+        return [];
+    }
+    return data || [];
 }
 
 /**
@@ -332,6 +350,81 @@ async function getAppointmentDispatchContext(appointmentId) {
     return data || null;
 }
 
+/**
+ * Resolve the dynamic URL suffix for a template's CTA button.
+ *
+ * Read from the database, never accepted from the request body — the same reasoning that keeps
+ * the recipient phone and branch id out of the body. A caller-supplied suffix could aim a
+ * salon's "Manage booking" button at any token it named, including another customer's booking,
+ * inside a message that salon paid to send.
+ *
+ * `kind` matches MESSAGE_TYPES[type].button:
+ *   'manage'  → the booking's manage token (migration 014), minted if it doesn't exist yet
+ *   'receipt' → invoices.public_token (migration 015)
+ *   'slug'    → the branch's public slug, for "Book again" where there is nothing to manage
+ *
+ * Returns null when it cannot be determined. The caller treats that as non-fatal: the button
+ * falls back to its static base, which is still a real page.
+ */
+async function resolveButtonSuffix(kind, { appointmentId, invoiceId, branchId }) {
+    if (kind === 'manage') {
+        if (!appointmentId) return null;
+
+        // issue_booking_manage_token() is idempotent (ON CONFLICT ... DO UPDATE on
+        // appointment_id), so calling it here reuses the token the confirmation already sent
+        // rather than handing the customer a second live credential per message.
+        const { data, error } = await supabase.rpc('issue_booking_manage_token', {
+            p_appointment_id: appointmentId
+        });
+        if (error) {
+            console.error('[resolveButtonSuffix] manage token failed:', error.message);
+            return null;
+        }
+        return data || null;
+    }
+
+    if (kind === 'receipt') {
+        if (!invoiceId) return null;
+
+        const { data, error } = await supabase
+            .from('invoices')
+            .select('public_token, branch_id')
+            .eq('id', invoiceId)
+            .maybeSingle();
+
+        if (error || !data) {
+            if (error) console.error('[resolveButtonSuffix] invoice lookup failed:', error.message);
+            return null;
+        }
+
+        // The invoice must belong to the branch this send was authorised for. Without this, a
+        // staff token for salon A could attach salon B's bill link to its own message.
+        if (branchId && data.branch_id !== branchId) {
+            console.error('[resolveButtonSuffix] invoice belongs to another branch', { invoiceId });
+            return null;
+        }
+        return data.public_token || null;
+    }
+
+    if (kind === 'slug') {
+        if (!branchId) return null;
+
+        const { data, error } = await supabase
+            .from('branches')
+            .select('slug')
+            .eq('id', branchId)
+            .maybeSingle();
+
+        if (error || !data) {
+            if (error) console.error('[resolveButtonSuffix] branch lookup failed:', error.message);
+            return null;
+        }
+        return data.slug || null;
+    }
+
+    return null;
+}
+
 async function checkWhatsAppPermissions(branchId, messageType) {
     if (!branchId) return false; // Branch identity is mandatory
     
@@ -374,11 +467,37 @@ async function checkWhatsAppPermissions(branchId, messageType) {
         return false;
     }
     
-    // Check specific type
-    if (messageType === 'billing' && !managerSettings.enable_billing_messages) return false;
+    /*
+     * Per-type branch toggles.
+     *
+     * Driven by explicit SETS rather than a chain of ORs, because the old chain listed only
+     * three types and everything else fell through to `return true` at the bottom — so each
+     * new message type silently escaped the branch's own switches. Adding
+     * booking_rescheduled/cancellation/reminder and the three invoice types to that chain by
+     * hand would have repeated the same mistake the next time one was added.
+     *
+     * Anything genuinely new still defaults to allowed (staff free-text `manual` depends on
+     * that), but every type the product actually sends is now classified.
+     */
+    const BOOKING_TYPES = new Set([
+        'booking',
+        'booking_confirmation',
+        'booking_rescheduled',
+        'booking_cancellation',
+        'booking_reminder'
+    ]);
+
+    const BILLING_TYPES = new Set([
+        'billing',
+        'invoice_edit',
+        'invoice_void',
+        'invoice_refund'
+    ]);
+
+    if (BOOKING_TYPES.has(messageType) && !managerSettings.enable_booking_messages) return false;
+    if (BILLING_TYPES.has(messageType) && !managerSettings.enable_billing_messages) return false;
     if (messageType === 'campaign' && !managerSettings.enable_campaign_messages) return false;
-    if ((messageType === 'booking' || messageType === 'booking_confirmation') && !managerSettings.enable_booking_messages) return false;
-    
+
     // Manual messages or types not explicitly handled above are allowed if is_enabled is true
     return true;
 }
@@ -389,7 +508,8 @@ module.exports = {
     getOrCreateConversation,
     saveMessage,
     updateMessageStatus,
-    getUpcomingAppointments,
+    claimDueReminders,
+    resolveButtonSuffix,
     deductWalletCredit,
     refundWalletCredit,
     getConversationBranch,

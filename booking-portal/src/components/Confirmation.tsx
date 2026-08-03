@@ -40,6 +40,8 @@ type Props = {
   message: string | null;
   phone: string | null;
   mapsUrl: string | null;
+  /** The customer's manage link (migration 014). Null if minting it failed. */
+  manageLink?: string | null;
 };
 
 export default function Confirmation({
@@ -56,6 +58,7 @@ export default function Confirmation({
   message,
   phone,
   mapsUrl,
+  manageLink,
 }: Props) {
   const totalMinutes = services.reduce((s, x) => s + x.duration_minutes, 0);
   const hasOffer = Boolean(offerTitle) && offerAmount > 0;
@@ -151,11 +154,34 @@ export default function Confirmation({
             Call the salon
           </a>
         )}
+
+        {/* Same link the WhatsApp carries. Offered here too because the moment someone is most
+            likely to spot a mistake is right now, looking at the ticket — not later, hunting
+            for a message. */}
+        {manageLink && (
+          <a className="btn btn--ghost" href={manageLink}>
+            Change my booking
+          </a>
+        )}
       </div>
 
+      {/*
+        Wording depends on whether they actually have a link. "Call the salon" was the only
+        option before this existed, and it stays the fallback — but telling someone to phone
+        during opening hours when they are holding a link that works now is worse than useless.
+      */}
       <p className="policy" style={{ marginTop: '1.5rem' }}>
-        Need to change or cancel? Call the salon and quote{' '}
-        {referenceCode ? <strong>{referenceCode}</strong> : 'your booking'}.
+        {manageLink ? (
+          <>
+            Need to change your time? Use the link above — we’ve sent it on WhatsApp too.
+            {referenceCode ? <> Your reference is <strong>{referenceCode}</strong>.</> : null}
+          </>
+        ) : (
+          <>
+            Need to change or cancel? Call the salon and quote{' '}
+            {referenceCode ? <strong>{referenceCode}</strong> : 'your booking'}.
+          </>
+        )}
       </p>
     </div>
   );

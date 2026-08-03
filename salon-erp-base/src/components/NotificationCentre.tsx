@@ -35,6 +35,16 @@ interface AppNotification {
 interface Props {
   onClose: () => void;
   onUnreadChange?: (count: number) => void;
+  /**
+   * Open the booking a notification refers to.
+   *
+   * The DB has been publishing `action_data.appointment_id` on every booking notification
+   * since migration 001 (and now on the overdue/cancellation alerts from 012), and NOTHING
+   * has ever read it — the only key this file consumed was `request_id`. So a "Booking needs
+   * an outcome" alert could be dismissed but not acted on, which made it a dead end: the app
+   * told you to do something and gave you no way to do it.
+   */
+  onOpenAppointment?: (appointmentId: string) => void;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -540,7 +550,11 @@ function ApprovalCard({
 
 // ─── Past (resolved) Card ─────────────────────────────────────────────────────
 
-function PastCard({ notif, onDismiss }: { notif: AppNotification; onDismiss?: (id: string) => void }) {
+function PastCard({ notif, onDismiss, onOpenAppointment }: {
+  notif: AppNotification;
+  onDismiss?: (id: string) => void;
+  onOpenAppointment?: (appointmentId: string) => void;
+}) {
   const [request, setRequest] = useState<InvoiceEditRequest | null>(null);
   const [loadingRequest, setLoadingRequest] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -575,6 +589,29 @@ function PastCard({ notif, onDismiss }: { notif: AppNotification; onDismiss?: (i
 
   const isApproval = notif.category === 'APPROVAL_REQUEST';
   const reqType: RequestType = (request?.type ?? 'EDIT') as RequestType;
+
+  /**
+   * The booking this notification is about, if any.
+   *
+   * Reading `action_data.appointment_id` — written by notify_new_appointment() since
+   * migration 001 and by the overdue sweep and cancellation trigger in 012, and until now
+   * consumed by nothing at all.
+   */
+  const appointmentId: string | undefined = notif.action_data?.appointment_id;
+  const canOpenBooking = Boolean(appointmentId && onOpenAppointment);
+
+  /** Opening a notification marks it read. Seeing it IS the acknowledgement — requiring a
+   *  separate tap on an X to clear something you've just read and acted on is pure friction,
+   *  and it's why the Active list never emptied. */
+  async function handleOpenBooking() {
+    if (!appointmentId || !onOpenAppointment) return;
+    if (!notif.is_read) {
+      // Fire and forget: failing to flip a read flag must not block navigation to the booking.
+      markNotificationRead(notif.id).catch(() => {});
+      onDismiss?.(notif.id);
+    }
+    onOpenAppointment(appointmentId);
+  }
   // notif.is_read is FALSE for anything in the pending list (this card is reused there
   // for general/system notifs) and TRUE for the Past tab. Dimming (nc-read) belongs only
   // to the latter — a brand-new unread notification should never look like old history.
@@ -582,7 +619,11 @@ function PastCard({ notif, onDismiss }: { notif: AppNotification; onDismiss?: (i
 
   return (
     <div className={`nc-card ${isUnread ? 'nc-unread' : 'nc-read'}`}>
-      <div className="nc-card-header" onClick={isApproval ? handleExpand : undefined} style={isApproval ? { cursor: 'pointer' } : {}}>
+      <div
+        className="nc-card-header"
+        onClick={isApproval ? handleExpand : canOpenBooking ? handleOpenBooking : undefined}
+        style={isApproval || canOpenBooking ? { cursor: 'pointer' } : {}}
+      >
         <div className={`nc-card-icon ${isApproval ? 'nc-icon-past' : ''}`}>
           {isApproval ? <AlertCircle size={14} /> : <Bell size={14} />}
         </div>
@@ -607,10 +648,22 @@ function PastCard({ notif, onDismiss }: { notif: AppNotification; onDismiss?: (i
             style={{ color: 'var(--text-tertiary)', transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s', flexShrink: 0 }}
           />
         )}
+        {!isApproval && canOpenBooking && (
+          <ChevronRight size={14} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
+        )}
       </div>
 
       {notif.message && !isApproval && (
         <p className="nc-meta-text">{notif.message}</p>
+      )}
+
+      {/* An explicit affordance as well as the clickable header: on a card whose body is two
+          lines of prose, "the whole row is tappable" is not discoverable on a phone. */}
+      {!isApproval && canOpenBooking && (
+        <button className="nc-view-diff-btn" onClick={handleOpenBooking} style={{ marginTop: '0.5rem' }}>
+          View booking
+          <ChevronRight size={13} />
+        </button>
       )}
 
       {/* Expanded resolved request details */}
@@ -657,7 +710,7 @@ function PastCard({ notif, onDismiss }: { notif: AppNotification; onDismiss?: (i
 
 type Tab = 'pending' | 'past';
 
-export default function NotificationCentre({ onClose, onUnreadChange }: Props) {
+export default function NotificationCentre({ onClose, onUnreadChange, onOpenAppointment }: Props) {
   const { user, workspace } = useAuth();
   const { showToast } = useToast();
   const role = workspace?.role ?? '';
@@ -759,6 +812,47 @@ export default function NotificationCentre({ onClose, onUnreadChange }: Props) {
     }
   }
 
+  /** Close the panel and hand the booking to the parent, which owns the detail sheet. */
+  function handleOpenAppointment(appointmentId: string) {
+    onOpenAppointment?.(appointmentId);
+    onClose();
+  }
+
+  /**
+   * Clear the whole Active list in one action.
+   *
+   * The panel previously had NO way to mark anything read except approving/rejecting a
+   * request or tapping each item's X individually. For a "New Appointment Booked" — which
+   * needs no action at all — that meant per-item busywork, and it's why the badge never
+   * reached zero. Approval requests are deliberately excluded: they represent real pending
+   * decisions, and letting a bulk action clear them would hide work rather than finish it.
+   */
+  const [markingAll, setMarkingAll] = useState(false);
+
+  async function handleMarkAllRead() {
+    if (markingAll || !user) return;
+    const clearable = pending.filter(n => n.category !== 'APPROVAL_REQUEST');
+    if (clearable.length === 0) return;
+
+    setMarkingAll(true);
+    try {
+      const ids = clearable.map(n => n.id);
+      const { error } = await supabase
+        .from('app_notifications')
+        .update({ is_read: true })
+        .in('id', ids);
+
+      if (error) throw error;
+
+      setPending(prev => prev.filter(n => n.category === 'APPROVAL_REQUEST'));
+      setPast(prev => [...clearable.map(n => ({ ...n, is_read: true })), ...prev]);
+    } catch {
+      showToast('Could not clear notifications', 'error');
+    } finally {
+      setMarkingAll(false);
+    }
+  }
+
   // Can the current user approve a given notification?
   function canActOnNotif(notif: AppNotification): boolean {
     // APPROVAL_REQUEST: owner can always act, manager can only act on EDIT type
@@ -783,7 +877,18 @@ export default function NotificationCentre({ onClose, onUnreadChange }: Props) {
             <h3 className="nc-title">Notifications</h3>
             {pending.length > 0 && <span className="nc-badge">{pending.length}</span>}
           </div>
-          <button className="nc-close-btn" onClick={onClose}><X size={18} /></button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+            {tab === 'pending' && pendingGeneral.length > 0 && (
+              <button
+                className="nc-mark-all-btn"
+                onClick={handleMarkAllRead}
+                disabled={markingAll}
+              >
+                {markingAll ? <Loader2 size={13} className="auth-spinner" /> : 'Clear all'}
+              </button>
+            )}
+            <button className="nc-close-btn" onClick={onClose}><X size={18} /></button>
+          </div>
         </div>
 
         {/* Tabs */}
@@ -841,7 +946,12 @@ export default function NotificationCentre({ onClose, onUnreadChange }: Props) {
                   <>
                     {pendingApprovals.length > 0 && <div className="nc-section-label" style={{ marginTop: '0.5rem' }}>Other</div>}
                     {pendingGeneral.map(notif => (
-                      <PastCard key={notif.id} notif={notif} onDismiss={handleDismissGeneral} />
+                      <PastCard
+                        key={notif.id}
+                        notif={notif}
+                        onDismiss={handleDismissGeneral}
+                        onOpenAppointment={handleOpenAppointment}
+                      />
                     ))}
                   </>
                 )}
@@ -858,7 +968,9 @@ export default function NotificationCentre({ onClose, onUnreadChange }: Props) {
                 <p>No history yet</p>
               </div>
             ) : (
-              past.map(notif => <PastCard key={notif.id} notif={notif} />)
+              past.map(notif => (
+                <PastCard key={notif.id} notif={notif} onOpenAppointment={handleOpenAppointment} />
+              ))
             )
           )}
         </div>

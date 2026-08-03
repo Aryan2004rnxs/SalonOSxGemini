@@ -43,7 +43,40 @@ openssl rand -hex 32
 | `YCLOUD_API_KEY` | yes in prod | If unset, sends are **mocked** and log a warning — fine locally, silent failure in production. |
 | `YCLOUD_WABA_NUMBER` | yes in prod | The sending WhatsApp number. |
 | `GEMINI_API_KEY` | for AI replies | Only used by `aiService`. |
+| `CRON_TRIGGER_KEY` | for reminders | ≥32 chars, distinct from `INTERNAL_SERVICE_KEY`. Without it `/run-reminders` returns 503 and appointment reminders only fire while an instance happens to be warm. |
 | `PORT` | no | Defaults to 3001; Render sets this. |
+
+## Appointment reminders (migration 012)
+
+`claim_due_reminders()` decides who is due; this service sends. Two things trigger a batch:
+
+1. **An in-process interval**, every 15 minutes — free, but only while the instance is awake.
+2. **`POST /api/whatsapp/run-reminders`** with header `X-Cron-Key: <CRON_TRIGGER_KEY>`.
+
+The second one is not optional on the free tier. Render sleeps an idle instance and the
+interval dies with it — which happens overnight, when the salon is closed and nothing else
+is calling us, and that is exactly when the next day's reminders come due. Point any external
+scheduler (cron-job.org, GitHub Actions, a Render Cron Job) at the endpoint every 15–30
+minutes:
+
+```sh
+curl -X POST https://<bridge-host>/api/whatsapp/run-reminders \
+     -H "X-Cron-Key: $CRON_TRIGGER_KEY"
+```
+
+It is idempotent and cheap to over-call: the claim is atomic, so a redundant hit finds
+nothing left to take and returns `{"claimed":0}`. Note the request also wakes a sleeping
+instance, which is part of why it works.
+
+Why a separate key rather than `INTERNAL_SERVICE_KEY`: the portal's path mandates a fresh
+`X-Timestamp` for replay protection, which a generic cron service cannot compute. Splitting
+the credential also bounds the damage if it leaks — the endpoint takes no caller input, so
+the only thing it can do is dispatch reminders that were already due.
+
+Per-branch controls: `reminder_lead_hours` (0 disables) and the existing
+`branch_whatsapp_settings.enable_booking_messages`. Reminders are **at-most-once** —
+`reminder_sent_at` is stamped before dispatch, because a duplicate costs the salon a wallet
+debit and annoys their customer, while a missed one is a customer who may still turn up.
 
 ## How the two auth paths differ
 
