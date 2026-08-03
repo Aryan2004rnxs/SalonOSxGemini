@@ -46,7 +46,7 @@ export default function App() {
         <Route path="/privacy" element={<ExternalRedirect />} />
         <Route path="/refunds" element={<ExternalRedirect />} />
         <Route path="/contact" element={<ExternalRedirect />} />
-        
+
         {/* Customer booking moved to booking.hivance.app (separate Next.js app).
             These routes only redirect legacy links that are already in the wild —
             WhatsApp messages sent by services/whatsapp-bridge pointed here. */}

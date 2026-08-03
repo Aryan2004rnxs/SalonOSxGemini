@@ -20,6 +20,7 @@ steps:
       - VITE_AUTH_BRIDGE_URL
       - VITE_AUTH_REFRESH_URL
       - VITE_ORCHESTRATOR_URL
+      - VITE_WHATSAPP_BRIDGE_URL
 
   # Step 2: Deploy to Firebase Hosting (NO TOKEN REQUIRED)
   # This official image automatically inherits your service account permissions!
@@ -46,6 +47,8 @@ availableSecrets:
       env: VITE_AUTH_REFRESH_URL
     - versionName: projects/salonos-500214/secrets/VITE_ORCHESTRATOR_URL/versions/latest
       env: VITE_ORCHESTRATOR_URL
+    - versionName: projects/salonos-500214/secrets/VITE_WHATSAPP_BRIDGE_URL/versions/latest
+      env: VITE_WHATSAPP_BRIDGE_URL
 
 options:
   logging: CLOUD_LOGGING_ONLY
