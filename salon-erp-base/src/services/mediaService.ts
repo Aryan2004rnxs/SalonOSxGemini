@@ -145,7 +145,7 @@ export async function uploadImage(file: File, sessionId?: string | null): Promis
 
   if (rowErr || !row) {
     // Don't leave an orphaned object if the metadata insert failed.
-    await supabase.storage.from(AI_MEDIA_BUCKET).remove([key]).catch(() => {});
+    await supabase.storage.from(AI_MEDIA_BUCKET).remove([key]).catch(() => { });
     throw new MediaError(`Could not record the upload: ${rowErr?.message ?? 'unknown error'}`, 'RECORD_FAILED');
   }
 
