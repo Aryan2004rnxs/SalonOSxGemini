@@ -298,13 +298,26 @@ function TimingCard({ branchId, settings, onChange, disabled }: CardProps) {
             </select>
           </div>
           <div className="bset-field">
+            {/*
+              How far ahead CUSTOMERS may book themselves on the public portal. Your own staff
+              are not bound by this — they book against a fixed 180-day ceiling
+              (staff_booking_horizon_days(), migration 019), because a stylist agreeing a date
+              with the client in the chair is a different act from a stranger filling next March
+              unattended.
+              Options run to 180 to match the bbs_max_advance CHECK constraint; anything larger
+              would be rejected by the database.
+            */}
             <label className="bset-label">Booking window</label>
             <select className="bset-select" value={maxAdvance} onChange={(e) => setMaxAdvance(Number(e.target.value))} disabled={disabled}>
               <option value={7}>1 week ahead</option>
               <option value={14}>2 weeks ahead</option>
               <option value={30}>1 month ahead</option>
               <option value={60}>2 months ahead</option>
+              <option value={90}>3 months ahead</option>
+              <option value={120}>4 months ahead</option>
+              <option value={180}>6 months ahead</option>
             </select>
+            <p className="bset-hint">Applies to online customer bookings. Your staff can book up to 6 months ahead.</p>
           </div>
         </div>
         <div className="bset-field-row">

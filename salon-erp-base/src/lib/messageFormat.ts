@@ -169,19 +169,33 @@ export function contactNumber(phone: string | null | undefined): string {
   return `+91 ${local.slice(0, 5)} ${local.slice(5)}`;
 }
 
-/** 'UPI' / 'Cash' / 'Card' / 'Wallet' / 'Split' — never an empty payment line. */
+/**
+ * T5's `{{6}}` — the payment status, as the APPROVED template renders it.
+ *
+ * The submitted T5 body is `💰 Total: ₹{{5}} ({{6}})` with the sample value `Paid via UPI`, so
+ * this returns the whole phrase rather than the bare method: "(UPI)" reads like a label,
+ * "(Paid via UPI)" reads like a statement, and the latter is what Meta approved.
+ *
+ * Must stay in step with services/whatsapp-bridge/utils/messageFormat.js.
+ */
 export function paymentLabel(
   payments: { method?: string; payment_method?: string }[] | null | undefined
 ): string {
   const rows = (payments ?? []).filter(Boolean);
-  if (rows.length === 0) return 'Cash';
-  if (rows.length > 1) return 'Split';
+
+  // No payment rows: money was taken but not itemised. "Paid" is the honest minimum — never
+  // empty, and never a method we cannot evidence.
+  if (rows.length === 0) return 'Paid';
+  if (rows.length > 1) return 'Paid in parts';
 
   const method = String(rows[0]!.method ?? rows[0]!.payment_method ?? '').toUpperCase();
   const labels: Record<string, string> = {
-    CASH: 'Cash', UPI: 'UPI', CARD: 'Card', WALLET: 'Wallet',
+    CASH: 'Paid in cash',
+    UPI: 'Paid via UPI',
+    CARD: 'Paid by card',
+    WALLET: 'Paid from wallet',
   };
-  return labels[method] ?? 'Cash';
+  return labels[method] ?? 'Paid';
 }
 
 /**

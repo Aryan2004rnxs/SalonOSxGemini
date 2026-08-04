@@ -284,6 +284,20 @@ export async function fetchHeldOffer(offerId: string): Promise<HeldOffer | null>
   return (data as HeldOffer | null) ?? null;
 }
 
+/**
+ * Open slots for a branch on a date.
+ *
+ * `p_ignore_horizon: true` because every caller of this function is the STAFF app, and staff
+ * book against the staff ceiling rather than the branch's public booking window (migration
+ * 019). Without it, picking a date past the window returned an empty grid and "No slots
+ * available this day" for a day the salon was open — the same window bug that made
+ * create_booking() report "that time was just taken".
+ *
+ * The flag skips ONLY the max_advance_days comparison. Past dates, closures, holidays, pauses,
+ * operating hours, min_advance_minutes and capacity all still apply, so the grid still tells
+ * the truth about what's bookable. The public portal calls this RPC with three arguments and
+ * is unaffected.
+ */
 export async function fetchAvailability(
   branchId: string,
   date: string,
@@ -293,6 +307,7 @@ export async function fetchAvailability(
     p_branch_id: branchId,
     p_date: date,
     p_duration_minutes: durationMinutes,
+    p_ignore_horizon: true,
   });
   if (error) throw error;
   return (data ?? []) as AvailabilitySlot[];
@@ -367,10 +382,28 @@ export interface CreateBookingResult {
 }
 
 /**
- * Calls create_booking() with source STAFF_MANUAL/PHONE_CALL so it's distinguishable
- * from customer self-service in reporting. require_branch_role() inside the RPC
- * (migration 008) is the actual authorization check — this call fails loudly for an
- * APPRENTICE or a staff member outside their branch; it does not pre-check role here.
+ * How many days ahead staff may book, independent of the branch's public booking window.
+ *
+ * Mirrors staff_booking_horizon_days() (migration 019). Used only to bound the date picker —
+ * the RPC re-checks it and returns BEYOND_STAFF_HORIZON, so this is a UI courtesy, not the
+ * limit. 180 matches the bbs_max_advance CHECK ceiling, so staff can never book further ahead
+ * than a shop could legally configure for itself.
+ */
+export const STAFF_BOOKING_HORIZON_DAYS = 180;
+
+/**
+ * Calls create_staff_booking() (migration 019), which wraps create_booking() and allows dates
+ * past the branch's public booking window — up to the staff ceiling.
+ *
+ * Why not create_booking() directly, as this used to: max_advance_days defaults to 14, and
+ * create_booking() validates slots through get_branch_availability(), which returns zero rows
+ * past that window. So booking a recall 30 days out failed with "that time was just taken" for
+ * a date the salon was wide open on. That window is a policy about strangers booking online
+ * unattended; it was never meant to stop a stylist writing down an appointment the client just
+ * agreed to in the chair.
+ *
+ * require_branch_role() inside the RPC is still the actual authorization check — this fails
+ * loudly for an APPRENTICE or a staff member outside their branch, and does not pre-check here.
  */
 export async function createStaffBooking(args: {
   branchId: string;
@@ -382,7 +415,7 @@ export async function createStaffBooking(args: {
   notes: string | null;
   source?: 'STAFF_MANUAL' | 'PHONE_CALL';
 }): Promise<CreateBookingResult> {
-  const { data, error } = await supabase.rpc('create_booking', {
+  const { data, error } = await supabase.rpc('create_staff_booking', {
     p_branch_id: args.branchId,
     p_date: args.date,
     p_start_time: args.startTime,
@@ -391,19 +424,17 @@ export async function createStaffBooking(args: {
     p_services: args.services,
     p_customer_notes: args.notes,
     p_source: args.source ?? 'STAFF_MANUAL',
-    p_is_phone_verified: false,
   });
 
   if (error) throw error;
   const row = Array.isArray(data) ? data[0] : data;
 
-  // create_booking() always returns exactly one row with a non-null out_error_message
-  // on failure (every RETURN QUERY branch in migration 008/003 sets one) — so an
-  // undefined row here means the RPC responded in a shape this client doesn't
-  // recognize, not a normal business rejection. Surface that distinctly instead of
-  // letting the caller's generic fallback mask a real setup problem (e.g. migration
-  // 008 not applied yet, so `authenticated` still has no EXECUTE grant and PostgREST
-  // never reached this function's logic at all).
+  // create_staff_booking() always returns exactly one row with a non-null out_error_message
+  // on failure (every RETURN QUERY branch sets one) — so an undefined row here means the RPC
+  // responded in a shape this client doesn't recognize, not a normal business rejection.
+  // Surface that distinctly instead of letting the caller's generic fallback mask a real setup
+  // problem (e.g. migration 019 not applied yet, so `authenticated` has no EXECUTE grant on
+  // create_staff_booking and PostgREST never reached its logic at all).
   if (!row) {
     console.error('[createStaffBooking] RPC returned no row', { data });
     return {

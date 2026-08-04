@@ -6,6 +6,13 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { bridgePost } from '../services/whatsappService';
+import {
+  upsertWalkInCustomer,
+  fetchCustomerRetention,
+  readApprenticeBillCount,
+  bumpApprenticeBillCount,
+  APPRENTICE_DAILY_INVOICE_LIMIT,
+} from '../services/customerService';
 import { todayPlus, todayString } from '../lib/dates';
 import * as fmt from '../lib/messageFormat';
 import { fetchBranchPublicPhone } from '../services/bookingService';
@@ -143,6 +150,55 @@ export default function NewWalkInPage() {
   const [noteCategory, setNoteCategory] = useState<NoteCategory>('GENERAL');
   const [callbackType, setCallbackType] = useState<'NONE' | '15_DAYS' | '45_DAYS' | 'CUSTOM_DAYS' | 'CUSTOM_DATE'>('NONE');
   const [customDays, setCustomDays] = useState<number>(30);
+
+  /**
+   * Retention (recall + tags) is not an apprentice's call — they bill, they don't own client
+   * relationships. The RPC ignores their recall input server-side regardless; this hides the
+   * controls so they aren't offered a decision that won't be saved.
+   */
+  const canSetRecall = workspace?.role !== 'APPRENTICE';
+
+  /**
+   * Which customer-search path this role takes.
+   *
+   * OWNER/MANAGER query the customers table directly (they hold the SELECT policy); everyone
+   * else goes through search_walkin_customer, which returns no recall/tags. selectCustomer()
+   * needs to know which, since the RPC path has to recover those fields separately.
+   */
+  const isAdminRole = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
+
+  /**
+   * Apprentice daily bill cap — the client half.
+   *
+   * Deliberately a courtesy check, not a control: it reads a localStorage tally, so devtools or
+   * a cleared cache defeats it. Its only job is to say "you're at your limit" before the
+   * apprentice types out a whole bill, instead of letting them find out at CHARGE. The limit
+   * that actually holds is the BEFORE INSERT trigger from migration 018, and this returns the
+   * same number so the two can't disagree in the UI.
+   */
+  const apprenticeBillsToday = workspace?.role === 'APPRENTICE' && user?.id
+    ? readApprenticeBillCount(user.id, todayString())
+    : 0;
+  const apprenticeAtLimit =
+    workspace?.role === 'APPRENTICE' && apprenticeBillsToday >= APPRENTICE_DAILY_INVOICE_LIMIT;
+
+  /**
+   * Whether the stylist actually opened the retention modal this session.
+   *
+   * Load-bearing, not bookkeeping: recall/tags are sent to the RPC only when true. Sending
+   * them unconditionally is what made the old code destructive — staff never load a returning
+   * customer's stored recall/tags, so writing their blank local state back erased both on
+   * every repeat checkout.
+   */
+  const [retentionTouched, setRetentionTouched] = useState(false);
+
+  /**
+   * Whether this customer arrived with a recall date already set.
+   *
+   * Distinguishes "cleared it deliberately" from "never had one", which is the difference
+   * between asking the RPC to clear and asking it to leave things alone.
+   */
+  const [hadStoredRecall, setHadStoredRecall] = useState(false);
 
   // Modal Toggles & Calculations
   const [showRetentionModal, setShowRetentionModal] = useState(false);
@@ -331,8 +387,12 @@ export default function NewWalkInPage() {
             if (cust.next_callback_date) {
               setNextCallbackDate(cust.next_callback_date);
               setCallbackType('CUSTOM_DATE');
+              // Without this, choosing "No Recall" on a resumed draft would compute
+              // clearRecall=false and the RPC would keep the stored date — a silent no-op.
+              setHadStoredRecall(true);
             } else {
               setCallbackType('NONE');
+              setHadStoredRecall(false);
             }
             if (cust.tags) setSelectedTags(cust.tags);
           }
@@ -372,8 +432,6 @@ export default function NewWalkInPage() {
   useEffect(() => {
     let isMounted = true;
     const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
-    const role = workspace?.role ?? '';
-    const isAdminRole = role === 'OWNER' || role === 'MANAGER';
 
     const searchCustomer = async () => {
       if (cleanPhone.length < 3 || existingCustomer) {
@@ -453,7 +511,9 @@ export default function NewWalkInPage() {
       isMounted = false;
       clearTimeout(timeoutId);
     };
-  }, [phone, workspace?.orgId, workspace?.role, existingCustomer]);
+    // isAdminRole is derived from workspace.role, so it adds no new trigger — it's listed
+    // because the effect reads it now that it's hoisted to component scope.
+  }, [phone, workspace?.orgId, workspace?.role, isAdminRole, existingCustomer]);
 
   const handlePhoneChange = (val: string) => {
     const cleanPhone = val.replace(/\D/g, '').slice(0, 10);
@@ -467,6 +527,11 @@ export default function NewWalkInPage() {
       setPastNotes([]);
       setShowHistoryModal(false);
       setShowRetentionModal(false);
+      // Typing a different number means this is a different person. Both flags must reset, or
+      // the previous customer's "I edited this" / "they had a recall" would carry over and be
+      // applied to whoever is typed next.
+      setRetentionTouched(false);
+      setHadStoredRecall(false);
     }
   };
 
@@ -758,31 +823,36 @@ export default function NewWalkInPage() {
     if (customer.next_callback_date) {
       setNextCallbackDate(customer.next_callback_date);
       setCallbackType('CUSTOM_DATE');
+      setHadStoredRecall(true);
     } else {
       setNextCallbackDate('');
       setCallbackType('NONE');
+      setHadStoredRecall(false);
     }
     if (customer.tags) setSelectedTags(customer.tags);
     else setSelectedTags([]);
+    setRetentionTouched(false);
 
-    // Staff/Apprentice RLS check: if next_callback_date or tags are missing (e.g. from RPC search), query them.
-    // Also since SELECT policy allows org members to view customers, this direct select is fully authorized.
-    if (customer.id && (!customer.tags || customer.next_callback_date === undefined)) {
-      try {
-        const { data } = await supabase
-          .from('customers')
-          .select('next_callback_date, tags')
-          .eq('id', customer.id)
-          .single();
-        if (data) {
-          if (data.next_callback_date) {
-            setNextCallbackDate(data.next_callback_date);
-            setCallbackType('CUSTOM_DATE');
-          }
-          if (data.tags) setSelectedTags(data.tags);
+    // Recover recall/tags for roles whose search path can't return them.
+    //
+    // The previous guard was `!customer.tags || customer.next_callback_date === undefined`,
+    // which could NEVER be true: the staff RPC mapping sets `tags: []` (truthy) and
+    // `next_callback_date: null` (not undefined). So this never ran for staff, their
+    // recall/tags never loaded — and the blank state was written back at checkout, erasing
+    // both. It also used a direct SELECT on customers, which staff aren't granted anyway, so
+    // fixing only the condition would have swapped a silent skip for a silent 42501.
+    //
+    // Both halves are fixed: keyed on the search path taken, and reading through
+    // get_walkin_customer_retention() (migration 018), which staff can actually call.
+    if (customer.id && !isAdminRole) {
+      const retention = await fetchCustomerRetention(customer.id);
+      if (retention) {
+        setSelectedTags(retention.tags);
+        if (retention.recallDate) {
+          setNextCallbackDate(retention.recallDate);
+          setCallbackType('CUSTOM_DATE');
+          setHadStoredRecall(true);
         }
-      } catch (e) {
-        console.warn('Silent customer settings query failed:', e);
       }
     }
 
@@ -1164,36 +1234,49 @@ export default function NewWalkInPage() {
 
   // Shared upsert used by every checkout flow (draft / proceed-to-services / billing-first).
   // Centralizing this avoids the copy-paste drift that caused past bugs in this file.
+  //
+  // Goes through upsert_walkin_customer() (migration 018) rather than a direct .upsert().
+  // The direct version compiled to INSERT ... ON CONFLICT DO UPDATE for any returning
+  // customer, and customers.UPDATE is OWNER/MANAGER-only — so STAFF and APPRENTICE got 42501
+  // permission denied, which threw before the invoice INSERT and killed the entire bill. A
+  // first-time walk-in worked (plain INSERT), which is why it presented as flaky.
+  //
+  // The RPC is also omitted-means-keep, which fixes a second bug class: the old call sent
+  // every column unconditionally, so a blank form field NULLED stored data. Staff never load
+  // a returning customer's recall/tags (the recovery guard below can never be true), so every
+  // staff checkout silently erased both.
   const upsertCustomerAndNote = async (cleanPhone: string) => {
-    const bd = parseInt(birthDay);
-    const bm = parseInt(birthMonth);
-    const by = parseInt(birthYear);
+    const { customerId } = await upsertWalkInCustomer({
+      phone: cleanPhone,
+      name,
+      gender,
+      birthDay: parseInt(birthDay),
+      birthMonth: parseInt(birthMonth),
+      birthYear: parseInt(birthYear),
+      // Only send retention data when this user owns it and the modal was actually used.
+      // Sending `[]`/'' would ask the RPC to blank what's stored; omitting keeps it.
+      tags: canSetRecall && retentionTouched ? selectedTags : undefined,
+      recallDate: canSetRecall && retentionTouched ? (nextCallbackDate || undefined) : undefined,
+      // A recall is removed only when the stylist explicitly chose "No Recall" on a customer
+      // who had one — never as a side effect of an untouched form.
+      clearRecall: canSetRecall && retentionTouched && !nextCallbackDate && hadStoredRecall,
+    });
 
-    const { data: customerData, error: customerError } = await supabase
-      .from('customers')
-      .upsert(
-        {
-          org_id: workspace!.orgId,
-          phone_number: cleanPhone,
-          full_name: name.trim() || null,
-          gender: gender || 'UNKNOWN',
-          birth_day: !isNaN(bd) ? bd : null,
-          birth_month: !isNaN(bm) ? bm : null,
-          birth_year: !isNaN(by) ? by : null,
-          branch_id: workspace!.branchId,
-          next_callback_date: nextCallbackDate || null,
-          tags: selectedTags,
-          last_visit_date: todayString()
-        },
-        { onConflict: 'org_id, phone_number' }
-      )
-      .select('id, phone_number, full_name, gender, birth_day, birth_month, birth_year, next_callback_date, tags')
-      .single();
+    await saveCustomerRetentionData(customerId);
 
-    if (customerError) throw new Error('Failed to save customer data: ' + customerError.message);
-
-    await saveCustomerRetentionData(customerData.id);
-    return customerData;
+    // Shaped like the row the old .select() returned, so callers (which set this straight
+    // into existingCustomer) keep working unchanged.
+    return {
+      id: customerId,
+      phone_number: cleanPhone,
+      full_name: name.trim() || null,
+      gender: gender || 'UNKNOWN',
+      birth_day: birthDay || null,
+      birth_month: birthMonth || null,
+      birth_year: birthYear || null,
+      next_callback_date: nextCallbackDate || null,
+      tags: selectedTags,
+    } as Customer;
   };
 
   // ─── CUSTOMER FIRST Flow: Step 1 Actions ───────────────────────
@@ -1207,6 +1290,10 @@ export default function NewWalkInPage() {
     }
     if (!workspace?.orgId || !workspace?.branchId || !user?.id) {
       setError('Missing workspace context.');
+      return;
+    }
+    if (apprenticeAtLimit) {
+      setError(`You've reached your daily limit of ${APPRENTICE_DAILY_INVOICE_LIMIT} bills. Ask a manager to open this ticket.`);
       return;
     }
 
@@ -1229,6 +1316,11 @@ export default function NewWalkInPage() {
         created_by_user_id: user.id
       });
       if (invoiceError) throw new Error('Failed to create draft invoice.');
+
+      // A draft is an invoice row, so it counts against the cap — that's what the server's
+      // trigger counts too, and the two must agree or the UI will promise capacity the DB
+      // then refuses.
+      if (workspace.role === 'APPRENTICE') bumpApprenticeBillCount(user.id, todayString());
 
       if (!isMountedRef.current) return;
       setDraftGenerated(true);
@@ -1281,6 +1373,12 @@ export default function NewWalkInPage() {
       setError('Missing session or customer context.');
       return;
     }
+    // Only guard when this would OPEN a new invoice. Resuming an existing draft
+    // (activeInvoiceId set) is an UPDATE, so it neither hits the trigger nor spends quota.
+    if (!activeInvoiceId && apprenticeAtLimit) {
+      setError(`You've reached your daily limit of ${APPRENTICE_DAILY_INVOICE_LIMIT} bills. Ask a manager to take over this bill.`);
+      return;
+    }
 
     setSavingAction('proceed');
     setError('');
@@ -1322,6 +1420,7 @@ export default function NewWalkInPage() {
         });
 
         if (invoiceError) throw new Error('Failed to create draft invoice: ' + invoiceError.message);
+        if (workspace.role === 'APPRENTICE') bumpApprenticeBillCount(user.id, todayString());
         setActiveInvoiceId(invoiceId);
       }
 
@@ -1405,6 +1504,10 @@ export default function NewWalkInPage() {
       setError('Split payments must add up to the total before charging.');
       return;
     }
+    if (apprenticeAtLimit) {
+      setError(`You've reached your daily limit of ${APPRENTICE_DAILY_INVOICE_LIMIT} bills. Ask a manager to take over this bill.`);
+      return;
+    }
 
     setSavingAction('charge');
     setError('');
@@ -1433,6 +1536,10 @@ export default function NewWalkInPage() {
         applied_campaign_offer_id: appliedOffer ? appliedOffer.id : null
       });
       if (invoiceError) throw new Error('Failed to create invoice.');
+
+      // Count it only once the row is actually in. Bumping before the insert would let a
+      // failed bill consume an apprentice's quota.
+      if (workspace.role === 'APPRENTICE') bumpApprenticeBillCount(user.id, todayString());
 
       const lineItems = selectedServices.map(s => ({
         invoice_id: invoiceId,
@@ -1468,6 +1575,23 @@ export default function NewWalkInPage() {
 
   const hasDob = birthDay && birthMonth;
 
+  /**
+   * Single entry point for the retention modal.
+   *
+   * Opening it is what marks retention as edited — from here on, recall and tags are submitted
+   * to the RPC. Every trigger goes through this so no call site can open the modal without
+   * that flag being set, which is what stops a half-edited state from being written back.
+   *
+   * Apprentices still get the modal, because stylist notes are theirs to write (customer_notes
+   * carries no role gate, and "client wanted a shorter fringe" is worth recording whoever
+   * logs it). What they don't get is the recall and tag sections, so the touched flag stays
+   * false for them and their checkout submits no retention data at all.
+   */
+  const openRetentionModal = () => {
+    if (canSetRecall) setRetentionTouched(true);
+    setShowRetentionModal(true);
+  };
+
   // ─── CLIENT RETENTION SETTINGS MODAL ───────────────────────────
   const renderRetentionSettingsModal = () => {
     if (!showRetentionModal) return null;
@@ -1484,12 +1608,13 @@ export default function NewWalkInPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--accent-secondary)' }}>
               <Tag size={20} />
-              <h3 className="h3" style={{ margin: 0, fontWeight: 700 }}>Recall & Stylist Notes</h3>
+              <h3 className="h3" style={{ margin: 0, fontWeight: 700 }}>{canSetRecall ? 'Recall & Stylist Notes' : 'Stylist Notes'}</h3>
             </div>
             <button className="modal-close" onClick={() => setShowRetentionModal(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--text-tertiary)' }}><X size={20} /></button>
           </div>
 
-          {/* Section 1: Tags */}
+          {/* Section 1: Tags — retention, so not shown to apprentices */}
+          {canSetRecall && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             <label className="auth-label" style={{ display: 'flex', alignItems: 'center', gap: '4px', margin: 0, fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
               <Tag size={13} style={{ color: 'var(--accent-secondary)' }} /> Client Tags
@@ -1585,8 +1710,10 @@ export default function NewWalkInPage() {
               </div>
             )}
           </div>
+          )}
 
-          {/* Section 2: Callback Scheduler */}
+          {/* Section 2: Callback Scheduler — retention, so not shown to apprentices */}
+          {canSetRecall && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             <label className="auth-label" style={{ display: 'flex', alignItems: 'center', gap: '4px', margin: 0, fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
               <Calendar size={13} style={{ color: 'var(--accent-secondary)' }} /> Recall Scheduling
@@ -1675,8 +1802,9 @@ export default function NewWalkInPage() {
               </div>
             )}
           </div>
+          )}
 
-          {/* Section 3: Notes */}
+          {/* Section 3: Notes — available to every role, apprentices included */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <label className="auth-label" style={{ display: 'flex', alignItems: 'center', gap: '4px', margin: 0, fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
@@ -2121,7 +2249,7 @@ export default function NewWalkInPage() {
                     <div style={{ display: 'flex', gap: '0.5rem' }}>
                       <button
                         type="button"
-                        onClick={() => setShowRetentionModal(true)}
+                        onClick={openRetentionModal}
                         className="btn btn-secondary btn-sm"
                         style={{
                           flex: 1,
@@ -2137,7 +2265,7 @@ export default function NewWalkInPage() {
                         }}
                       >
                         <Tag size={14} style={{ color: 'var(--accent-secondary)' }} />
-                        {selectedTags.length > 0 || nextCallbackDate || noteText ? 'Edit Recall & Notes' : 'Recall & Notes...'}
+                        {canSetRecall ? (selectedTags.length > 0 || nextCallbackDate || noteText ? 'Edit Recall & Notes' : 'Recall & Notes...') : (noteText ? 'Edit Stylist Note' : 'Stylist Note...')}
                       </button>
 
                       {existingCustomer?.id && (
@@ -2169,7 +2297,7 @@ export default function NewWalkInPage() {
 
                     {/* Quick Configured Summary Indicators */}
                     {(selectedTags.length > 0 || nextCallbackDate || noteText) && (
-                      <div className="recall-summary-card animate-slide-up" onClick={() => setShowRetentionModal(true)}>
+                      <div className="recall-summary-card animate-slide-up" onClick={openRetentionModal}>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem', alignItems: 'center' }}>
                           {nextCallbackDate && (
                             <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.25rem 0.5rem', borderRadius: '4px', background: 'var(--accent-secondary-light)', color: 'var(--accent-secondary)', border: '1px solid rgba(155, 133, 102, 0.2)', display: 'flex', alignItems: 'center', gap: '3px' }}>
@@ -2741,7 +2869,7 @@ export default function NewWalkInPage() {
                     <div style={{ display: 'flex', gap: '0.5rem' }}>
                       <button
                         type="button"
-                        onClick={() => setShowRetentionModal(true)}
+                        onClick={openRetentionModal}
                         className="btn btn-secondary btn-sm"
                         style={{
                           flex: 1,
@@ -2758,7 +2886,7 @@ export default function NewWalkInPage() {
                         }}
                       >
                         <Tag size={12} style={{ color: 'var(--accent-secondary)' }} />
-                        Edit Recall & Notes
+                        {canSetRecall ? 'Edit Recall & Notes' : 'Edit Stylist Note'}
                       </button>
 
                       <button
@@ -2920,7 +3048,7 @@ export default function NewWalkInPage() {
                   <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.875rem', marginTop: '0.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                     <button
                       type="button"
-                      onClick={() => setShowRetentionModal(true)}
+                      onClick={openRetentionModal}
                       className="btn btn-secondary btn-sm"
                       style={{
                         width: '100%',
@@ -2936,12 +3064,12 @@ export default function NewWalkInPage() {
                       }}
                     >
                       <Tag size={14} style={{ color: 'var(--accent-secondary)' }} />
-                      {selectedTags.length > 0 || nextCallbackDate || noteText ? 'Edit Recall & Notes' : 'Recall & Notes...'}
+                      {canSetRecall ? (selectedTags.length > 0 || nextCallbackDate || noteText ? 'Edit Recall & Notes' : 'Recall & Notes...') : (noteText ? 'Edit Stylist Note' : 'Stylist Note...')}
                     </button>
 
                     {/* Quick Configured Summary Indicators */}
                     {(selectedTags.length > 0 || nextCallbackDate || noteText) && (
-                      <div className="recall-summary-card animate-slide-up" onClick={() => setShowRetentionModal(true)}>
+                      <div className="recall-summary-card animate-slide-up" onClick={openRetentionModal}>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem', alignItems: 'center' }}>
                           {nextCallbackDate && (
                             <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.25rem 0.5rem', borderRadius: '4px', background: 'var(--accent-secondary-light)', color: 'var(--accent-secondary)', border: '1px solid rgba(155, 133, 102, 0.2)', display: 'flex', alignItems: 'center', gap: '3px' }}>

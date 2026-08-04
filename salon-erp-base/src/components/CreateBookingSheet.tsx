@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Search, Loader2 } from 'lucide-react';
+import { X, Search, Loader2, CalendarDays } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import {
@@ -8,12 +8,13 @@ import {
   fetchAvailability,
   searchCustomers,
   createStaffBooking,
+  STAFF_BOOKING_HORIZON_DAYS,
   type AppointmentService,
   type AvailabilitySlot,
   type CatalogService,
   type CustomerMatch,
 } from '../services/bookingService';
-import { formatTimeLabel, shortDateLabel, todayPlus } from '../lib/dates';
+import { formatTimeLabel, shortDateLabel, todayPlus, todayString } from '../lib/dates';
 import '../pages/appointments.css';
 import '../pages/auth/auth.css';
 
@@ -66,6 +67,12 @@ export default function CreateBookingSheet({ initialDate, initialTime, onClose, 
   const [submitting, setSubmitting] = useState(false);
 
   const dateStrip = useMemo(() => buildDateStrip(), []);
+
+  /** True when the chosen date is outside the 7-day strip, so the calendar chip owns it. */
+  const isCustomDate = useMemo(
+    () => !dateStrip.some(d => d.value === date),
+    [dateStrip, date]
+  );
 
   const selectedServices = useMemo(
     () => catalog.filter(s => selectedServiceIds.includes(s.id)),
@@ -160,6 +167,9 @@ export default function CreateBookingSheet({ initialDate, initialTime, onClose, 
         // RPC can't tell those apart from inside the transaction, so we can't either;
         // re-fetching the slot grid (which the sheet already does whenever `date`
         // changes) is what actually shows which slots are still open.
+        // BEYOND_STAFF_HORIZON needs no hint — create_staff_booking()'s own message already
+        // names the real limit ("up to 180 days ahead"), which is the whole point of it being a
+        // distinct code rather than the SLOT_UNAVAILABLE this used to surface for far-out dates.
         const hint = result.errorCode === 'SLOT_UNAVAILABLE'
           ? ' Check your branch’s booking capacity in Booking Setup > Rules if this keeps happening.'
           : '';
@@ -242,6 +252,34 @@ export default function CreateBookingSheet({ initialDate, initialTime, onClose, 
                   {d.label}
                 </button>
               ))}
+
+              {/*
+                The calendar, for anything past the next week.
+                Deliberately NOT a row of "1 month" / "3 months" presets: a date that far out is
+                always a specific agreement ("your roots will need doing the first week of
+                March"), never a rounded interval, and a preset would only ever land on the
+                wrong day. Staff pick the real date.
+                `max` mirrors the RPC's staff ceiling so the picker cannot offer a date the
+                server will reject.
+              */}
+              <label
+                className={`apt-chip apt-chip-calendar ${isCustomDate ? 'selected' : ''}`}
+                title="Pick another date"
+              >
+                <CalendarDays size={14} />
+                {isCustomDate ? shortDateLabel(date) : 'Pick date'}
+                <input
+                  type="date"
+                  value={date}
+                  min={todayString()}
+                  max={todayPlus(STAFF_BOOKING_HORIZON_DAYS)}
+                  onChange={e => {
+                    if (!e.target.value) return;
+                    setDate(e.target.value);
+                    setTime(null);
+                  }}
+                />
+              </label>
             </div>
           </div>
 

@@ -99,7 +99,18 @@ const PAYMENT_LABEL: Record<string, string> = {
   WALLET: 'Wallet',
 };
 
-/** 'UPI' for one payment, 'Split' for several — never an empty line. */
+/**
+ * 'UPI' for one payment, 'Split' for several — never an empty line.
+ *
+ * DELIBERATELY the bare method, unlike the identically-named function in the two
+ * messageFormat modules, which returns the full phrase "Paid via UPI".
+ *
+ * The difference is grammatical context, not an oversight. Here the page already supplies the
+ * verb — the row reads "Paid by {label}" and the split breakdown lists methods as items — so a
+ * phrase would render "Paid by Paid via UPI". In the WhatsApp template the variable stands
+ * alone inside brackets, `Total: ₹1,000 ({{6}})`, where the bare method reads as a label rather
+ * than a statement. Same value, two grammars, so two functions.
+ */
 export function paymentLabel(payments: ReceiptPayment[]): string {
   if (!payments || payments.length === 0) return 'Cash';
   if (payments.length > 1) return 'Split';

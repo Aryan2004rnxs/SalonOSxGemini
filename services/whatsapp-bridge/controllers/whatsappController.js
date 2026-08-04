@@ -322,10 +322,26 @@ exports.handleSendMessage = async (req, res) => {
 
         const sanitizedVars = templateVariables ? sanitizeTemplateVariables(templateVariables) : null;
 
-        // 1. Mandatory Permissions Check
+        /*
+         * 1. Mandatory permissions check.
+         *
+         * `code` is the important part. "Not enabled" is a CONFIGURATION STATE, not a fault —
+         * is_premium_enabled defaults FALSE on every newly created branch
+         * (handle_new_branch_whatsapp_setup), so a brand-new salon books fine and silently
+         * sends nothing until someone turns messaging on.
+         *
+         * Without a machine-readable code, callers can only see "403" and cannot tell that
+         * apart from a genuine authorisation failure — which is exactly how this cost a
+         * debugging session. The hub uses this code to show staff "WhatsApp isn't switched on
+         * for this branch" instead of a generic error.
+         */
         const hasPermission = await db.checkWhatsAppPermissions(branchId, messageType);
         if (!hasPermission) {
-            return res.status(403).json({ error: 'WhatsApp messaging is disabled or restricted for this branch/type.' });
+            return res.status(403).json({
+                error: 'WhatsApp messaging is not enabled for this branch.',
+                code: 'MESSAGING_NOT_ENABLED',
+                messageType,
+            });
         }
 
         // 2. Mandatory Wallet Credit Check & Debit
@@ -481,10 +497,20 @@ exports.handleSendBulkCampaign = async (req, res) => {
         const campaignSuffix = await db
             .resolveButtonSuffix('slug', { branchId })
             .catch(() => null);
-        const campaignHeaderImage =
-            typeof req.body.headerImageUrl === 'string' && /^https:\/\//.test(req.body.headerImageUrl)
-                ? req.body.headerImageUrl
-                : null;
+
+        /*
+         * NO header image.
+         *
+         * The design doc originally specified an image header for T9, but the template actually
+         * SUBMITTED and approved uses a Text header ("Special offer"). Sending an image
+         * parameter to a text-header template is rejected by Meta outright — so passing one
+         * here would break every campaign send.
+         *
+         * sendWhatsAppTemplate() still supports headerImageUrl for a future media template;
+         * this path simply must not use it. Kept as an explicit null with this note rather than
+         * deleted, so nobody re-adds it from the doc without re-submitting the template.
+         */
+        const campaignHeaderImage = null;
 
         // 5. Asynchronously process campaign dispatches in background
         //    The whole list was debited up front, so every failure below owes a refund.

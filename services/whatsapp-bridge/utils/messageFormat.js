@@ -199,15 +199,35 @@ function contactNumber(phone) {
     return `+91 ${local.slice(0, 5)} ${local.slice(5)}`;
 }
 
-/** 'UPI' / 'Cash' / 'Card' / 'Wallet' / 'Split' — never an empty payment line. */
+/**
+ * T5's `{{6}}` — the payment status, as the APPROVED template renders it.
+ *
+ * The submitted T5 body is:
+ *
+ *     💰 Total: ₹{{5}} ({{6}})
+ *
+ * with the sample value `Paid via UPI`. So this must return the whole phrase, not the bare
+ * method — "Total: ₹1,000 (UPI)" reads like a label, while "(Paid via UPI)" reads like a
+ * statement, and the sample Meta approved is the latter.
+ *
+ * Cash is deliberately "Paid in cash" rather than "Paid via Cash", which is not English.
+ */
 function paymentLabel(payments) {
     const rows = Array.isArray(payments) ? payments.filter(Boolean) : [];
-    if (rows.length === 0) return 'Cash';
-    if (rows.length > 1) return 'Split';
+
+    // No payment rows at all: the money was taken but not itemised. "Paid" is the honest
+    // minimum — never empty, and never a method we cannot evidence.
+    if (rows.length === 0) return 'Paid';
+    if (rows.length > 1) return 'Paid in parts';
 
     const method = String(rows[0].method ?? rows[0].payment_method ?? '').toUpperCase();
-    const labels = { CASH: 'Cash', UPI: 'UPI', CARD: 'Card', WALLET: 'Wallet' };
-    return labels[method] ?? 'Cash';
+    const labels = {
+        CASH: 'Paid in cash',
+        UPI: 'Paid via UPI',
+        CARD: 'Paid by card',
+        WALLET: 'Paid from wallet',
+    };
+    return labels[method] ?? 'Paid';
 }
 
 /**

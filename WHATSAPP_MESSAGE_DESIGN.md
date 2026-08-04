@@ -300,265 +300,34 @@ Templates have no conditionals. Push variation into a variable, where code can o
 
 ## 8. The templates
 
-All `en_IN`. `{{n}}` matches the array order in `templateVariables`; the button suffix is sent
-separately (§7.2). Every footer is static.
+**The approved templates live in §14 at the end of this file — that is the single source of
+truth.** They are what was actually submitted to and approved by Meta, and the code is wired
+against them.
 
----
+This section previously carried a second, earlier draft of the same nine templates. Keeping both
+was actively dangerous: the two versions had drifted apart in three places, each of which would
+have shipped a defect to a real customer —
 
-### T1 · `hivance_booking_confirmed_v1` — Utility
-
-**Header:** `Booking confirmed`
-
-```
-{{1}} has confirmed your appointment.
-
-Booked for {{2}}
-📅 {{3}}
-🕐 {{4}}
-💇 {{5}}
-🔖 {{6}}
-
-Please arrive 5 minutes early. To change anything, call {{7}}.
-```
-
-**Footer:** `Sent via Hivance for the salon you booked with.`
-**Button:** URL · `Manage booking` → `booking.hivance.app/m/{token}`
-
-| # | Value | Example |
+| Drift | Earlier draft (removed) | Approved (§14) |
 |---|---|---|
-| 1 | salon display name | `Sharma Hair Studio` |
-| 2 | customer name | `Rahul` |
-| 3 | long date | `Saturday, 16 August 2026` |
-| 4 | time | `4:00 PM` |
-| 5 | `serviceSummary(...)` | `Haircut, Beard Trim` |
-| 6 | reference code | `HV-4K2P` |
-| 7 | salon public phone | `+91 94227 67020` |
-| suffix | magic-link token | `k3n8xq2m` |
+| T5 `{{6}}` | `paid by {{6}}` → `UPI` | `({{6}})` → `Paid via UPI` |
+| T9 header | Media · image, 1080×1080 | Text · `Special offer` |
+| T9 body | had a `Code {{4}}` line | no code line; expiry is `{{4}}` |
 
-"Booked for {{2}}" earns its line in India specifically: one number often serves a whole family, and
-naming the person is the difference between a useful message and a confusing one.
+Sending an image parameter to a text-header template is rejected outright, and a variable order
+read from the wrong version prints a phone number where a date belongs. Two versions of a
+contract is not documentation, it is a coin flip — so the draft is gone.
 
-`Manage booking` is deliberately generic — the page shows reschedule always, cancel only if the salon
-allows it (§6).
+The reasoning behind the wording still stands and is unchanged: house style in §5, the structural
+verdicts in §4, the Meta constraints in §7, the pre-submission checklist in §13.
 
----
+## 9. Two things that WERE broken (both now fixed — kept for the reasoning)
 
-### T2 · `hivance_booking_rescheduled_v1` — Utility · *reschedule workstream*
+### 9.1 Reschedule and cancellation notices were silently failing — FIXED
 
-**Header:** `Booking moved`
-
-```
-{{1}} has moved your appointment.
-
-Earlier: {{2}}
-Now:
-📅 {{3}}
-🕐 {{4}}
-💇 {{5}}
-🔖 {{6}}
-
-If this time does not suit you, call {{7}} and we will find another.
-```
-
-**Footer:** `Sent via Hivance for the salon you booked with.`
-**Button:** URL · `Manage booking` → `booking.hivance.app/m/{token}`
-
-`{{2}}` is the old slot as one string — `Sat, 16 Aug, 4:00 PM`. **Both times are mandatory:** a
-message carrying only the new time leaves the customer unsure whether they misread the original, and
-some will arrive at the old slot anyway.
-
-Sent for a staff-side reschedule. A customer who reschedules themselves on the portal has just seen a
-confirmation screen — sending them a WhatsApp message about their own action is a wasted send.
-
----
-
-### T3 · `hivance_booking_cancelled_v1` — Utility · *cancellation workstream*
-
-**Header:** `Booking cancelled`
-
-```
-Your appointment at {{1}} has been cancelled.
-
-Was booked for
-📅 {{2}}
-🕐 {{3}}
-🔖 {{4}}
-
-Nothing further is needed from you. To book again, call {{5}}.
-```
-
-**Footer:** `Sent via Hivance for the salon you booked with.`
-**Button:** URL · `Book again` → `booking.hivance.app/{slug}`
-
-Assigns no blame, so it serves salon-side and customer-side cancellations alike. "Nothing further is
-needed from you" is load-bearing — it answers *do I still turn up?* and *was I charged?* before either
-becomes a call to the front desk.
-
-Suffix is the salon **slug**, not a token: the booking is gone, so there is nothing to manage.
-
----
-
-### T4 · `hivance_booking_reminder_v1` — Utility
-
-**Header:** `Appointment reminder`
-
-```
-{{1}}: your appointment is {{2}}.
-
-🕐 {{3}}
-💇 {{4}}
-🔖 {{5}}
-
-If you cannot make it, please call {{6}} so the slot can be offered to someone else.
-```
-
-**Footer:** `Sent via Hivance for the salon you booked with.`
-**Button:** URL · `Manage booking` → `booking.hivance.app/m/{token}`
-
-`{{2}}` is **relative** — `tomorrow`, `today`, `on Saturday, 16 August` — because that is how people
-hold time in their heads.
-
-The closing line is behavioural design, not politeness: it gives a reason to cancel rather than ghost.
-A cancelled slot can be resold; a no-show cannot. That sentence is worth more to the salon than the
-reminder itself.
-
----
-
-### T5 · `hivance_receipt_v1` — Utility
-
-**Header:** `Bill summary`
-
-```
-Here is your bill summary from {{1}}.
-
-Bill for {{2}}
-💇 {{3}}
-🧾 {{4}}
-💰 Total: ₹{{5}} ({{6}})
-📅 {{7}}
-
-Thank you for your visit. For any questions regarding this bill, call {{8}} for support.
-```
-
-**Footer:** `Sent via Hivance for the salon you visited.`
-**Button:** URL · `View bill` → `booking.hivance.app/r/{token}`
-
-| # | Value | Example |
-|---|---|---|
-| 1 | salon display name | `Sharma Hair Studio` |
-| 2 | customer name | `Rahul` |
-| 3 | `serviceSummary(...)` | `Haircut, Beard Trim` |
-| 4 | `billLine` (§7.3) | `Subtotal ₹1,200 · Saved ₹200` |
-| 5 | total amount | `1,000` |
-| 6 | payment status / method | `Paid via UPI` / `Payment Pending` / `Cash` |
-| 7 | date | `3 August 2026` |
-| 8 | salon public phone | `+91 94227 67020` |
-| suffix | `invoices.public_token` | `r7m2k9xq4p` |
-
-`billLine` stays in the **body** rather than moving to the page: the discount is the most satisfying
-line on an Indian salon bill, and a customer who never taps the button should still see it. Today's
-`salon_walkin_receipt` sends only name/salon/services/total and throws the saving away.
-
-Per-item pricing, split-payment breakdown, PDF, review prompt and rebook live on the page.
-
----
-
-### T6 · `hivance_bill_corrected_v1` — Utility
-
-**Header:** `Bill corrected`
-
-```
-Your bill at {{1}} has been corrected.
-
-Updated total: ₹{{2}}
-📅 Original bill dated {{3}}
-
-If this does not match what you paid, call {{4}} and it will be sorted out.
-```
-
-**Footer:** `Sent via Hivance for the salon you visited.`
-**Button:** URL · `View bill` → `booking.hivance.app/r/{token}`
-
----
-
-### T7 · `hivance_bill_cancelled_v1` — Utility
-
-**Header:** `Bill cancelled`
-
-```
-A bill at {{1}} has been cancelled.
-
-Cancelled amount: ₹{{2}}
-📅 Original bill dated {{3}}
-
-This bill is no longer payable. If you have already paid it, call {{4}} about the refund.
-```
-
-**Footer:** `Sent via Hivance for the salon you visited.`
-**Button:** URL · `View bill` → `booking.hivance.app/r/{token}`
-
-A voided bill reads as *was I double-charged?*, so it must say what to expect.
-
----
-
-### T8 · `hivance_refund_issued_v1` — Utility
-
-**Header:** `Refund issued`
-
-```
-A refund has been issued at {{1}}.
-
-Refund amount: ₹{{2}}
-📅 Against bill dated {{3}}
-
-Bank refunds usually take 3-5 working days. Questions? Call {{4}}.
-```
-
-**Footer:** `Sent via Hivance for the salon you visited.`
-**Button:** URL · `View bill` → `booking.hivance.app/r/{token}`
-
-The "3-5 working days" line prevents the follow-up call. **Confirm the real window before
-submitting** — if refunds are handed back in cash at the counter, this sentence is wrong.
-
----
-
-### T9 · `hivance_salon_offer_v1` — category `MARKETING` at submission
-
-**Header:** Text · `Special offer`
-
-```
-Hello {{1}},
-
-{{2}} is offering {{3}} on your next visit.
-
-⏳ Valid until {{4}}
-
-To book, tap below or call {{5}} today.
-```
-
-**Footer:** `T&C apply. You can stop promotional messages any time.`
-**Buttons:** URL · `Book now` → `booking.hivance.app/{slug}` · Quick reply · `Stop`
-
-| # | Value | Example |
-|---|---|---|
-| 1 | customer name | `Rahul` |
-| 2 | salon display name | `Texture Salon` |
-| 3 | offer terms | `20% off` / `₹300 off` |
-| 4 | expiry | `31 August 2026` |
-| 5 | salon public phone | `+91 9876543210` |
-
-No "you deserve", no "pamper", no urgency adjectives — the expiry date does that work. Mixing a CTA
-and a quick-reply button is permitted but has version-dependent limits; **verify the combination in
-the YCloud console before submitting.** Fallback if rejected: drop `Book now`, keep the URL in the body.
-
-Submit as category `MARKETING`. Filing it as Utility gets it re-categorised and billed as Marketing
-anyway while docking the number's quality rating for the attempt — no wording changes this.
-
----
-
-## 9. Two things that are broken right now
-
-### 9.1 Reschedule and cancellation notices are silently failing
+> **Resolved.** `booking_rescheduled` and `booking_cancellation` now map to T2/T3 in
+> `MESSAGE_TYPES`, and `BookingDetailSheet` sends the approved variable arrays. It also now
+> reports whether the customer was actually notified, instead of toasting success regardless.
 
 `MESSAGE_TYPES` (`whatsappController.js:148`) maps `booking` and `booking_cancellation` to
 `template: null`, which falls through to `ycloud.sendWhatsAppMessage()` — **free text**. WhatsApp
@@ -570,7 +339,12 @@ reschedules, the send is rejected, the error goes to a console nobody reads, and
 The wallet refund path is correct (`whatsappController.js:350`), so nobody is being *billed*. T2 and
 T3 are the fix — already the other workstream's scope, flagged here so it isn't treated as cosmetic.
 
-### 9.2 Appointment reminders never send
+### 9.2 Appointment reminders never sent — FIXED
+
+> **Resolved.** `claimDueReminders()` is wired and sends T4. Note the follow-on discovered in
+> production: migration 012's column additions had not landed (its verify block only checked
+> functions and triggers), so the claim failed on `bs.reminder_lead_hours does not exist`.
+> Migration 017 repairs that and verifies every column by name.
 
 `scheduler/reminderScheduler.js:22` calls `db.getUpcomingAppointments()`, which **does not exist** in
 `dbService.js` — it throws hourly into the `catch` on line 26. Meanwhile `db.claimDueReminders()`, the
@@ -716,9 +490,21 @@ must not drift.
 - [ ] Read it once as a customer who did not enjoy their visit. Cut any line that would annoy them.
 
 
-templates that are gonna be used are these ones 
+## 14. The approved templates — SINGLE SOURCE OF TRUTH
 
-Here is your **complete, error-free master setup guide** for creating all 9 WhatsApp templates in the **YCloud Console**.
+**These nine are submitted, approved by Meta, and live.** The code is wired against exactly these
+names, variable orders and button URLs. If a template and this section ever disagree, this section
+is wrong — check the YCloud console and correct it here.
+
+Anything that changes a variable's POSITION requires a new template version and a code change
+together: the array is positional, so inserting `{{3}}` silently shifts every later variable and
+prints a phone number where a service list belongs.
+
+**Status:** all nine `Active`. T6/T7/T8 button URLs were submitted against `bill.hivance.app`,
+which is a Vercel alias pointing at the same portal project — so `/r/{token}` resolves on both
+hostnames. T5 uses `booking.hivance.app`; both work, and the difference is cosmetic.
+
+Below is the setup guide as submitted, kept verbatim as the record of what Meta approved.
 
 Every template below has been fully updated to comply with Meta's strict validation rules:
 - **No variables at the absolute start or end** of the body text.

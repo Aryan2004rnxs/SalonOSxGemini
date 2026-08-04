@@ -89,16 +89,23 @@ function buildRescheduleDateStrip(): { value: string; label: string }[] {
  * message, while an appointment id is a claim the bridge can check against the database.
  * The branch was already safe here (it comes from the JWT); the recipient was not.
  *
- * Still fire-and-forget — a failed notice must not block the reschedule or cancellation
- * the staff member just performed.
+ * Never blocks the reschedule or cancellation the staff member just performed — but it does
+ * REPORT its outcome, which it previously didn't. Failures went to the console alone, so a
+ * staff member saw "Appointment cancelled" whether or not the customer was ever told. The most
+ * common failure isn't even a fault: admin_whatsapp_permissions.is_premium_enabled defaults
+ * FALSE on every new branch, so a new salon silently notifies nobody until someone enables it.
  */
+type NoticeResult =
+  | { ok: true }
+  | { ok: false; notEnabled: boolean };
+
 async function sendWhatsAppNotice(args: {
   appointmentId: string;
   messageType: 'booking_rescheduled' | 'booking_cancellation';
   templateVariables: string[];
   /** Free-text fallback, stored on the conversation and used if the type ever loses its template. */
   text: string;
-}) {
+}): Promise<NoticeResult> {
   try {
     const res = await bridgePost('send', {
       appointmentId: args.appointmentId,
@@ -106,12 +113,32 @@ async function sendWhatsAppNotice(args: {
       messageType: args.messageType,
       templateVariables: args.templateVariables,
     });
-    if (!res.ok) {
-      console.error('Failed to send WhatsApp notice:', res.status, await res.text().catch(() => ''));
-    }
+
+    if (res.ok) return { ok: true };
+
+    const body = await res.json().catch(() => null);
+    console.error('Failed to send WhatsApp notice:', res.status, body);
+
+    // MESSAGING_NOT_ENABLED is a configuration state the owner can fix, so it gets its own
+    // copy rather than a generic "couldn't notify".
+    return { ok: false, notEnabled: body?.code === 'MESSAGING_NOT_ENABLED' };
   } catch (e) {
     console.error('Failed to send WhatsApp notice', e);
+    return { ok: false, notEnabled: false };
   }
+}
+
+/**
+ * One sentence covering both halves of the outcome.
+ *
+ * The booking change has already committed by this point, so the toast must not read as a
+ * failure — it reports what happened AND whether the customer heard about it. Silence on the
+ * second half is what let a staff member believe a customer had been notified when nobody was.
+ */
+function noticeCopy(action: string, notice: NoticeResult): string {
+  if (notice.ok) return `${action} · customer notified`;
+  if (notice.notEnabled) return `${action}. WhatsApp isn't switched on for this branch, so please call them.`;
+  return `${action}, but the WhatsApp didn't send. Please call the customer.`;
 }
 
 export default function BookingDetailSheet({ appointment: app, urgency, onClose, onChanged }: Props) {
@@ -278,7 +305,7 @@ export default function BookingDetailSheet({ appointment: app, urgency, onClose,
        * app.appointment_date/start_time are still the pre-move values here, since `app` is the
        * prop captured before the RPC ran.
        */
-      await sendWhatsAppNotice({
+      const notice = await sendWhatsAppNotice({
         appointmentId: app.id,
         messageType: 'booking_rescheduled',
         templateVariables: [
@@ -293,7 +320,9 @@ export default function BookingDetailSheet({ appointment: app, urgency, onClose,
         text: `Hi ${app.customer_name || 'there'},\n\nYour appointment at ${workspace?.orgName} has been rescheduled to ${messageDateLabel(newDate)} at ${formatTimeLabel(newTime)}.\n\nSee you then!`,
       });
 
-      showToast('Appointment rescheduled', 'success');
+      // The move itself succeeded either way. Say plainly whether the customer was told, so
+      // staff know to ring them rather than assuming a message went out.
+      showToast(noticeCopy('Appointment rescheduled', notice), notice.ok ? 'success' : 'info');
       onChanged();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not reschedule.', 'error');
@@ -389,7 +418,7 @@ export default function BookingDetailSheet({ appointment: app, urgency, onClose,
        * needed from you" line answers *do I still turn up?* and *was I charged?* before either
        * becomes a call to the front desk.
        */
-      await sendWhatsAppNotice({
+      const notice = await sendWhatsAppNotice({
         appointmentId: app.id,
         messageType: 'booking_cancellation',
         templateVariables: [
@@ -402,7 +431,7 @@ export default function BookingDetailSheet({ appointment: app, urgency, onClose,
         text: `Hi ${app.customer_name || 'there'},\n\nWe sincerely apologize, but your appointment at ${workspace?.orgName} on ${messageDateLabel(app.appointment_date)} has been cancelled due to unforeseen circumstances. Please contact us to reschedule.\n\nThank you for your understanding.`,
       });
 
-      showToast('Appointment cancelled', 'success');
+      showToast(noticeCopy('Appointment cancelled', notice), notice.ok ? 'success' : 'info');
       onChanged();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not cancel.', 'error');

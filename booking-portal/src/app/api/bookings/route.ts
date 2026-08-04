@@ -7,6 +7,7 @@ import { createBookingRequestSchema } from '@/lib/schemas';
 import { getSalonBySlug, getServices, salonDisplayName } from '@/lib/salon';
 import { getServiceClient } from '@/lib/supabase-server';
 import { formatDateLong, formatTime } from '@/lib/dates';
+import * as fmt from '@/lib/messageFormat';
 import type { CreateBookingResult, SelectedService } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -391,40 +392,13 @@ async function sendConfirmation(args: {
          */
         templateVariables: [
           args.salonName,
-          (() => {
-            const first = args.customerName ? args.customerName.trim().split(/\s+/)[0] : '';
-            return first || 'you';
-          })(),
+          fmt.firstName(args.customerName),
           formatDateLong(args.date),
+          // .toUpperCase() so '4:00 pm' matches the approved sample '4:00 PM'.
           formatTime(args.startTime).toUpperCase(),
-          (() => {
-            const cleanNames = (args.services || []).map(s => s.name.trim()).filter(Boolean);
-            if (cleanNames.length === 0) return 'Salon service';
-            const budget = 70;
-            const out: string[] = [];
-            let len = 0;
-            for (const n of cleanNames) {
-              if (len + n.length + 2 > budget) break;
-              out.push(n);
-              len += n.length + 2;
-            }
-            if (out.length === 0) {
-              const first = cleanNames[0].slice(0, budget);
-              const rest = cleanNames.length - 1;
-              return rest > 0 ? `${first} +${rest} more` : first;
-            }
-            const rest = cleanNames.length - out.length;
-            return rest > 0 ? `${out.join(', ')} +${rest} more` : out.join(', ');
-          })(),
-          args.referenceCode || '-',
-          (() => {
-            const digits = (args.contactNumber || '').replace(/\D/g, '');
-            if (digits) {
-              const local = digits.length > 10 ? digits.slice(-10) : digits;
-              if (local.length === 10) return `+91 ${local.slice(0, 5)} ${local.slice(5)}`;
-            }
-            return 'the salon';
-          })()
+          fmt.serviceSummary(args.services),
+          fmt.nonEmpty(args.referenceCode, 'Your booking'),
+          fmt.contactNumber(args.contactNumber),
         ]
       }),
       /*
@@ -444,10 +418,29 @@ async function sendConfirmation(args: {
     });
 
     if (!res.ok) {
-      console.error('[sendConfirmation] bridge returned', res.status, {
+      /*
+       * Log the RESPONSE BODY, not just the status.
+       *
+       * This previously logged only `403` and discarded the JSON — which contained the exact
+       * reason ("WhatsApp messaging is disabled or restricted for this branch/type"). A whole
+       * debugging session went into rediscovering something the bridge had already said and we
+       * threw away. A status code tells you a send failed; the body tells you why.
+       *
+       * The most common cause by far is admin_whatsapp_permissions.is_premium_enabled being
+       * FALSE, which is the DEFAULT for every newly created branch — so this is a
+       * configuration state that will be hit routinely, not a rare fault.
+       */
+      const detail = await res.text().catch(() => '');
+      console.error('[sendConfirmation] bridge refused the send', {
+        status: res.status,
         appointmentId: args.appointmentId,
+        detail: detail.slice(0, 500),
+        hint:
+          res.status === 403
+            ? 'Usually admin_whatsapp_permissions.is_premium_enabled = FALSE for this branch (the default for new branches), or branch_whatsapp_settings.enable_booking_messages = FALSE.'
+            : undefined,
       });
-      return { success: false, error: `HTTP ${res.status}` };
+      return { success: false, error: `HTTP ${res.status}`, detail };
     }
 
     // Record that the customer was notified, so staff can see it and the reminder job
