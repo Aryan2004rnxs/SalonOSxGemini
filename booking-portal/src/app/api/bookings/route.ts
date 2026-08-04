@@ -227,6 +227,7 @@ export async function POST(request: Request) {
     googleMapsUrl: branch.google_maps_url,
     contactNumber: branch.public_phone || branch.whatsapp_number,
     manageLink,
+    services: uniqueServices,
   });
 
   // NEEDS_APPROVAL is returned with out_success = true: the row exists but the salon
@@ -292,6 +293,7 @@ async function sendConfirmation(args: {
    * serves every salon — see the button note in the body below.
    */
   manageLink?: string | null;
+  services: { name: string }[];
 }): Promise<any> {
   const bridgeUrl = process.env.WHATSAPP_BRIDGE_URL;
   if (!bridgeUrl) return { success: false, error: 'NO_BRIDGE_URL' };
@@ -375,27 +377,54 @@ async function sendConfirmation(args: {
         text,
         messageType: 'booking_confirmation',
         /*
-         * Positional, so ORDER IS THE CONTRACT with the approved template — inserting a
-         * variable anywhere but the end would silently shift every later one, printing a
-         * phone number where a date belongs. Appended at position 8 for that reason.
+         * The contract for hivance_booking_confirmed_v1 requires exactly 7 variables:
+         * {{1}} salon display name
+         * {{2}} customer first name (fallback 'you')
+         * {{3}} long date
+         * {{4}} time
+         * {{5}} service summary
+         * {{6}} reference code
+         * {{7}} salon public phone
          *
-         * {{8}} is the manage link. Sent as a variable rather than a fixed template URL
-         * because it is per-booking; a template can carry it either in the body or as a
-         * dynamic URL button suffix, and the same approved template then works for every
-         * salon regardless of what each one permits.
-         *
-         * Falls back to the salon's own page: a template variable may not be empty, and a
-         * link to somewhere useful beats a literal "-" in a customer's message.
+         * The manage link is resolved by the bridge itself for the dynamic URL button,
+         * so it is no longer passed as a variable here.
          */
         templateVariables: [
-          args.customerName || 'Customer',
           args.salonName,
+          (() => {
+            const first = args.customerName ? args.customerName.trim().split(/\s+/)[0] : '';
+            return first || 'you';
+          })(),
           formatDateLong(args.date),
-          formatTime(args.startTime),
+          formatTime(args.startTime).toUpperCase(),
+          (() => {
+            const cleanNames = (args.services || []).map(s => s.name.trim()).filter(Boolean);
+            if (cleanNames.length === 0) return 'Salon service';
+            const budget = 70;
+            const out: string[] = [];
+            let len = 0;
+            for (const n of cleanNames) {
+              if (len + n.length + 2 > budget) break;
+              out.push(n);
+              len += n.length + 2;
+            }
+            if (out.length === 0) {
+              const first = cleanNames[0].slice(0, budget);
+              const rest = cleanNames.length - 1;
+              return rest > 0 ? `${first} +${rest} more` : first;
+            }
+            const rest = cleanNames.length - out.length;
+            return rest > 0 ? `${out.join(', ')} +${rest} more` : out.join(', ');
+          })(),
           args.referenceCode || '-',
-          args.googleMapsUrl || '-',
-          args.contactNumber || '-',
-          args.manageLink || `${(process.env.NEXT_PUBLIC_SITE_URL || 'https://booking.hivance.app').replace(/\/+$/, '')}`
+          (() => {
+            const digits = (args.contactNumber || '').replace(/\D/g, '');
+            if (digits) {
+              const local = digits.length > 10 ? digits.slice(-10) : digits;
+              if (local.length === 10) return `+91 ${local.slice(0, 5)} ${local.slice(5)}`;
+            }
+            return 'the salon';
+          })()
         ]
       }),
       /*
