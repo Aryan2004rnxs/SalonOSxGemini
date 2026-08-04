@@ -409,7 +409,7 @@ async function sendConfirmation(args: {
               len += n.length + 2;
             }
             if (out.length === 0) {
-              const first = cleanNames[0].slice(0, budget);
+              const first = cleanNames[0]!.slice(0, budget);
               const rest = cleanNames.length - 1;
               return rest > 0 ? `${first} +${rest} more` : first;
             }
