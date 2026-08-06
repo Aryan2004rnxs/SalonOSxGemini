@@ -16,6 +16,7 @@ import {
 import { todayPlus, todayString } from '../lib/dates';
 import * as fmt from '../lib/messageFormat';
 import { fetchBranchPublicPhone } from '../services/bookingService';
+import CreateBookingSheet from '../components/CreateBookingSheet';
 import './dashboard.css';
 import './auth/auth.css';
 import '../components/InvoiceEditModal.css';
@@ -199,6 +200,19 @@ export default function NewWalkInPage() {
    * between asking the RPC to clear and asking it to leave things alone.
    */
   const [hadStoredRecall, setHadStoredRecall] = useState(false);
+
+  /**
+   * Who was just billed, captured at checkout so the success screen can offer to rebook them.
+   *
+   * Held apart from `existingCustomer` because the billing-first flow only learns the customer
+   * id during the charge itself. Null when the walk-in had no phone number — then there is
+   * nobody to rebook and nowhere to send a confirmation.
+   */
+  const [billedCustomer, setBilledCustomer] =
+    useState<{ id: string; phone: string; name: string | null } | null>(null);
+
+  /** Opens the rebooking sheet over the success screen. */
+  const [showRebookSheet, setShowRebookSheet] = useState(false);
 
   // Modal Toggles & Calculations
   const [showRetentionModal, setShowRetentionModal] = useState(false);
@@ -1480,7 +1494,14 @@ export default function NewWalkInPage() {
         sendReceipt(activeInvoiceId, cleanPhone);
       }
 
-      setTimeout(() => navigate('/'), 1500);
+      // Offer to rebook rather than bouncing to the dashboard. See the success screen for why
+      // the auto-navigate is conditional.
+      const rebookable = canSetRecall && existingCustomer?.id && cleanPhone.length === 10;
+      if (rebookable) {
+        setBilledCustomer({ id: existingCustomer.id, phone: cleanPhone, name: name.trim() || null });
+      } else {
+        setTimeout(() => navigate('/'), 1500);
+      }
     } catch (err) {
       if (isMountedRef.current) setError((err as Error).message || 'An unexpected error occurred.');
     } finally {
@@ -1564,7 +1585,14 @@ export default function NewWalkInPage() {
         sendReceipt(invoiceId, cleanPhone);
       }
 
-      setTimeout(() => navigate('/'), 1500);
+      // customerId comes from the upsert above — the billing-first flow doesn't have it until
+      // now, which is why this is read here rather than from existingCustomer. It stays null for
+      // a walk-in billed without a phone number, and there's nobody to rebook in that case.
+      if (canSetRecall && customerId && cleanPhone.length === 10) {
+        setBilledCustomer({ id: customerId, phone: cleanPhone, name: name.trim() || null });
+      } else {
+        setTimeout(() => navigate('/'), 1500);
+      }
 
     } catch (err) {
       if (isMountedRef.current) setError((err as Error).message || 'An unexpected error occurred.');
@@ -1945,15 +1973,69 @@ export default function NewWalkInPage() {
   };
 
   if (success) {
+    /*
+      The rebooking moment.
+
+      This screen used to say "Payment Collected" and bounce to the dashboard after 1.5s. That
+      1.5s was the single best opportunity in the whole product and it was being spent on an
+      animation: the service is done, the money is in, and the client is still standing there.
+      Asking "same time in 5 weeks?" costs one tap here and a phone call tomorrow otherwise.
+
+      So when there is somebody to rebook, the auto-navigate is suppressed and the screen waits.
+      It is not suppressed when there isn't (no phone number, or an apprentice, who doesn't own
+      retention) — those checkouts behave exactly as before, because a screen that waits for an
+      action nobody can take is just a screen that stopped working.
+    */
     return (
       <div className="app-container" style={{ alignItems: 'center', justifyContent: 'center', padding: '2rem' }}>
-        <div className="glass-panel" style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem', padding: '3rem 2rem' }}>
+        <div className="glass-panel" style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem', padding: '3rem 2rem', maxWidth: '380px', width: '100%' }}>
           <div style={{ width: '80px', height: '80px', borderRadius: 'var(--radius-full)', background: 'var(--accent-secondary-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent-secondary)', marginBottom: '0.5rem' }}>
             <CheckCircle2 size={40} />
           </div>
           <h2 className="h2" style={{ margin: 0 }}>Payment Collected</h2>
-          <p className="text-body" style={{ color: 'var(--text-tertiary)' }}>The transaction was recorded beautifully.</p>
+
+          {billedCustomer ? (
+            <>
+              <p className="text-body" style={{ color: 'var(--text-tertiary)', margin: 0 }}>
+                Receipt sent{billedCustomer.name ? ` to ${billedCustomer.name}` : ''}. Book their next visit while they're here?
+              </p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem', width: '100%', marginTop: '0.5rem' }}>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => setShowRebookSheet(true)}
+                  style={{ width: '100%', padding: '0.875rem', fontSize: '1rem', fontWeight: 700, justifyContent: 'center', borderRadius: 'var(--radius-full)', gap: '0.5rem' }}
+                >
+                  <Calendar size={18} /> Book Next Visit
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => navigate('/')}
+                  style={{ width: '100%', padding: '0.75rem', justifyContent: 'center', borderRadius: 'var(--radius-full)', background: 'transparent' }}
+                >
+                  Not now
+                </button>
+              </div>
+            </>
+          ) : (
+            <p className="text-body" style={{ color: 'var(--text-tertiary)' }}>The transaction was recorded beautifully.</p>
+          )}
         </div>
+
+        {showRebookSheet && billedCustomer && workspace?.branchId && (
+          <CreateBookingSheet
+            initialDate={todayString()}
+            initialTime={null}
+            rebookCustomer={billedCustomer}
+            onClose={() => setShowRebookSheet(false)}
+            onCreated={() => {
+              // create_staff_booking() has committed the appointment, so the existing reminder
+              // scheduler (migration 012) now owns the pre-visit nudge — there is no separate
+              // recall flow to feed. Leaving is the right end state.
+              setShowRebookSheet(false);
+              navigate('/');
+            }}
+          />
+        )}
       </div>
     );
   }

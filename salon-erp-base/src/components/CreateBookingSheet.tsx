@@ -14,6 +14,13 @@ import {
   type CatalogService,
   type CustomerMatch,
 } from '../services/bookingService';
+import {
+  fetchRecallContext,
+  describeInterval,
+  DEFAULT_RECALL_DAYS,
+  type RecallContext,
+} from '../services/customerService';
+import { sendBookingConfirmation } from '../services/whatsappService';
 import { formatTimeLabel, shortDateLabel, todayPlus, todayString } from '../lib/dates';
 import '../pages/appointments.css';
 import '../pages/auth/auth.css';
@@ -23,6 +30,16 @@ interface Props {
   initialTime: string | null; // HH:MM:SS, pre-filled from tapping an empty slot
   onClose: () => void;
   onCreated: () => void;
+  /**
+   * Rebooking a known customer — the "second sitting" case, opened right after checkout.
+   *
+   * When set, the sheet loads that customer's recall context and opens already filled in: the
+   * services from their last visit pre-selected, and the date moved to their own usual interval.
+   * The stylist corrects a proposal instead of retyping a client's history with them watching.
+   *
+   * Absent for the ordinary "New Booking" path, which stays a blank form.
+   */
+  rebookCustomer?: { id: string; phone: string; name: string | null };
 }
 
 function fmtMoney(n: number) {
@@ -45,18 +62,34 @@ function buildDateStrip(): { value: string; label: string }[] {
   });
 }
 
-export default function CreateBookingSheet({ initialDate, initialTime, onClose, onCreated }: Props) {
+export default function CreateBookingSheet({
+  initialDate,
+  initialTime,
+  onClose,
+  onCreated,
+  rebookCustomer,
+}: Props) {
   const { workspace } = useAuth();
   const { showToast } = useToast();
 
   const [date, setDate] = useState(initialDate);
   const [time, setTime] = useState<string | null>(initialTime);
 
-  const [phone, setPhone] = useState('');
-  const [customerName, setCustomerName] = useState('');
+  // Pre-identified when rebooking: the customer is already known, so the search UI is replaced
+  // by a fixed card rather than asking a stylist to look up someone they just served.
+  const [phone, setPhone] = useState(rebookCustomer?.phone ?? '');
+  const [customerName, setCustomerName] = useState(rebookCustomer?.name ?? '');
   const [matches, setMatches] = useState<CustomerMatch[]>([]);
-  const [selectedCustomer, setSelectedCustomer] = useState<CustomerMatch | null>(null);
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerMatch | null>(
+    rebookCustomer
+      ? { id: rebookCustomer.id, full_name: rebookCustomer.name, phone_number: rebookCustomer.phone }
+      : null
+  );
   const [searching, setSearching] = useState(false);
+
+  /** Their history and the prefill derived from it. Null until loaded, or if the read fails. */
+  const [recall, setRecall] = useState<RecallContext | null>(null);
+  const [loadingRecall, setLoadingRecall] = useState(Boolean(rebookCustomer));
 
   const [catalog, setCatalog] = useState<CatalogService[]>([]);
   const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
@@ -74,6 +107,16 @@ export default function CreateBookingSheet({ initialDate, initialTime, onClose, 
     [dateStrip, date]
   );
 
+  /**
+   * The selection, resolved against the live catalog.
+   *
+   * This intersection is also what makes the rebooking prefill safe. The prefill and the catalog
+   * fetch race, and the prefill can land first — so `selectedServiceIds` may briefly hold an id
+   * the catalog hasn't loaded, or one the salon has since retired. Deriving here means such an id
+   * simply doesn't resolve: it can't show as a chip, can't affect the duration or total, and
+   * can't be submitted. Nothing to reconcile, because the shown state and the submitted state are
+   * the same computation.
+   */
   const selectedServices = useMemo(
     () => catalog.filter(s => selectedServiceIds.includes(s.id)),
     [catalog, selectedServiceIds]
@@ -94,6 +137,47 @@ export default function CreateBookingSheet({ initialDate, initialTime, onClose, 
       showToast('Could not load services', 'error');
     });
   }, [workspace?.orgId, workspace?.branchId]);
+
+  /**
+   * Rebooking prefill: their usual services, at their usual interval.
+   *
+   * Runs once per customer, and only for the rebook path.
+   *
+   * Two deliberate restraints:
+   *
+   * 1. It never overrides `initialTime`. If the caller opened this on a specific slot, that was
+   *    an explicit choice and the suggestion must not move it.
+   * 2. It sets the date from the suggested interval, but leaves the TIME unset. Picking a time
+   *    needs the slot grid for the new date, and quietly selecting one the stylist didn't look
+   *    at is how a booking lands at 9am for someone who always comes after work.
+   *
+   * A failed read is not an error state here — the sheet just stays a blank form, which is
+   * exactly what it was before this feature existed.
+   */
+  useEffect(() => {
+    if (!rebookCustomer?.id) return;
+    let active = true;
+
+    fetchRecallContext(rebookCustomer.id)
+      .then(ctx => {
+        if (!active || !ctx) return;
+        setRecall(ctx);
+
+        // Only services the branch's live catalog still offers. The RPC already filters
+        // inactive/product/custom lines, but the catalog is the source of truth for what this
+        // sheet can actually submit — and it may still be loading, hence the effect below.
+        setSelectedServiceIds(ctx.suggestedServices.map(s => s.id));
+
+        if (!initialTime) {
+          const days = ctx.suggestedDays ?? DEFAULT_RECALL_DAYS;
+          setDate(todayPlus(Math.min(days, STAFF_BOOKING_HORIZON_DAYS)));
+          setTime(null);
+        }
+      })
+      .finally(() => { if (active) setLoadingRecall(false); });
+
+    return () => { active = false; };
+  }, [rebookCustomer?.id, initialTime]);
 
   // Re-fetch availability whenever the date or the selected duration changes.
   useEffect(() => {
@@ -177,6 +261,28 @@ export default function CreateBookingSheet({ initialDate, initialTime, onClose, 
         return;
       }
 
+      // Tell the customer NOW, in the same breath as making the booking.
+      //
+      // This is the whole reason the on-the-spot flow works. They agreed to this date seconds
+      // ago with the stylist, so the message reads as a receipt for something they just did. A
+      // confirmation that arrives days later reads as the salon booking them unprompted.
+      //
+      // Fire-and-forget: the appointment is already committed, and a wallet or network failure
+      // must not make a successful booking look failed. From here the existing reminder
+      // scheduler (migration 012) owns the pre-visit nudge — there is no separate recall flow.
+      if (result.appointmentId) {
+        sendBookingConfirmation({
+          appointmentId: result.appointmentId,
+          salonName: workspace?.orgName ?? null,
+          customerName: customerName.trim() || null,
+          date,
+          startTime: time,
+          services: selectedServices.map(s => s.name),
+          referenceCode: result.referenceCode,
+          branchId: workspace.branchId,
+        });
+      }
+
       showToast('Booking created', 'success');
       onCreated();
     } catch (err) {
@@ -199,45 +305,85 @@ export default function CreateBookingSheet({ initialDate, initialTime, onClose, 
       <div className="apt-sheet-panel animate-slide-up" onClick={e => e.stopPropagation()}>
         <div className="apt-sheet-handle" />
         <div className="apt-sheet-header">
-          <span className="apt-sheet-title">New Booking</span>
+          <span className="apt-sheet-title">{rebookCustomer ? 'Book Next Visit' : 'New Booking'}</span>
           <button className="apt-sheet-close" onClick={onClose} aria-label="Close"><X size={18} /></button>
         </div>
 
         <div className="apt-sheet-body">
           {/* Client */}
-          <div>
-            <label className="apt-field-label" htmlFor="apt-phone">Client</label>
-            <div className="apt-search">
-              <Search size={15} color="var(--text-tertiary)" />
-              <input
-                id="apt-phone"
-                type="tel"
-                placeholder="Search phone number"
-                value={phone}
-                onChange={e => { setPhone(e.target.value); setSelectedCustomer(null); }}
-                maxLength={10}
-              />
-              {searching && <Loader2 size={14} className="auth-spinner" />}
-            </div>
-            {matches.length > 0 && (
-              <div style={{ marginTop: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
-                {matches.map(m => (
-                  <div key={m.id} className="apt-customer-match" onClick={() => pickCustomer(m)}>
-                    {m.full_name || 'Unnamed'} · {m.phone_number}
-                  </div>
-                ))}
+          {rebookCustomer ? (
+            /*
+              Rebooking: the customer is already known, so searching for them would be asking a
+              stylist to look up the person they just finished serving. A fixed card instead,
+              carrying the one thing that makes the prefilled date judgeable — their own rhythm.
+            */
+            <div>
+              <label className="apt-field-label">Client</label>
+              <div className="apt-rebook-card">
+                <div className="apt-rebook-identity">
+                  <span className="apt-rebook-name">{rebookCustomer.name || 'Walk-in client'}</span>
+                  <span className="apt-rebook-meta">
+                    {loadingRecall
+                      ? 'Reading visit history…'
+                      : recall
+                        ? `${recall.visitCount} ${recall.visitCount === 1 ? 'visit' : 'visits'} · ${describeInterval(recall)}`
+                        : rebookCustomer.phone}
+                  </span>
+                </div>
               </div>
-            )}
-            {!selectedCustomer && cleanPhone.length >= 3 && matches.length === 0 && !searching && (
-              <input
-                className="apt-input"
-                style={{ marginTop: '0.5rem' }}
-                placeholder="Customer name (new client)"
-                value={customerName}
-                onChange={e => setCustomerName(e.target.value)}
-              />
-            )}
-          </div>
+
+              {/*
+                What they had last time, so the pre-selected chips below are checkable against
+                something rather than taken on trust.
+              */}
+              {recall && recall.recentVisits.length > 0 && (
+                <div className="apt-rebook-history">
+                  {recall.recentVisits.slice(0, 3).map(v => (
+                    <div key={v.date} className="apt-rebook-history-row">
+                      <span className="apt-rebook-history-date">{shortDateLabel(v.date)}</span>
+                      <span className="apt-rebook-history-items">
+                        {v.items.length ? v.items.join(', ') : '—'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div>
+              <label className="apt-field-label" htmlFor="apt-phone">Client</label>
+              <div className="apt-search">
+                <Search size={15} color="var(--text-tertiary)" />
+                <input
+                  id="apt-phone"
+                  type="tel"
+                  placeholder="Search phone number"
+                  value={phone}
+                  onChange={e => { setPhone(e.target.value); setSelectedCustomer(null); }}
+                  maxLength={10}
+                />
+                {searching && <Loader2 size={14} className="auth-spinner" />}
+              </div>
+              {matches.length > 0 && (
+                <div style={{ marginTop: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
+                  {matches.map(m => (
+                    <div key={m.id} className="apt-customer-match" onClick={() => pickCustomer(m)}>
+                      {m.full_name || 'Unnamed'} · {m.phone_number}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!selectedCustomer && cleanPhone.length >= 3 && matches.length === 0 && !searching && (
+                <input
+                  className="apt-input"
+                  style={{ marginTop: '0.5rem' }}
+                  placeholder="Customer name (new client)"
+                  value={customerName}
+                  onChange={e => setCustomerName(e.target.value)}
+                />
+              )}
+            </div>
+          )}
 
           {/* Date */}
           <div>
@@ -308,7 +454,16 @@ export default function CreateBookingSheet({ initialDate, initialTime, onClose, 
 
           {/* Services */}
           <div>
-            <label className="apt-field-label">Services</label>
+            <label className="apt-field-label">
+              Services
+              {/*
+                Says WHERE the pre-selection came from. Without this the chips look like the
+                stylist's own earlier taps, so a wrong one gets confirmed instead of corrected.
+              */}
+              {recall && recall.suggestedServices.length > 0 && (
+                <span className="apt-field-note"> · from their last visit — edit as needed</span>
+              )}
+            </label>
             <div className="apt-chip-row">
               {catalog.map(s => (
                 <button

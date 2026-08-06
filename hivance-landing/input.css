@@ -4,6 +4,8 @@
   --color-amber-600: #D97706;
   --color-amber-50: #FFFBEB;
   --color-amber-100: #FEF3C7;
+  --color-emerald-600: #059669;
+  --color-emerald-50: #ECFDF5;
   --color-charcoal: #111827;
   --color-warm-gray: #78716C;
   --color-surface: #FAFAF9;
@@ -29,39 +31,90 @@ html {
   }
 }
 
-.badge-coming-soon {
-  background: linear-gradient(135deg, #D97706 0%, #B45309 100%);
-  color: white;
-  font-size: 0.6rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
+/* Feature Status Badges */
+.badge-live {
+  background: rgba(16, 185, 129, 0.1);
+  color: #059669;
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
-  padding: 3px 8px;
-  border-radius: 4px;
-  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 100px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.badge-live::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #10B981;
+  box-shadow: 0 0 8px #10B981;
+  animation: pulse-dot 2s infinite;
+}
+
+.badge-beta {
+  background: rgba(217, 119, 6, 0.1);
+  color: #D97706;
+  border: 1px solid rgba(217, 119, 6, 0.25);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 3px 10px;
+  border-radius: 100px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.badge-beta::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #F59E0B;
+  box-shadow: 0 0 8px #F59E0B;
+  animation: pulse-dot 2s infinite;
+}
+
+@keyframes pulse-dot {
+  0% { opacity: 0.6; transform: scale(0.95); }
+  50% { opacity: 1; transform: scale(1.15); }
+  100% { opacity: 0.6; transform: scale(0.95); }
 }
 
 .pricing-card-highlight {
-  box-shadow: 0 0 0 2px #111827, 0 8px 32px rgba(17, 24, 39, 0.12);
+  box-shadow: 0 0 0 2px #111827, 0 12px 36px rgba(17, 24, 39, 0.12);
 }
 
 .feature-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  transition: transform 0.2s ease;
+}
+
+.feature-card:hover .feature-icon {
+  transform: translateY(-2px);
 }
 
 .hero-visual {
   background: linear-gradient(145deg, #FAFAF9 0%, #F5F5F4 100%);
   border: 1px solid #E7E5E4;
-  border-radius: 20px;
-  padding: 2rem;
+  border-radius: 24px;
+  padding: 1.75rem;
   position: relative;
   overflow: hidden;
+  box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.05);
 }
 
 .hero-visual::before {
@@ -71,19 +124,32 @@ html {
   right: -50%;
   width: 100%;
   height: 100%;
-  background: radial-gradient(circle, rgba(217, 119, 6, 0.04) 0%, transparent 70%);
+  background: radial-gradient(circle, rgba(217, 119, 6, 0.06) 0%, transparent 70%);
   pointer-events: none;
 }
 
 .stat-card {
   background: white;
   border: 1px solid #E7E5E4;
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 1rem 1.25rem;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.stat-card:hover {
+  border-color: #D6D3D1;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
 }
 
 .cta-glow {
-  box-shadow: 0 4px 14px rgba(17, 24, 39, 0.15);
+  box-shadow: 0 4px 20px rgba(17, 24, 39, 0.18);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.cta-glow:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 24px rgba(17, 24, 39, 0.25);
 }
 
 .lang-toggle {
@@ -110,4 +176,38 @@ html {
 
 .lang-toggle button:not(.active) {
   color: #78716C;
+}
+
+/* Showcase Interactive Tabs */
+.showcase-tab {
+  padding: 8px 18px;
+  border-radius: 100px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #78716C;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.showcase-tab:hover {
+  color: #111827;
+}
+
+.showcase-tab.active {
+  background: #111827;
+  color: #FFFFFF;
+  box-shadow: 0 4px 14px rgba(17, 24, 39, 0.15);
+}
+
+.tab-content {
+  display: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.tab-content.active {
+  display: block;
+  opacity: 1;
 }

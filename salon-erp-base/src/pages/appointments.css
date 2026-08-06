@@ -738,6 +738,83 @@
   cursor: pointer;
 }
 
+/* ── Rebooking ("Book Next Visit") ──────────────────────────────────────────
+   Shown instead of the phone search when the customer is already known. The visual weight is
+   deliberately on the NAME and their visit rhythm, not the phone number: the stylist knows who
+   this is, and what they need is enough context to judge the prefilled date at a glance.
+   ------------------------------------------------------------------------------------------ */
+.apt-rebook-card {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+}
+
+.apt-rebook-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.apt-rebook-name {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.apt-rebook-meta {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+}
+
+/* Their last few visits — the evidence behind the pre-selected service chips. */
+.apt-rebook-history {
+  margin-top: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.5rem 0.625rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+  border: 1px dashed var(--border-color);
+}
+
+.apt-rebook-history-row {
+  display: flex;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.apt-rebook-history-date {
+  flex: 0 0 4.5rem;
+  color: var(--text-tertiary);
+  font-weight: 600;
+}
+
+.apt-rebook-history-items {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Inline provenance on a field label ("· from their last visit"). Lowercase and light, so it
+   reads as an explanation rather than part of the uppercase label it follows. */
+.apt-field-note {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  opacity: 0.85;
+}
+
 .apt-services-total {
   font-size: 0.8125rem;
   color: var(--text-secondary);

@@ -1,6 +1,6 @@
 /**
  * Hivance Landing — Interactions
- * Language toggle (EN/Hinglish) + Mobile menu
+ * Language toggle (EN/Hinglish) + Mobile menu + Showcase Tab Switcher
  */
 
 let currentLang = 'en';
@@ -12,68 +12,82 @@ const dictionary = {
     'nav-login': 'Login',
     'nav-cta': 'Open App',
 
+    'hero-badge-1': '🟢 AI Beta Active',
+    'hero-badge-2': '⚡ WhatsApp Reminders',
+    'hero-badge-3': '🔗 Personal Booking Portal',
+
     'hero-label': 'Built for Indian salon owners',
     'hero-headline': 'Run your salon like a <span class="text-amber-600">business</span>, not a notebook.',
-    'hero-subhead': 'Walk-ins, billing, staff commissions, customer history — all managed from one app. Works offline. No training needed. Made for how Indian salons actually work.',
+    'hero-subhead': 'Personal booking link (booking.hivance.app), integrated WhatsApp reminders, staff commissions & AI Salon Assistant — all in one simple app.',
     'hero-cta': 'Get Started',
     'hero-cta-sub': 'Live demo on your salon. Setup done for you.',
 
     'hero-stat-1-label': "Today's Revenue",
-    'hero-stat-1-sub': '12 walk-ins · 3 appointments',
+    'hero-stat-1-sub': '12 walk-ins · 4 online bookings',
     'hero-stat-2-label': 'Active Staff',
     'hero-stat-3-label': 'Commissions Due',
-    'hero-stat-4-label': 'Last Walk-in',
-    'hero-stat-4-badge': '₹1,200',
+    'hero-stat-4-label': 'Last Booking via Portal',
+    'hero-stat-4-badge': '₹1,500',
 
-    'trust-1': '✓ Works offline on any phone',
-    'trust-2': '✓ AI-powered salon copilot',
-    'trust-3': '✓ Founding rate locked for life',
-    'trust-4': '✓ No training needed',
+    'trust-1': '✓ Personal Booking Page (booking.hivance.app)',
+    'trust-2': '✓ WhatsApp Reminders Integrated',
+    'trust-3': '✓ AI Salon Copilot (Beta Active)',
+    'trust-4': '✓ ₹800/mo Founding Salon Price',
 
-    'feat-title': 'Everything your salon needs. Nothing it doesn\'t.',
-    'feat-sub': 'Replace your diary, calculator, and ledger with one app that handles it all.',
+    'feat-title': 'Everything your salon needs. Connected & Smart.',
+    'feat-sub': 'Replace your diary, calculator, and manual registers with one app built for modern salons.',
 
-    'f1-title': 'Walk-in & Billing',
-    'f1-desc': 'Customer walks in → select services → assign staff → bill generated. 3 taps. Commission auto-calculated. Receipt ready to share.',
-    'f2-title': 'Staff & Commissions',
-    'f2-desc': 'Add unlimited staff. Set commission per service or fixed salary. Daily payouts calculated automatically. No more end-of-month headaches.',
-    'f3-title': 'Customer History',
-    'f3-desc': 'Every customer\'s visit history, preferences, and spending saved automatically. Know their favourite services before they walk in.',
-    'f4-title': 'Revenue Dashboard',
-    'f4-desc': 'See today\'s earnings, weekly trends, and monthly revenue at a glance. Know exactly how your salon is performing — no guesswork.',
-    'f5-title': 'WhatsApp Automation',
-    'f5-desc': 'Send appointment reminders, digital bills, and festive offers directly on WhatsApp. Automated marketing that speaks your customers\' language.',
-    'f6-title': 'AI Business Assistant',
-    'f6-desc': 'Ask questions about your business in plain language. Get insights on slow days, top services, and staff performance. Like having a business partner.',
+    'badge-live': 'LIVE',
+    'badge-beta': 'BETA ACTIVE',
 
-    'badge-soon': 'Coming Soon',
+    'f1-title': 'Personal Online Booking Page',
+    'f1-desc': 'Get your custom booking link at booking.hivance.app/your-salon. Clients book appointments 24/7, pick services & stylists — synced live to your salon schedule.',
 
-    'price-title': 'Pricing that makes sense for salons',
-    'price-sub': 'No per-staff charges. No hidden fees. Longer plans cost less.',
-    'plan-1-name': '1 Month',
-    'plan-1-billing': '₹2,499/month · billed once',
-    'plan-2-name': '3 Months',
-    'plan-2-billing': '₹1,666/month · billed once every 3 months',
-    'plan-2-save': '3 months for the price of 2',
-    'plan-3-name': '12 Months',
-    'plan-3-billing': '₹1,250/month · billed once every 12 months',
-    'plan-3-save': 'A full year for the price of 6 months',
-    'plan-popular': 'Best Value',
-    'plan-cta': 'See Plans',
+    'f2-title': 'Integrated WhatsApp Reminders',
+    'f2-desc': 'Automate booking confirmations & WhatsApp appointment reminders. Reduce no-shows and send digital bill receipts directly to client WhatsApp.',
+
+    'f3-title': 'AI Salon Assistant (Beta)',
+    'f3-desc': 'AI Beta phase is live! Ask questions about your business in plain language, analyze slow hours, and track top-performing stylists effortlessy.',
+
+    'f4-title': 'Walk-in & Fast Billing',
+    'f4-desc': 'Customer walks in → select services → assign staff → bill generated in 3 taps. Daily commissions auto-calculated on every service.',
+
+    'f5-title': 'Staff & Commission Tracker',
+    'f5-desc': 'Add unlimited staff. Set commission percentages per service or fixed salary. Track daily payouts automatically without monthly errors.',
+
+    'f6-title': 'Customer History & Intelligence',
+    'f6-desc': 'Every customer\'s visit history, preferences, and spending saved automatically. Know their favorite services before they step in.',
+
+    'showcase-title': 'See how Hivance works in action',
+    'showcase-sub': 'Switch tabs to explore the Client Booking Portal, WhatsApp Reminders, and AI Copilot.',
+    'tab-booking': '1. Personal Booking Page',
+    'tab-whatsapp': '2. WhatsApp Reminders',
+    'tab-ai': '3. AI Salon Copilot',
+
+    'price-title': 'Founding Salon Pricing',
+    'price-sub': 'Transparent, affordable pricing for growing salons. No per-staff charges. No setup fees.',
+    
+    'plan-founding-name': 'Founding Salon Plan',
+    'plan-founding-badge': 'Founding Price',
+    'plan-founding-price': '₹800',
+    'plan-founding-period': '/ month',
+    'plan-founding-billing': 'Special Founding Salon Price',
+    
+    'plan-cta': 'Get Started Now',
     'plan-includes-title': 'Every plan includes:',
-    'plan-inc-1': '✓ Unlimited staff',
-    'plan-inc-2': '✓ Unlimited services',
-    'plan-inc-3': '✓ Customer database',
-    'plan-inc-4': '✓ Revenue dashboard',
-    'plan-inc-5': '✓ Multi-branch support',
-    'plan-inc-6': '✓ Offline-first PWA',
-    'plan-gst': 'All prices exclusive of 18% GST. Includes 300 utility + 50 marketing WhatsApp messages/month. Founding rate locked for life.',
+    'plan-inc-1': '✓ Dedicated booking.hivance.app link',
+    'plan-inc-2': '✓ WhatsApp appointment reminders',
+    'plan-inc-3': '✓ AI Salon Assistant (Beta access)',
+    'plan-inc-4': '✓ Unlimited staff & services',
+    'plan-inc-5': '✓ Customer visit history & ledger',
+    'plan-inc-6': '✓ Revenue & commission dashboard',
+    'plan-gst': 'All prices exclusive of 18% GST. Includes monthly WhatsApp reminder credits. Founding Salon Price available for early signups.',
 
     'cta-title': 'Your salon deserves better than a paper diary.',
-    'cta-sub': 'Join salon owners across India who switched to Hivance. Book a live demo on your own salon — we set it up for you.',
+    'cta-sub': 'Join salon owners across India who switched to Hivance. Start with your personal booking page and automated WhatsApp reminders today.',
     'cta-btn': 'Get Started',
 
-    'ft-tagline': 'Salon management software that works the way Indian salons do. Simple billing, staff tracking, and customer management — all from your phone.',
+    'ft-tagline': 'The complete salon operating system — online booking, WhatsApp reminders, billing, staff commissions, and AI business assistant.',
     'ft-col-1': 'Product',
     'ft-col-2': 'Legal',
     'ft-col-3': 'Support',
@@ -86,68 +100,82 @@ const dictionary = {
     'nav-login': 'Login',
     'nav-cta': 'App Kholein',
 
+    'hero-badge-1': '🟢 AI Beta Active',
+    'hero-badge-2': '⚡ WhatsApp Reminders',
+    'hero-badge-3': '🔗 Personal Booking Portal',
+
     'hero-label': 'Indian salon owners ke liye banaya gaya',
     'hero-headline': 'Salon chalao <span class="text-amber-600">business</span> ki tarah, diary ki tarah nahi.',
-    'hero-subhead': 'Walk-ins, billing, staff commission, customer history — ek app se manage karo. Offline bhi chalta hai. Training ki zaroorat nahi. Jaise Indian salon kaam karta hai, waise bana hai.',
+    'hero-subhead': 'Personal booking link (booking.hivance.app), integrated WhatsApp reminders, staff commission aur AI Salon Assistant — sab ek simple app mein.',
     'hero-cta': 'Shuru Karein',
     'hero-cta-sub': 'Aapke salon par live demo. Setup hum kar denge.',
 
     'hero-stat-1-label': 'Aaj Ki Kamai',
-    'hero-stat-1-sub': '12 walk-ins · 3 appointments',
+    'hero-stat-1-sub': '12 walk-ins · 4 online bookings',
     'hero-stat-2-label': 'Active Staff',
     'hero-stat-3-label': 'Commission Baaki',
-    'hero-stat-4-label': 'Last Walk-in',
-    'hero-stat-4-badge': '₹1,200',
+    'hero-stat-4-label': 'Last Booking via Portal',
+    'hero-stat-4-badge': '₹1,500',
 
-    'trust-1': '✓ Kisi bhi phone par offline chalta hai',
-    'trust-2': '✓ AI-powered salon copilot',
-    'trust-3': '✓ Founding rate hamesha ke liye lock',
-    'trust-4': '✓ Training ki zaroorat nahi',
+    'trust-1': '✓ Personal Booking Page (booking.hivance.app)',
+    'trust-2': '✓ Integrated WhatsApp Reminders',
+    'trust-3': '✓ AI Salon Assistant (Beta Active)',
+    'trust-4': '✓ ₹800/mo Founding Salon Price',
 
-    'feat-title': 'Salon ko jo chahiye woh sab. Bakwas kuch nahi.',
-    'feat-sub': 'Diary, calculator, aur khata-bahi ki jagah ek app jo sab sambhal le.',
+    'feat-title': 'Salon ko jo chahiye woh sab. Smart aur Connected.',
+    'feat-sub': 'Diary, calculator, aur khata-bahi ki jagah ek modern app jo sab sambhal le.',
 
-    'f1-title': 'Walk-in & Billing',
-    'f1-desc': 'Customer aaya → services select karo → staff assign karo → bill ban gaya. 3 tap mein. Commission apne aap calculate. Receipt share karne ke liye ready.',
-    'f2-title': 'Staff & Commission',
-    'f2-desc': 'Unlimited staff add karo. Har service par commission ya fixed salary set karo. Daily payout automatic calculate. Month-end ka tension khatam.',
-    'f3-title': 'Customer History',
-    'f3-desc': 'Har customer ki visit history, pasand, aur spending automatic save. Woh aaye usse pehle uski favourite service pata.',
-    'f4-title': 'Revenue Dashboard',
-    'f4-desc': 'Aaj ki kamai, weekly trend, monthly revenue — ek nazar mein dekho. Pata chale salon kaise perform kar raha hai — andaaze se nahi.',
-    'f5-title': 'WhatsApp Automation',
-    'f5-desc': 'Appointment reminders, digital bills, aur festival offers seedha WhatsApp par bhejo. Automated marketing jo customers ki bhasha bole.',
-    'f6-title': 'AI Business Assistant',
-    'f6-desc': 'Apne business ke baare mein simple Hindi mein sawal poocho. Slow days, top services, staff performance ka insight lo. Ek business partner jaisa.',
+    'badge-live': 'LIVE',
+    'badge-beta': 'BETA ACTIVE',
 
-    'badge-soon': 'Jaldi Aa Raha Hai',
+    'f1-title': 'Personal Online Booking Page',
+    'f1-desc': 'Apna dedicated booking link paayein booking.hivance.app/your-salon par. Customers 24/7 online appointments book karein — app calendar mein automatic sync.',
 
-    'price-title': 'Salon ke budget mein fit hone wali pricing',
-    'price-sub': 'Koi per-staff charge nahi. Koi hidden fee nahi. Lamba plan sasta padega.',
-    'plan-1-name': '1 Mahina',
-    'plan-1-billing': '₹2,499/mahina · ek baar billing',
-    'plan-2-name': '3 Mahine',
-    'plan-2-billing': '₹1,666/mahina · ek baar har 3 mahine',
-    'plan-2-save': '3 mahine, 2 ki keemat mein',
-    'plan-3-name': '12 Mahine',
-    'plan-3-billing': '₹1,250/mahina · ek baar har 12 mahine',
-    'plan-3-save': 'Poora saal, 6 mahine ki keemat mein',
-    'plan-popular': 'Best Value',
-    'plan-cta': 'Plans Dekhein',
+    'f2-title': 'Integrated WhatsApp Reminders',
+    'f2-desc': 'Booking confirmation aur automated WhatsApp appointment reminders bhejo. Customer no-shows kam karo aur digital bill receipts seedha WhatsApp par bhejo.',
+
+    'f3-title': 'AI Salon Assistant (Beta)',
+    'f3-desc': 'AI Beta phase active hai! Apne business ke sawal Hindi/English mein poocho, slow hours detect karo, aur top staff performance instant dekho.',
+
+    'f4-title': 'Walk-in & Fast Billing',
+    'f4-desc': 'Customer aaya → services select karo → staff assign karo → bill 3 tap mein tayyar. Daily staff commission automatic calculate.',
+
+    'f5-title': 'Staff & Commission Tracker',
+    'f5-desc': 'Unlimited staff add karo. Service-wise commission set karo. Month-end calculation tension ke bina daily payout track karo.',
+
+    'f6-title': 'Customer History & Intelligence',
+    'f6-desc': 'Har customer ki visit history, pasand, aur spending automatic save. Customer ke aane se pehle uski favourite service pata karein.',
+
+    'showcase-title': 'Dekhein Hivance kaise kaam karta hai',
+    'showcase-sub': 'Tabs change karke Client Booking Portal, WhatsApp Reminders, aur AI Copilot preview karein.',
+    'tab-booking': '1. Personal Booking Page',
+    'tab-whatsapp': '2. WhatsApp Reminders',
+    'tab-ai': '3. AI Salon Copilot',
+
+    'price-title': 'Founding Salon Pricing',
+    'price-sub': 'Salons ke liye simple, affordable pricing. Koi hidden fee nahi.',
+
+    'plan-founding-name': 'Founding Salon Plan',
+    'plan-founding-badge': 'Founding Price',
+    'plan-founding-price': '₹800',
+    'plan-founding-period': '/ mahina',
+    'plan-founding-billing': 'Special Founding Salon Price',
+
+    'plan-cta': 'Abhi Shuru Karein',
     'plan-includes-title': 'Har plan mein milta hai:',
-    'plan-inc-1': '✓ Unlimited staff',
-    'plan-inc-2': '✓ Unlimited services',
-    'plan-inc-3': '✓ Customer database',
-    'plan-inc-4': '✓ Revenue dashboard',
-    'plan-inc-5': '✓ Multi-branch support',
-    'plan-inc-6': '✓ Offline-first PWA',
-    'plan-gst': 'Sab prices mein 18% GST alag se. Har mahine 300 utility + 50 marketing WhatsApp messages included. Founding rate hamesha ke liye lock.',
+    'plan-inc-1': '✓ Dedicated booking.hivance.app link',
+    'plan-inc-2': '✓ WhatsApp appointment reminders',
+    'plan-inc-3': '✓ AI Salon Assistant (Beta access)',
+    'plan-inc-4': '✓ Unlimited staff & services',
+    'plan-inc-5': '✓ Customer visit history & database',
+    'plan-inc-6': '✓ Revenue & commission dashboard',
+    'plan-gst': 'Sab prices mein 18% GST alag se. Monthly WhatsApp reminder credits included. Founding Salon price available for early signups.',
 
     'cta-title': 'Tumhara salon diary-pen se zyada deserve karta hai.',
-    'cta-sub': 'India bhar ke salon owners jo Hivance par aaye hain unke saath judo. Apne salon par live demo book karo — setup hum kar denge.',
+    'cta-sub': 'India bhar ke salon owners jo Hivance par aaye hain unke saath judo. Apne personal booking page aur WhatsApp reminders ke saath aaj hi shuru karein.',
     'cta-btn': 'Shuru Karein',
 
-    'ft-tagline': 'Salon management software jo Indian salons ke kaam karne ke tarike se kaam karta hai. Simple billing, staff tracking, aur customer management — phone se.',
+    'ft-tagline': 'Complete salon operating system — online booking, WhatsApp reminders, billing, staff commission, aur AI business assistant.',
     'ft-col-1': 'Product',
     'ft-col-2': 'Legal',
     'ft-col-3': 'Support',
@@ -158,6 +186,7 @@ const dictionary = {
 document.addEventListener('DOMContentLoaded', () => {
   initLanguageSwitcher();
   initMobileMenu();
+  initShowcaseTabs();
 });
 
 function initMobileMenu() {
@@ -203,33 +232,53 @@ function initLanguageSwitcher() {
   if (btnHi) btnHi.addEventListener('click', () => setLang('hinglish'));
   if (btnEnMob) btnEnMob.addEventListener('click', () => setLang('en'));
   if (btnHiMob) btnHiMob.addEventListener('click', () => setLang('hinglish'));
+
+  function updateToggleUI() {
+    [btnEn, btnEnMob].forEach(b => {
+      if (!b) return;
+      if (currentLang === 'en') b.classList.add('active');
+      else b.classList.remove('active');
+    });
+
+    [btnHi, btnHiMob].forEach(b => {
+      if (!b) return;
+      if (currentLang === 'hinglish') b.classList.add('active');
+      else b.classList.remove('active');
+    });
+  }
 }
 
 function applyTranslations() {
-  const data = dictionary[currentLang];
-  document.querySelectorAll('[data-translate]').forEach(el => {
+  const elements = document.querySelectorAll('[data-translate]');
+  const dict = dictionary[currentLang];
+  if (!dict) return;
+
+  elements.forEach(el => {
     const key = el.getAttribute('data-translate');
-    if (data[key]) el.innerHTML = data[key];
+    if (dict[key] !== undefined) {
+      el.innerHTML = dict[key];
+    }
   });
 }
 
-function updateToggleUI() {
-  const pairs = [
-    ['btn-lang-en', 'btn-lang-hi'],
-    ['btn-lang-en-mob', 'btn-lang-hi-mob']
-  ];
+function initShowcaseTabs() {
+  const tabs = document.querySelectorAll('.showcase-tab');
+  const contents = document.querySelectorAll('.tab-content');
 
-  pairs.forEach(([enId, hiId]) => {
-    const en = document.getElementById(enId);
-    const hi = document.getElementById(hiId);
-    if (!en || !hi) return;
+  if (!tabs.length || !contents.length) return;
 
-    if (currentLang === 'en') {
-      en.classList.add('active');
-      hi.classList.remove('active');
-    } else {
-      hi.classList.add('active');
-      en.classList.remove('active');
-    }
+  tabs.forEach(tab => {
+    tab.addEventListener('click', () => {
+      const targetId = tab.getAttribute('data-tab');
+
+      tabs.forEach(t => t.classList.remove('active'));
+      contents.forEach(c => c.classList.remove('active'));
+
+      tab.classList.add('active');
+      const targetContent = document.getElementById(`tab-${targetId}`);
+      if (targetContent) {
+        targetContent.classList.add('active');
+      }
+    });
   });
 }

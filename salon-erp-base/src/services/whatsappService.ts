@@ -324,3 +324,110 @@ export async function sendInvoiceUpdateNotification(invoiceId: string, actionTyp
     }
 }
 
+export interface BookingConfirmationArgs {
+    appointmentId: string;
+    branchId: string;
+    salonName: string | null;
+    customerName: string | null;
+    /** YYYY-MM-DD */
+    date: string;
+    /** HH:MM[:SS] */
+    startTime: string;
+    services: string[];
+    referenceCode: string | null;
+}
+
+/**
+ * Confirm a staff-created booking to the customer, immediately.
+ *
+ * ============================================================================
+ * WHY THIS EXISTS
+ * ============================================================================
+ * Only the public portal sent booking confirmations. A booking made by staff — a phone-in, or a
+ * rebooking at the chair — told the customer nothing at all. They had agreed a date out loud and
+ * then received silence, so the salon's own records and the customer's memory were the only two
+ * copies of the appointment.
+ *
+ * Sending it in the same breath as making the booking is what makes on-the-spot rebooking work.
+ * The customer agreed to this date seconds ago, so the message reads as a receipt for something
+ * they just did. The same message arriving days later reads as the salon booking them unprompted
+ * — which is the reason a delayed "recall reminder" is the wrong design and this is the right one.
+ *
+ * After this, the appointment is an ordinary booking: the existing reminder scheduler
+ * (claim_due_reminders, migration 012) owns the pre-visit nudge. Nothing else to maintain.
+ *
+ * ============================================================================
+ * WHY IT NEVER THROWS
+ * ============================================================================
+ * The appointment is already committed by the time this runs. A wallet balance of zero, a cold
+ * Render instance or a flaky counter connection must not make a booking that DID happen look
+ * like it failed — the stylist would rebook, and the customer would get two appointments.
+ * Failures are logged and swallowed.
+ */
+export async function sendBookingConfirmation(args: BookingConfirmationArgs): Promise<void> {
+    try {
+        // The customer-facing identity, same precedence the invoice path uses: the owner's
+        // public display name beats the internal branch label ("Main Branch" for most salons).
+        const { data: profile } = await supabase
+            .from('salon_profiles')
+            .select('display_name, public_phone, whatsapp_number')
+            .eq('branch_id', args.branchId)
+            .maybeSingle();
+
+        const salonName = fmt.nonEmpty(
+            profile?.display_name?.trim() || args.salonName,
+            'Your salon'
+        );
+        const salonPhone = fmt.contactNumber(profile?.public_phone || profile?.whatsapp_number);
+
+        /*
+         * hivance_booking_confirmed_v1 requires exactly 7 variables, in this order
+         * (WHATSAPP_MESSAGE_DESIGN.md §8 — same contract the portal sends):
+         *
+         *   {{1}} salon display name        {{5}} service summary
+         *   {{2}} customer first name       {{6}} reference code
+         *   {{3}} long date                 {{7}} salon public phone
+         *   {{4}} time
+         *
+         * The manage-link button is resolved by the bridge from the appointment row, so it is
+         * not a variable here. .toUpperCase() on the time so '4:00 pm' matches the approved
+         * sample '4:00 PM' — a mismatch against the registered template is rejected outright.
+         */
+        const templateVariables = [
+            salonName,
+            fmt.firstName(args.customerName),
+            fmt.longDate(args.date),
+            fmt.clockTime(args.startTime).toUpperCase(),
+            fmt.serviceSummary(args.services),
+            fmt.nonEmpty(args.referenceCode, 'Your booking'),
+            salonPhone,
+        ];
+
+        /*
+         * `appointmentId` and no `to`.
+         *
+         * The bridge reads the recipient AND the branch from the appointment row, and rejects an
+         * appointment belonging to another branch. Passing a phone number from here would make
+         * the destination something the client asserts rather than something the database
+         * verifies — the same reasoning that keeps branchId out of the portal's request body.
+         */
+        const res = await bridgePost('send', {
+            appointmentId: args.appointmentId,
+            text:
+                `Your appointment at ${salonName} is confirmed for ` +
+                `${fmt.longDate(args.date)} at ${fmt.clockTime(args.startTime)}.`,
+            messageType: 'booking_confirmation',
+            templateVariables,
+        });
+
+        if (!res.ok) {
+            // Read the body: the bridge explains itself (insufficient wallet, template mismatch,
+            // branch conflict), and losing that leaves only "it didn't arrive".
+            const detail = await res.text().catch(() => '');
+            console.error('[sendBookingConfirmation] bridge rejected the send', res.status, detail);
+        }
+    } catch (error) {
+        console.error('[sendBookingConfirmation] failed', error);
+    }
+}
+

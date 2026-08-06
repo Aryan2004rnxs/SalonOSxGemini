@@ -140,6 +140,109 @@ export async function fetchCustomerRetention(customerId: string): Promise<Custom
 }
 
 // ---------------------------------------------------------------------------
+// Recall context — what to prefill when rebooking at the chair
+// ---------------------------------------------------------------------------
+
+/**
+ * Where a suggested interval came from. Shown to the stylist verbatim-ish, because a prefilled
+ * date they can't judge is worse than no prefill: they'd either accept a wrong date or stop
+ * trusting the feature. "Usually every ~5 weeks" earns a glance; an unexplained date doesn't.
+ */
+export type IntervalBasis = 'CUSTOMER_MEDIAN' | 'SINGLE_GAP' | 'FIRST_VISIT' | 'NO_HISTORY';
+
+export interface RecallService {
+  id: string;
+  name: string;
+  default_price: number;
+  duration_minutes: number | null;
+}
+
+export interface RecallVisit {
+  date: string;
+  items: string[];
+}
+
+export interface RecallContext {
+  visitCount: number;
+  lastVisitDate: string | null;
+  /** Null when there's no measured gap yet — the caller picks its own default rather than being handed a fake one. */
+  suggestedDays: number | null;
+  intervalBasis: IntervalBasis;
+  suggestedServices: RecallService[];
+  recentVisits: RecallVisit[];
+}
+
+/** Used when the customer has no measurable rhythm yet. Four weeks is the most common salon cadence. */
+export const DEFAULT_RECALL_DAYS = 28;
+
+/**
+ * A customer's visit history plus a rebooking suggestion (migration 020).
+ *
+ * Goes through get_recall_context() rather than querying invoices, because invoices.SELECT
+ * limits STAFF to rows they created themselves — a client of six years who saw three stylists
+ * would look like a first-timer to the fourth. Not an error; a confidently wrong answer.
+ *
+ * The suggestion is deterministic: services from their last visit, interval from the median gap
+ * between their own visits. No model call, so it's instant and explainable — which matters more
+ * than cleverness when someone is waiting at the till.
+ *
+ * Returns null on failure. Callers must treat that as "no prefill", never as "no history":
+ * the booking sheet should still open, just empty.
+ */
+export async function fetchRecallContext(
+  customerId: string,
+  visitLimit = 6
+): Promise<RecallContext | null> {
+  const { data, error } = await supabase.rpc('get_recall_context', {
+    p_customer_id: customerId,
+    p_visit_limit: visitLimit,
+  });
+
+  if (error) {
+    console.warn('[fetchRecallContext] failed', error.message);
+    return null;
+  }
+
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row) return null;
+
+  // unit_price arrives as a Postgres NUMERIC, which supabase-js surfaces as a string. Coercing
+  // here keeps every consumer from having to remember that.
+  const services = ((row.out_suggested_services ?? []) as RecallService[]).map((s) => ({
+    ...s,
+    default_price: Number(s.default_price ?? 0),
+    duration_minutes: s.duration_minutes == null ? null : Number(s.duration_minutes),
+  }));
+
+  return {
+    visitCount: Number(row.out_visit_count ?? 0),
+    lastVisitDate: row.out_last_visit_date ?? null,
+    suggestedDays: row.out_suggested_days == null ? null : Number(row.out_suggested_days),
+    intervalBasis: (row.out_interval_basis ?? 'NO_HISTORY') as IntervalBasis,
+    suggestedServices: services,
+    recentVisits: (row.out_recent_visits ?? []) as RecallVisit[],
+  };
+}
+
+/**
+ * How to describe a suggested interval to a stylist, in their own terms.
+ *
+ * Weeks rather than days past a fortnight: "every 6 weeks" is how salons actually talk, and
+ * "every 43 days" implies a precision the median doesn't have.
+ */
+export function describeInterval(ctx: RecallContext): string {
+  if (ctx.intervalBasis === 'NO_HISTORY') return 'First time here';
+  if (ctx.intervalBasis === 'FIRST_VISIT') return 'First visit — no pattern yet';
+
+  const days = ctx.suggestedDays ?? DEFAULT_RECALL_DAYS;
+  const label = days >= 14 ? `~${Math.round(days / 7)} weeks` : `~${days} days`;
+
+  return ctx.intervalBasis === 'SINGLE_GAP'
+    ? `Last gap was ${label}`
+    : `Usually every ${label}`;
+}
+
+// ---------------------------------------------------------------------------
 // Apprentice billing cap — client half
 // ---------------------------------------------------------------------------
 
