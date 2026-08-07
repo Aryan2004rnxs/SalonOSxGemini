@@ -427,30 +427,7 @@ body {
   box-shadow: var(--shadow-sm);
 }
 
-/* Recall Options Grid */
-.recall-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 0.5rem;
-}
-.recall-btn {
-  padding: 0.625rem 0.75rem;
-  border-radius: var(--radius-md);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  text-align: center;
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-.recall-btn.active {
-  background: var(--accent-primary-light);
-  border-color: var(--accent-primary);
-  color: var(--accent-primary);
-}
-.recall-btn:hover:not(.active) {
-  background: var(--bg-secondary);
-}
+/* The recall mode grid (.recall-grid / .recall-btn) lived here until the picker stopped having
+   modes at all — see components/RecallDatePicker.css. Removed rather than left orphaned so nobody
+   styles against classes that no longer render. */
 

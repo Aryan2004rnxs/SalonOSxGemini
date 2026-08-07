@@ -105,6 +105,114 @@ export async function upsertWalkInCustomer(args: UpsertWalkInArgs): Promise<Upse
   return { customerId: row.out_customer_id, isNew: Boolean(row.out_is_new) };
 }
 
+// ---------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------
+
+export interface CustomerSearchResult {
+  id: string;
+  fullName: string | null;
+  /** Masked ('•••••3210') for STAFF/APPRENTICE, full for OWNER/MANAGER. Display only. */
+  phoneDisplay: string | null;
+  /** Always the last 4 — enough to tell two clients with the same first name apart. */
+  phoneLast4: string | null;
+  visitCount: number;
+  lastVisitDate: string | null;
+  tags: string[];
+}
+
+/**
+ * Find customers by name OR phone (migration 021).
+ *
+ * Replaces two divergent paths: OWNER/MANAGER ran a direct table query with
+ * `.like('phone_number', prefix%)` — phone prefix only, no name search at all — while everyone
+ * else called search_walkin_customer, whose name-matching branch could never be reached because
+ * the caller stripped non-digits first. The higher-privileged role had the worse search, and the
+ * name feature existed but was starved by its own caller.
+ *
+ * One RPC for every role now. The role decides only what is masked, never what is matched, so
+ * results and ranking cannot drift between roles again.
+ *
+ * The query is classified server-side: all-digits means phone (prefix ranked above substring, so
+ * "ends 3210" works too), anything else means name.
+ */
+export async function searchSalonCustomers(
+  query: string,
+  limit = 8
+): Promise<CustomerSearchResult[]> {
+  const { data, error } = await supabase.rpc('search_salon_customers', {
+    p_query: query,
+    p_limit: limit,
+  });
+
+  if (error) {
+    console.warn('[searchSalonCustomers] failed', error.message);
+    return [];
+  }
+
+  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+    id: r.out_customer_id as string,
+    fullName: (r.out_full_name as string | null) ?? null,
+    phoneDisplay: (r.out_phone_display as string | null) ?? null,
+    phoneLast4: (r.out_phone_last4 as string | null) ?? null,
+    visitCount: Number(r.out_visit_count ?? 0),
+    lastVisitDate: (r.out_last_visit_date as string | null) ?? null,
+    tags: (r.out_tags as string[] | null) ?? [],
+  }));
+}
+
+export interface CustomerDetail {
+  phoneNumber: string;
+  fullName: string | null;
+  gender: string | null;
+  birthDay: number | null;
+  birthMonth: number | null;
+  birthYear: number | null;
+  tags: string[];
+  recallDate: string | null;
+  visitCount: number;
+  lastVisitDate: string | null;
+}
+
+/**
+ * Everything the billing screen prefills for one selected customer (migration 021).
+ *
+ * This is where the FULL phone number comes from. The search list deliberately masks it for
+ * STAFF/APPRENTICE so browsing names can't harvest the salon's phone book; billing genuinely
+ * needs the real number — it keys the upsert and addresses the WhatsApp receipt — so it is
+ * released on a deliberate selection rather than in a list.
+ *
+ * One round trip replaces the previous two (retention + a separate identity read).
+ */
+export async function fetchCustomerDetail(customerId: string): Promise<CustomerDetail | null> {
+  const { data, error } = await supabase.rpc('get_walkin_customer_detail', {
+    p_customer_id: customerId,
+  });
+
+  if (error) {
+    console.warn('[fetchCustomerDetail] failed', error.message);
+    return null;
+  }
+
+  const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null;
+  if (!row?.out_phone_number) return null;
+
+  const num = (v: unknown) => (v == null ? null : Number(v));
+
+  return {
+    phoneNumber: row.out_phone_number as string,
+    fullName: (row.out_full_name as string | null) ?? null,
+    gender: (row.out_gender as string | null) ?? null,
+    birthDay: num(row.out_birth_day),
+    birthMonth: num(row.out_birth_month),
+    birthYear: num(row.out_birth_year),
+    tags: (row.out_tags as string[] | null) ?? [],
+    recallDate: (row.out_recall_date as string | null) ?? null,
+    visitCount: Number(row.out_visit_count ?? 0),
+    lastVisitDate: (row.out_last_visit_date as string | null) ?? null,
+  };
+}
+
 export interface CustomerRetention {
   tags: string[];
   recallDate: string | null;
@@ -174,6 +282,45 @@ export interface RecallContext {
 
 /** Used when the customer has no measurable rhythm yet. Four weeks is the most common salon cadence. */
 export const DEFAULT_RECALL_DAYS = 28;
+
+/**
+ * ============================================================================
+ * WHERE AI ATTACHES — read this before adding a model call
+ * ============================================================================
+ * Recall suggestions are deliberately split into a VALUE and its SOURCE, so a model can replace
+ * the value without any UI or storage change:
+ *
+ *   RecallSuggestion = { days, reason, source: 'HISTORY' | 'AI' }
+ *
+ * `fetchRecallContext()` already returns everything a model would need — `recentVisits` carries
+ * the services and dates of past visits, and `suggestedServices` carries what was billed last
+ * time. So a suggestion step needs no new query.
+ *
+ * The rules that must hold whatever the source:
+ *
+ * 1. DETERMINISTIC FIRST, ALWAYS. The arithmetic suggestion is instant and offline-safe. A model
+ *    call must be RACED against it, never awaited before showing something: a stylist standing at
+ *    the till with a client in the chair cannot wait on an inference. Show history's answer, and
+ *    swap in the model's if it arrives in time.
+ *
+ * 2. SERVER-SIDE ONLY. The existing in-page Gemini call (NewWalkInPage's voice parser) ships
+ *    VITE_GEMINI_API_KEY in the browser bundle, where anyone can read it out of devtools. A recall
+ *    suggestion must go through the orchestrator (aiService.ts), which carries the user's Supabase
+ *    JWT so RLS scopes what the model can see.
+ *
+ * 3. NEVER AUTO-APPLY. It populates a chip. The stylist taps it or ignores it. A date the salon
+ *    recorded but nobody agreed with the customer is worse than no date.
+ *
+ * 4. A REASON IS MANDATORY, not decorative. `reason` is rendered next to the chip. An
+ *    unexplainable suggestion gets either blind acceptance or blanket distrust; one short sentence
+ *    ("Colour roots need ~3 weeks") prevents both. This is why `reason` is a required field on the
+ *    type rather than optional.
+ *
+ * The case worth the model: interval arithmetic cannot know that a full colour today implies a
+ * cheaper ROOT TOUCH-UP in three weeks rather than the same service in six. That is a judgement
+ * about what was done, not a measurement of when — which is exactly the boundary between these
+ * two sources.
+ */
 
 /**
  * A customer's visit history plus a rebooking suggestion (migration 020).

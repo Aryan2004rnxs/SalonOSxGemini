@@ -600,6 +600,16 @@ function PastCard({ notif, onDismiss, onOpenAppointment }: {
   const appointmentId: string | undefined = notif.action_data?.appointment_id;
   const canOpenBooking = Boolean(appointmentId && onOpenAppointment);
 
+  /**
+   * The overdue "Booking needs an outcome" alert specifically — the one that used to get
+   * stuck forever, since nothing cleared it as a side effect of resolving the booking
+   * (that gap is now closed at the row level by migration 022). This still gets its own
+   * explicit, labeled way to clear it without acting yet: the corner X exists on every
+   * general notification, but it's small, icon-only, and easy to miss on the one card
+   * that's actually asking for a decision.
+   */
+  const isOverdueAlert = notif.action_data?.urgency === 'OVERDUE';
+
   /** Opening a notification marks it read. Seeing it IS the acknowledgement — requiring a
    *  separate tap on an X to clear something you've just read and acted on is pure friction,
    *  and it's why the Active list never emptied. */
@@ -659,11 +669,31 @@ function PastCard({ notif, onDismiss, onOpenAppointment }: {
 
       {/* An explicit affordance as well as the clickable header: on a card whose body is two
           lines of prose, "the whole row is tappable" is not discoverable on a phone. */}
-      {!isApproval && canOpenBooking && (
-        <button className="nc-view-diff-btn" onClick={handleOpenBooking} style={{ marginTop: '0.5rem' }}>
-          View booking
-          <ChevronRight size={13} />
-        </button>
+      {!isApproval && (canOpenBooking || isOverdueAlert) && (
+        <div className="nc-card-foot" style={{ marginTop: '0.5rem' }}>
+          {canOpenBooking && (
+            <button className="nc-view-diff-btn" onClick={handleOpenBooking}>
+              View booking
+              <ChevronRight size={13} />
+            </button>
+          )}
+          {/* Overdue alerts auto-clear once the booking is given an outcome (arrived,
+              no-show, cancelled, completed) — see migration 022. This is for the case where
+              staff already know the answer without opening the sheet (e.g. they saw the
+              customer walk out) and just want the alert gone without a trip through the
+              booking sheet. */}
+          {isOverdueAlert && onDismiss && (
+            <button
+              className="nc-btn"
+              onClick={handleDismiss}
+              disabled={dismissing}
+              style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)', borderColor: 'var(--border-color)' }}
+            >
+              {dismissing ? <Loader2 size={13} className="auth-spinner" /> : null}
+              Ignore
+            </button>
+          )}
+        </div>
       )}
 
       {/* Expanded resolved request details */}

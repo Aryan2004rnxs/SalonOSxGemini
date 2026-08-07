@@ -1,0 +1,196 @@
+/*
+  Recall date picker.
+
+  Every chip is the same control producing the same kind of value — a date. There is no "mode",
+  so there is no state the UI can be in where nothing looks selected (the old grid's worst
+  failure). Selection is therefore always visible and always unambiguous.
+
+  Brass (--accent-secondary) is used as a LINE, never a fill, except on the one active chip where
+  a solid tint is what makes "chosen" unmistakable at a glance across a counter.
+*/
+
+.rdp {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.rdp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.rdp-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rdp-label svg {
+  color: var(--accent-secondary);
+}
+
+/* Only rendered when a date is set, so it reads as an action on existing state rather than as a
+   third option competing with the chips. */
+.rdp-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0.2rem 0.45rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.rdp-clear:hover {
+  background: rgba(239, 68, 68, 0.1);
+  color: #ef4444;
+}
+
+/* ── Chips ──────────────────────────────────────────────────────────────────
+   Wrapping flex rather than a fixed grid: chips carry a date label now, so their widths differ
+   and a rigid 2-column grid would leave one of them truncated on a narrow phone.
+   -------------------------------------------------------------------------- */
+
+.rdp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.rdp-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+  /* Keeps the icon in the suggested/calendar chips optically aligned with the text baseline. */
+  line-height: 1.2;
+}
+
+.rdp-chip svg {
+  align-self: center;
+  flex-shrink: 0;
+}
+
+.rdp-chip:hover:not(.active) {
+  border-color: var(--text-tertiary);
+  background: var(--bg-tertiary);
+}
+
+.rdp-chip.active {
+  border-color: var(--accent-secondary);
+  background: var(--accent-secondary-light);
+  color: var(--accent-secondary);
+}
+
+/* The interval leads — it's what the stylist is choosing. */
+.rdp-chip-interval {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* The resulting day, quieter but present: "45 days" is a number nobody can picture, and this is
+   the thing that actually gets agreed out loud with the client. */
+.rdp-chip-date {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  opacity: 0.7;
+  white-space: nowrap;
+}
+
+/* Dashed until chosen, so it reads as "there's more here" beside the solid presets. */
+.rdp-chip-calendar {
+  border-style: dashed;
+  overflow: hidden;
+}
+
+.rdp-chip-calendar.active {
+  border-style: solid;
+}
+
+.rdp-chip-calendar input[type='date'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* The suggested chip — arithmetic today, possibly a model tomorrow. Marked so the stylist knows
+   it is a recommendation rather than a standing option, and placed first because it is the one
+   most likely to be right. */
+.rdp-chip-suggested {
+  border-color: var(--accent-secondary);
+  border-style: solid;
+}
+
+.rdp-chip-suggested svg {
+  color: var(--accent-secondary);
+}
+
+/* ── Explanation & confirmation ─────────────────────────────────────────────── */
+
+/* Why the suggestion says what it says. A recommendation a stylist can't interrogate gets either
+   accepted blindly or distrusted entirely; one sentence prevents both. */
+.rdp-reason {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: 0.6875rem;
+  color: var(--text-tertiary);
+}
+
+.rdp-reason svg {
+  color: var(--accent-secondary);
+  flex-shrink: 0;
+}
+
+.rdp-confirm {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent-secondary-light);
+  border: 1px solid rgba(155, 133, 102, 0.2);
+  color: var(--accent-secondary);
+  font-size: 0.75rem;
+}
+
+/* A stored recall whose date has passed means the recall never happened. Loud enough to act on,
+   which the old cosmetic "Invalidated (Past)" badge was not — it styled the problem and then
+   silently rewrote the stale date back to the database at checkout. */
+.rdp-confirm.past {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.25);
+  color: #ef4444;
+}
+
+.rdp-confirm svg {
+  flex-shrink: 0;
+}

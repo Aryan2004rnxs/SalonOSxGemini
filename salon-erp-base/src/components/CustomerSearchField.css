@@ -1,0 +1,252 @@
+/*
+  Customer search — billing screen.
+
+  Two states, deliberately different shapes so the screen never looks ambiguous about whether a
+  customer has been chosen:
+
+    searching → an input with a results list
+    chosen    → an identity card, and the input is gone
+
+  Sizing note: inputs are 16px. Anything smaller makes iOS Safari zoom the whole page on focus,
+  which on a phone at the till reads as the app glitching.
+*/
+
+.csf-wrap {
+  position: relative;
+}
+
+/* ── Input ──────────────────────────────────────────────────────────────────── */
+
+.csf-input-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0 0.875rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  border: 1.5px solid var(--border-color);
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+
+.csf-input-row:focus-within {
+  border-color: var(--accent-secondary);
+  box-shadow: 0 0 0 3px var(--accent-secondary-light);
+}
+
+.csf-input-icon {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.csf-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 1rem;
+  font-weight: 500;
+  padding: 0.875rem 0;
+  font-family: inherit;
+}
+
+.csf-input::placeholder {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
+.csf-input-trailing {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.csf-clear,
+.csf-icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.csf-clear:hover,
+.csf-icon-btn:hover {
+  background: var(--border-color);
+  color: var(--text-primary);
+}
+
+.csf-hint {
+  margin: 0.5rem 0 0;
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+}
+
+/* ── Results ────────────────────────────────────────────────────────────────
+   Absolutely positioned so opening the list cannot push the service menu down the page —
+   the old inline dropdown reflowed everything below it on every keystroke.
+   -------------------------------------------------------------------------- */
+
+.csf-results {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  padding: 0.375rem;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-lg);
+  max-height: 17rem;
+  overflow-y: auto;
+}
+
+.csf-result {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.625rem 0.75rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s;
+}
+
+.csf-result:hover,
+.csf-result:focus-visible {
+  background: var(--bg-tertiary);
+  outline: none;
+}
+
+.csf-result-avatar,
+.csf-selected-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background: var(--accent-primary-light);
+  color: var(--accent-primary);
+}
+
+.csf-result-body {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The name carries the weight — it's the identity. The number is the lookup key, not the answer. */
+.csf-result-name {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csf-result-meta,
+.csf-selected-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+  margin-top: 0.0625rem;
+}
+
+.csf-dot {
+  opacity: 0.5;
+}
+
+/* Tabular figures so a column of masked numbers lines up instead of shimmering. */
+.csf-result-phone {
+  flex-shrink: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+/* ── Chosen ─────────────────────────────────────────────────────────────────── */
+
+.csf-selected {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.875rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  /* A brass line, never a brass mass — per the design ideology. */
+  border: 1px solid var(--accent-secondary);
+}
+
+.csf-selected-avatar {
+  background: var(--accent-secondary-light);
+  color: var(--accent-secondary);
+}
+
+.csf-selected-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.csf-selected-name {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csf-selected-meta {
+  font-variant-numeric: tabular-nums;
+}
+
+.csf-selected-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+}
+
+.csf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.csf-chip-recall {
+  background: var(--accent-secondary-light);
+  border-color: rgba(155, 133, 102, 0.25);
+  color: var(--accent-secondary);
+}
+
+.csf-selected-actions {
+  display: flex;
+  gap: 0.375rem;
+  flex-shrink: 0;
+}

@@ -1,22 +1,29 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Search, CheckCircle2, User, Plus, X, IndianRupee, Loader2, Gift, CreditCard, Wallet, Banknote, Scissors, Calendar, Tag, FileText, History, Mic, MicOff, Trash2, Split } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, User, Plus, X, IndianRupee, Loader2, Gift, CreditCard, Wallet, Banknote, Scissors, Calendar, Tag, FileText, History, Mic, MicOff, Trash2, Split } from 'lucide-react';
 import { GoogleGenAI, Type } from '@google/genai';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { bridgePost } from '../services/whatsappService';
 import {
   upsertWalkInCustomer,
-  fetchCustomerRetention,
+  searchSalonCustomers,
+  fetchCustomerDetail,
+  fetchRecallContext,
+  describeInterval,
   readApprenticeBillCount,
   bumpApprenticeBillCount,
   APPRENTICE_DAILY_INVOICE_LIMIT,
+  type CustomerSearchResult,
 } from '../services/customerService';
-import { todayPlus, todayString } from '../lib/dates';
+import { STAFF_BOOKING_HORIZON_DAYS } from '../services/bookingService';
+import RecallDatePicker, { type RecallSuggestion } from '../components/RecallDatePicker';
+import { todayString } from '../lib/dates';
 import * as fmt from '../lib/messageFormat';
 import { fetchBranchPublicPhone } from '../services/bookingService';
 import CreateBookingSheet from '../components/CreateBookingSheet';
+import CustomerSearchField from '../components/CustomerSearchField';
 import './dashboard.css';
 import './auth/auth.css';
 import '../components/InvoiceEditModal.css';
@@ -129,8 +136,31 @@ export default function NewWalkInPage() {
   const [name, setName] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [existingCustomer, setExistingCustomer] = useState<Customer | null>(null);
-  const [searchResults, setSearchResults] = useState<Customer[]>([]);
+
+  /**
+   * What the stylist typed — a name OR a number.
+   *
+   * Separate from `phone` on purpose. `phone` is the digits-only identity that keys the customer
+   * upsert and addresses the WhatsApp receipt; this is free text. Conflating the two is what made
+   * name search impossible: the field stripped non-digits, so the RPC's name branch was
+   * unreachable no matter what was typed.
+   */
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<CustomerSearchResult[]>([]);
   const noMatchPrefixRef = useRef<string | null>(null);
+
+  /** Visit count for the selected customer, for the "3rd visit" line on the identity card. */
+  const [selectedVisitCount, setSelectedVisitCount] = useState<number | null>(null);
+
+  /**
+   * Whether to show the details block (name / birthday / gender / recall / notes).
+   *
+   * True once a customer is chosen, or once a NEW customer's number is complete enough to create
+   * one. The old condition also required `!searchResults.length`, which hid this block precisely
+   * when a returning customer's number was typed — the dropdown being open meant the recall entry
+   * point disappeared for every repeat client.
+   */
+  const detailsReady = Boolean(existingCustomer) || phone.replace(/\D/g, '').length >= 10;
 
   // Gender State — preset based on salon type
   const salonType = workspace?.salonType ?? 'UNISEX';
@@ -149,8 +179,19 @@ export default function NewWalkInPage() {
   const [customTag, setCustomTag] = useState('');
   const [noteText, setNoteText] = useState('');
   const [noteCategory, setNoteCategory] = useState<NoteCategory>('GENERAL');
-  const [callbackType, setCallbackType] = useState<'NONE' | '15_DAYS' | '45_DAYS' | 'CUSTOM_DAYS' | 'CUSTOM_DATE'>('NONE');
-  const [customDays, setCustomDays] = useState<number>(30);
+  /**
+   * The recommended recall interval for the selected customer, or null.
+   *
+   * `callbackType` / `customDays` used to live here — a mode enum and a stepper for expressing one
+   * date four different ways. Both are gone: RecallDatePicker holds a single nullable date, which
+   * is what removed the "nothing looks selected" and one-way-door bugs at the root rather than
+   * patching them.
+   *
+   * Today the number is arithmetic — the median gap between this customer's own visits
+   * (get_recall_context, migration 020). The shape is deliberately source-agnostic so an AI step
+   * can populate it later with `source: 'AI'` and its own reason, without touching the picker.
+   */
+  const [recallSuggestion, setRecallSuggestion] = useState<RecallSuggestion | null>(null);
 
   /**
    * Retention (recall + tags) is not an apprentice's call — they bill, they don't own client
@@ -158,15 +199,6 @@ export default function NewWalkInPage() {
    * controls so they aren't offered a decision that won't be saved.
    */
   const canSetRecall = workspace?.role !== 'APPRENTICE';
-
-  /**
-   * Which customer-search path this role takes.
-   *
-   * OWNER/MANAGER query the customers table directly (they hold the SELECT policy); everyone
-   * else goes through search_walkin_customer, which returns no recall/tags. selectCustomer()
-   * needs to know which, since the RPC path has to recover those fields separately.
-   */
-  const isAdminRole = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
 
   /**
    * Apprentice daily bill cap — the client half.
@@ -218,18 +250,37 @@ export default function NewWalkInPage() {
   const [showRetentionModal, setShowRetentionModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
 
-  const calculateCallbackDate = (type: 'NONE' | '15_DAYS' | '45_DAYS' | 'CUSTOM_DAYS' | 'CUSTOM_DATE', daysVal?: number) => {
-    if (type === 'NONE') return '';
-    if (type === '15_DAYS') return todayPlus(15);
-    if (type === '45_DAYS') return todayPlus(45);
-    if (type === 'CUSTOM_DAYS') return todayPlus(daysVal || 0);
-    return nextCallbackDate; // for CUSTOM_DATE, keep current value
-  };
+  /**
+   * Load the recall suggestion for a customer.
+   *
+   * Never applied automatically — it populates a chip the stylist may tap. Auto-filling a date
+   * would make the salon's records reflect an interval nobody agreed with the client, which is
+   * exactly the failure mode of a system that "helpfully" books people.
+   *
+   * ── WHERE AI PLUGS IN ──────────────────────────────────────────────────────────────────────
+   * This is the seam. `fetchRecallContext` returns the customer's raw visit history alongside its
+   * arithmetic suggestion, so a server-side model call can be raced against it here: keep this
+   * result as the instant default, and if the model answers within a second, replace the
+   * suggestion with `{ source: 'AI', reason: <its one-liner> }`. The UI already renders that
+   * shape. What must not change is the ordering — the deterministic value lands first so the
+   * stylist is never waiting on a model with a client in the chair.
+   */
+  const loadRecallSuggestion = async (customerId: string) => {
+    const ctx = await fetchRecallContext(customerId);
+    if (!isMountedRef.current) return;
 
-  const handleCallbackTypeChange = (type: 'NONE' | '15_DAYS' | '45_DAYS' | 'CUSTOM_DAYS' | 'CUSTOM_DATE', daysVal?: number) => {
-    setCallbackType(type);
-    const date = calculateCallbackDate(type, daysVal);
-    setNextCallbackDate(date);
+    // No measured rhythm yet means no suggestion. A fabricated "30 days" presented as a
+    // recommendation is worse than an empty slot: it looks like knowledge and isn't.
+    if (!ctx || ctx.suggestedDays == null) {
+      setRecallSuggestion(null);
+      return;
+    }
+
+    setRecallSuggestion({
+      days: Math.min(ctx.suggestedDays, STAFF_BOOKING_HORIZON_DAYS),
+      reason: describeInterval(ctx),
+      source: 'HISTORY',
+    });
   };
 
   // Notes History
@@ -400,12 +451,10 @@ export default function NewWalkInPage() {
             if (cust.birth_year) setBirthYear(cust.birth_year.toString());
             if (cust.next_callback_date) {
               setNextCallbackDate(cust.next_callback_date);
-              setCallbackType('CUSTOM_DATE');
-              // Without this, choosing "No Recall" on a resumed draft would compute
+              // Without this, clearing the recall on a resumed draft would compute
               // clearRecall=false and the RPC would keep the stored date — a silent no-op.
               setHadStoredRecall(true);
             } else {
-              setCallbackType('NONE');
               setHadStoredRecall(false);
             }
             if (cust.tags) setSelectedTags(cust.tags);
@@ -442,110 +491,87 @@ export default function NewWalkInPage() {
     loadDraft();
   }, [draftId, workspace?.orgId]);
 
-  // Customer search logic
+  /**
+   * Customer search — one RPC, name or number, every role.
+   *
+   * This replaces two divergent paths. OWNER/MANAGER used a direct table query with
+   * `.like('phone_number', prefix%)`: phone PREFIX only, no name search, so searching "3210" for
+   * a number ending 3210 found nothing. Everyone else called search_walkin_customer, whose
+   * name-matching branch could never be reached because the caller stripped every non-digit
+   * before calling it. The name feature was built and starved, and the higher-privileged role had
+   * the worse search.
+   *
+   * search_salon_customers() (migration 021) classifies the query server-side and returns visit
+   * context, with the phone masked for STAFF/APPRENTICE.
+   */
   useEffect(() => {
+    const q = searchQuery.trim();
+
+    // Nothing to search for. The results were already cleared by whichever handler changed the
+    // query or picked a customer — doing it here too would be a setState in an effect body, which
+    // costs an extra render pass on every keystroke.
+    if (existingCustomer || q.length < 2) return;
+
+    // The "no match" short-circuit only holds for numbers, where a longer string can only ever
+    // narrow the result. Names don't work that way — "pr" matching nothing says nothing about
+    // "pri", since a substring search over a different column isn't monotonic like a prefix is.
+    const digitsOnly = /^\d+$/.test(q);
+    if (digitsOnly && noMatchPrefixRef.current && q.startsWith(noMatchPrefixRef.current)) return;
+
     let isMounted = true;
-    const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
+    const timeoutId = setTimeout(async () => {
+      const results = await searchSalonCustomers(q);
+      if (!isMounted) return;
+      setSearchResults(results);
+      noMatchPrefixRef.current = results.length === 0 && digitsOnly ? q : null;
+      setIsSearching(false);
+    }, 220);
 
-    const searchCustomer = async () => {
-      if (cleanPhone.length < 3 || existingCustomer) {
-        if (isMounted) { setSearchResults([]); setIsSearching(false); }
-        return;
-      }
-
-      if (noMatchPrefixRef.current && cleanPhone.startsWith(noMatchPrefixRef.current)) {
-        if (isMounted) { setSearchResults([]); setIsSearching(false); }
-        return;
-      }
-      if (noMatchPrefixRef.current && !cleanPhone.startsWith(noMatchPrefixRef.current)) {
-        noMatchPrefixRef.current = null;
-      }
-
-      if (isMounted) setIsSearching(true);
-
-      try {
-        let results: Customer[] = [];
-
-        if (isAdminRole) {
-          const { data, error: tableErr } = await supabase
-            .from('customers')
-            .select('id, phone_number, full_name, gender, birth_day, birth_month, birth_year, next_callback_date, tags')
-            .eq('org_id', workspace?.orgId)
-            .like('phone_number', `${cleanPhone}%`)
-            .limit(5);
-
-          if (tableErr) throw tableErr;
-          results = (data as unknown as Customer[]) ?? [];
-        } else {
-          // If staff search, search_walkin_customer RPC is called.
-          // Since the RPC does not return tags & next_callback_date, when we select the customer we will query them directly.
-          const { data, error: rpcErr } = await supabase.rpc('search_walkin_customer', {
-            p_search_term: cleanPhone,
-          });
-
-          if (rpcErr) throw rpcErr;
-          results = ((data ?? []) as unknown as {
-            customer_id: string;
-            phone_number: string;
-            full_name: string | null;
-            birth_day: number | null;
-            birth_month: number | null;
-          }[]).map((r) => ({
-            id: r.customer_id,
-            phone_number: r.phone_number,
-            full_name: r.full_name,
-            gender: null,
-            birth_day: r.birth_day,
-            birth_month: r.birth_month,
-            birth_year: null,
-            next_callback_date: null,
-            tags: [],
-          }));
-        }
-
-        if (!isMounted) return;
-
-        if (results.length > 0) {
-          setSearchResults(results);
-          noMatchPrefixRef.current = null;
-        } else {
-          setSearchResults([]);
-          noMatchPrefixRef.current = cleanPhone;
-        }
-      } catch (err) {
-        console.error('Customer search failed:', err);
-        if (isMounted) setSearchResults([]);
-      } finally {
-        if (isMounted) setIsSearching(false);
-      }
-    };
-
-    const timeoutId = setTimeout(searchCustomer, 200);
     return () => {
       isMounted = false;
       clearTimeout(timeoutId);
     };
-    // isAdminRole is derived from workspace.role, so it adds no new trigger — it's listed
-    // because the effect reads it now that it's hoisted to component scope.
-  }, [phone, workspace?.orgId, workspace?.role, isAdminRole, existingCustomer]);
+  }, [searchQuery, existingCustomer]);
 
-  const handlePhoneChange = (val: string) => {
-    const cleanPhone = val.replace(/\D/g, '').slice(0, 10);
-    setPhone(cleanPhone);
-    if (existingCustomer && cleanPhone !== existingCustomer.phone_number) {
+  /**
+   * Typing in the search box.
+   *
+   * No longer strips non-digits: that single `replace(/\D/g, '')` is what made name search
+   * unreachable. `phone` is still maintained as the digits-only identity used for billing and the
+   * receipt, but it is derived here rather than being the field itself.
+   */
+  const handleSearchQueryChange = (val: string) => {
+    setSearchQuery(val);
+
+    const digits = val.replace(/\D/g, '').slice(0, 10);
+    // Only mirror into `phone` when the input really is a number. Typing a name must not leave a
+    // stray fragment of digits in the field that keys the upsert.
+    setPhone(/^[\d\s\-+()]*$/.test(val) ? digits : '');
+
+    // Spinner and stale-result state are owned here rather than in the search effect: this is the
+    // moment the query actually changed, so React batches these with setSearchQuery above instead
+    // of paying a second render pass per keystroke.
+    const q = val.trim();
+    const searchable = q.length >= 2
+      && !(/^\d+$/.test(q) && noMatchPrefixRef.current && q.startsWith(noMatchPrefixRef.current));
+    setIsSearching(searchable);
+    if (!searchable) setSearchResults([]);
+
+    if (existingCustomer) {
+      // Editing the box after a selection means they're looking for somebody else.
       setExistingCustomer(null);
       setNextCallbackDate('');
-      setCallbackType('NONE');
+      setRecallSuggestion(null);
       setSelectedTags([]);
       setNoteText('');
       setPastNotes([]);
       setShowHistoryModal(false);
       setShowRetentionModal(false);
-      // Typing a different number means this is a different person. Both flags must reset, or
-      // the previous customer's "I edited this" / "they had a recall" would carry over and be
-      // applied to whoever is typed next.
+      // Both flags must reset, or the previous customer's "I edited this" / "they had a recall"
+      // would carry over and be applied to whoever is typed next.
       setRetentionTouched(false);
       setHadStoredRecall(false);
+      setSelectedVisitCount(null);
     }
   };
 
@@ -669,7 +695,9 @@ export default function NewWalkInPage() {
       if (data) {
 
         if (data.customer_phone) {
-          handlePhoneChange(data.customer_phone);
+          // The model returns a bare 10-digit string, so it goes through the same handler as
+          // typing — which mirrors it into `phone` and kicks off the customer search.
+          handleSearchQueryChange(data.customer_phone);
         }
         if (data.customer_name) {
           setName(data.customer_name);
@@ -793,13 +821,6 @@ export default function NewWalkInPage() {
     }
   };
 
-  // Helper to check if a callback date is in the past
-  const isCallbackInvalidated = (dateStr: string) => {
-    if (!dateStr) return false;
-    const todayStr = todayString();
-    return dateStr < todayStr;
-  };
-
   // Fetch past notes for a customer on demand
   const fetchPastNotes = async (customerId: string) => {
     if (!customerId) return;
@@ -824,57 +845,93 @@ export default function NewWalkInPage() {
     }
   };
 
-  const selectCustomer = async (customer: Customer) => {
-    setPhone(customer.phone_number);
-    setExistingCustomer(customer);
-    setName(customer.full_name || '');
-    if (customer.gender && customer.gender !== 'UNKNOWN') setGender(customer.gender);
-    if (customer.birth_day) setBirthDay(customer.birth_day.toString());
-    if (customer.birth_month) setBirthMonth(customer.birth_month.toString());
-    if (customer.birth_year) setBirthYear(customer.birth_year.toString());
-
-    // Set callback date & tags if they exist (Managers/Owners get them directly from table query)
-    if (customer.next_callback_date) {
-      setNextCallbackDate(customer.next_callback_date);
-      setCallbackType('CUSTOM_DATE');
-      setHadStoredRecall(true);
-    } else {
-      setNextCallbackDate('');
-      setCallbackType('NONE');
-      setHadStoredRecall(false);
-    }
-    if (customer.tags) setSelectedTags(customer.tags);
-    else setSelectedTags([]);
-    setRetentionTouched(false);
-
-    // Recover recall/tags for roles whose search path can't return them.
-    //
-    // The previous guard was `!customer.tags || customer.next_callback_date === undefined`,
-    // which could NEVER be true: the staff RPC mapping sets `tags: []` (truthy) and
-    // `next_callback_date: null` (not undefined). So this never ran for staff, their
-    // recall/tags never loaded — and the blank state was written back at checkout, erasing
-    // both. It also used a direct SELECT on customers, which staff aren't granted anyway, so
-    // fixing only the condition would have swapped a silent skip for a silent 42501.
-    //
-    // Both halves are fixed: keyed on the search path taken, and reading through
-    // get_walkin_customer_retention() (migration 018), which staff can actually call.
-    if (customer.id && !isAdminRole) {
-      const retention = await fetchCustomerRetention(customer.id);
-      if (retention) {
-        setSelectedTags(retention.tags);
-        if (retention.recallDate) {
-          setNextCallbackDate(retention.recallDate);
-          setCallbackType('CUSTOM_DATE');
-          setHadStoredRecall(true);
-        }
-      }
-    }
-
+  /**
+   * Commit to one customer from the search results.
+   *
+   * Everything the form needs comes from get_walkin_customer_detail() (migration 021) in a single
+   * round trip — including the FULL phone number, which the search list deliberately masks for
+   * STAFF/APPRENTICE. That split is the point: browsing names can't harvest the phone book, but
+   * billing gets the real number the moment a stylist commits to a person.
+   *
+   * The previous version tried to recover recall/tags with a direct SELECT on `customers`, which
+   * staff hold no grant for — so it silently failed and the blank state was then written back at
+   * checkout, erasing their recall and tags on every repeat visit.
+   */
+  const selectCustomer = async (match: CustomerSearchResult) => {
+    setSearchResults([]);
+    // An in-flight debounce may still resolve after this; clearing the flag here stops the
+    // spinner spinning behind the identity card that has already replaced the input.
+    setIsSearching(false);
+    setSearchQuery(match.fullName || match.phoneDisplay || '');
+    setSelectedVisitCount(match.visitCount);
     setNoteText('');
     setNoteCategory('GENERAL');
     setPastNotes([]);
     setShowHistoryModal(false);
+    setRetentionTouched(false);
+
+    const detail = await fetchCustomerDetail(match.id);
+
+    if (!detail) {
+      // Couldn't read the full record — most likely migration 021 isn't applied. Say so rather
+      // than silently proceeding with a masked phone that would fail validation at checkout.
+      setError('Could not load this customer. Please enter their number manually.');
+      return;
+    }
+
+    setPhone(detail.phoneNumber);
+    setSearchQuery(detail.fullName || detail.phoneNumber);
+    setExistingCustomer({
+      id: match.id,
+      phone_number: detail.phoneNumber,
+      full_name: detail.fullName,
+      gender: detail.gender,
+      birth_day: detail.birthDay,
+      birth_month: detail.birthMonth,
+      birth_year: detail.birthYear,
+      next_callback_date: detail.recallDate,
+      tags: detail.tags,
+    });
+
+    setName(detail.fullName || '');
+    if (detail.gender && detail.gender !== 'UNKNOWN') setGender(detail.gender);
+    setBirthDay(detail.birthDay != null ? String(detail.birthDay) : '');
+    setBirthMonth(detail.birthMonth != null ? String(detail.birthMonth) : '');
+    setBirthYear(detail.birthYear != null ? String(detail.birthYear) : '');
+
+    setSelectedTags(detail.tags);
+    if (detail.recallDate) {
+      setNextCallbackDate(detail.recallDate);
+      setHadStoredRecall(true);
+    } else {
+      setNextCallbackDate('');
+      setHadStoredRecall(false);
+    }
+
+    // Fire-and-forget: the form is already usable, and the suggestion only decorates one chip.
+    // Awaiting it would hold the whole selection behind a history query.
+    loadRecallSuggestion(match.id);
+  };
+
+  /** Clear the selection and go back to an empty search box. */
+  const clearSelectedCustomer = () => {
+    setExistingCustomer(null);
+    setSearchQuery('');
     setSearchResults([]);
+    setIsSearching(false);
+    setPhone('');
+    setName('');
+    setGender(defaultGender);
+    setBirthDay(''); setBirthMonth(''); setBirthYear('');
+    setSelectedTags([]);
+    setNextCallbackDate('');
+    setRecallSuggestion(null);
+    setHadStoredRecall(false);
+    setRetentionTouched(false);
+    setSelectedVisitCount(null);
+    setNoteText('');
+    setPastNotes([]);
+    noMatchPrefixRef.current = null;
   };
 
   const handleToggleTag = (tag: string) => {
@@ -1624,10 +1681,6 @@ export default function NewWalkInPage() {
   const renderRetentionSettingsModal = () => {
     if (!showRetentionModal) return null;
 
-    const formattedDatePreview = nextCallbackDate
-      ? new Date(nextCallbackDate).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })
-      : '';
-
     return createPortal(
       <div className="modal-overlay animate-fade-in" onClick={e => { if (e.target === e.currentTarget) setShowRetentionModal(false); }} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
         <div className="modal-content animate-slide-up glass-panel" style={{ width: '90%', maxWidth: '480px', padding: '1.5rem', maxHeight: '90dvh', overflowY: 'auto', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '1.25rem', backgroundColor: 'var(--bg-primary)' }}>
@@ -1740,96 +1793,15 @@ export default function NewWalkInPage() {
           </div>
           )}
 
-          {/* Section 2: Callback Scheduler — retention, so not shown to apprentices */}
+          {/* Section 2: Recall — retention, so not shown to apprentices */}
           {canSetRecall && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            <label className="auth-label" style={{ display: 'flex', alignItems: 'center', gap: '4px', margin: 0, fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
-              <Calendar size={13} style={{ color: 'var(--accent-secondary)' }} /> Recall Scheduling
-            </label>
-
-            <div className="recall-grid">
-              <button
-                type="button"
-                className={`recall-btn ${callbackType === 'NONE' ? 'active' : ''}`}
-                onClick={() => handleCallbackTypeChange('NONE')}
-              >
-                No Recall
-              </button>
-              <button
-                type="button"
-                className={`recall-btn ${callbackType === '15_DAYS' ? 'active' : ''}`}
-                onClick={() => handleCallbackTypeChange('15_DAYS')}
-              >
-                15 Days
-              </button>
-              <button
-                type="button"
-                className={`recall-btn ${callbackType === '45_DAYS' ? 'active' : ''}`}
-                onClick={() => handleCallbackTypeChange('45_DAYS')}
-              >
-                45 Days
-              </button>
-              <button
-                type="button"
-                className={`recall-btn ${callbackType === 'CUSTOM_DAYS' ? 'active' : ''}`}
-                onClick={() => handleCallbackTypeChange('CUSTOM_DAYS', customDays)}
-              >
-                Custom Days
-              </button>
-            </div>
-
-            {callbackType === 'CUSTOM_DAYS' && (
-              <div className="animate-slide-up" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.25rem' }}>
-                <input
-                  type="number"
-                  min="1"
-                  max="365"
-                  className="auth-input"
-                  value={customDays}
-                  onChange={e => {
-                    const val = Math.max(1, parseInt(e.target.value) || 1);
-                    setCustomDays(val);
-                    handleCallbackTypeChange('CUSTOM_DAYS', val);
-                  }}
-                  style={{ fontSize: '0.8125rem', padding: '0.5rem', width: '80px', textAlign: 'center' }}
-                />
-                <span style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>Days ahead</span>
-              </div>
-            )}
-
-            {callbackType === 'CUSTOM_DATE' && (
-              <div className="animate-slide-up" style={{ marginTop: '0.25rem' }}>
-                <input
-                  type="date"
-                  className="auth-input"
-                  value={nextCallbackDate}
-                  onChange={e => setNextCallbackDate(e.target.value)}
-                  style={{ fontSize: '0.875rem', padding: '0.5rem' }}
-                />
-              </div>
-            )}
-
-            {callbackType !== 'CUSTOM_DATE' && callbackType !== 'NONE' && (
-              <button
-                type="button"
-                onClick={() => setCallbackType('CUSTOM_DATE')}
-                style={{ alignSelf: 'flex-start', background: 'none', border: 'none', color: 'var(--accent-secondary)', fontSize: '0.75rem', textDecoration: 'underline', cursor: 'pointer', padding: 0 }}
-              >
-                Or pick a specific calendar date
-              </button>
-            )}
-
-            {nextCallbackDate && (
-              <div className="glass-panel" style={{ padding: '0.625rem 0.75rem', fontSize: '0.8125rem', color: 'var(--accent-secondary)', background: 'var(--accent-secondary-light)', border: '1px solid rgba(155, 133, 102, 0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>Scheduled for: <strong>{formattedDatePreview}</strong></span>
-                {isCallbackInvalidated(nextCallbackDate) && (
-                  <span style={{ fontSize: '0.6875rem', fontWeight: 700, padding: '0.125rem 0.375rem', borderRadius: '3px', color: '#ef4444', background: 'rgba(239, 68, 68, 0.1)' }}>
-                    Invalidated (Past)
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
+            <RecallDatePicker
+              value={nextCallbackDate || null}
+              onChange={next => setNextCallbackDate(next ?? '')}
+              suggestion={recallSuggestion}
+              maxDays={STAFF_BOOKING_HORIZON_DAYS}
+              hasStoredValue={hadStoredRecall}
+            />
           )}
 
           {/* Section 3: Notes — available to every role, apprentices included */}
@@ -2175,69 +2147,34 @@ export default function NewWalkInPage() {
             )}
 
             <div className="glass-panel" style={{ padding: '1.25rem', overflow: 'visible' }}>
-              {/* Phone Search Wrapper */}
-              <div style={{ position: 'relative' }}>
-                <div className="auth-phone-wrapper" style={{ boxShadow: 'var(--shadow-sm)', transition: 'all 0.3s' }}>
-                  <span className="auth-phone-prefix" style={{ fontWeight: 600, color: 'var(--text-tertiary)' }}>+91</span>
-                  <input
-                    type="tel"
-                    className="auth-input auth-input-phone"
-                    placeholder="Enter Mobile Number"
-                    value={phone}
-                    onChange={e => handlePhoneChange(e.target.value)}
-                    inputMode="numeric"
-                    maxLength={10}
-                    autoFocus
-                    style={{ fontSize: '1.0625rem', fontWeight: 600, padding: '0.875rem 0.5rem' }}
-                  />
-                  <div style={{ paddingRight: '1rem', display: 'flex', alignItems: 'center' }}>
-                    {isSearching ? (
-                      <Loader2 size={20} className="auth-spinner text-tertiary" />
-                    ) : existingCustomer ? (
-                      <CheckCircle2 size={22} style={{ color: 'var(--accent-secondary)' }} />
-                    ) : (
-                      <Search size={20} style={{ color: 'var(--text-tertiary)' }} />
-                    )}
-                  </div>
-                </div>
+              <CustomerSearchField
+                query={searchQuery}
+                onQueryChange={handleSearchQueryChange}
+                results={searchResults}
+                isSearching={isSearching}
+                onSelect={selectCustomer}
+                selected={existingCustomer ? { name: existingCustomer.full_name ?? null, phone: existingCustomer.phone_number } : null}
+                selectedVisitCount={selectedVisitCount}
+                selectedTags={selectedTags}
+                selectedRecallDate={nextCallbackDate || null}
+                onClear={clearSelectedCustomer}
+                onOpenHistory={existingCustomer?.id ? () => { fetchPastNotes(existingCustomer.id); setShowHistoryModal(true); } : undefined}
+                autoFocus
+              />
 
-                {/* Search Results Dropdown */}
-                {searchResults.length > 0 && (
-                  <div className="animate-slide-up" style={{
-                    position: 'absolute', top: '100%', left: 0, right: 0, marginTop: '0.5rem',
-                    padding: '0.5rem', zIndex: 30, boxShadow: 'var(--shadow-lg)', border: '1px solid var(--border-color)',
-                    background: 'var(--bg-primary)', borderRadius: 'var(--radius-md)'
-                  }}>
-                    {searchResults.map((c, i) => (
-                      <div
-                        key={c.id}
-                        onClick={() => selectCustomer(c)}
-                        style={{
-                          padding: '0.75rem 1rem', cursor: 'pointer', borderRadius: 'var(--radius-sm)',
-                          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                          background: 'transparent', transition: 'background 0.2s',
-                          borderBottom: i === searchResults.length - 1 ? 'none' : '1px solid var(--border-color)'
-                        }}
-                        onMouseOver={(e) => e.currentTarget.style.background = 'var(--bg-tertiary)'}
-                        onMouseOut={(e) => e.currentTarget.style.background = 'transparent'}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                          <div style={{ width: '32px', height: '32px', borderRadius: 'var(--radius-full)', background: 'var(--accent-primary-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent-primary)' }}>
-                            <User size={16} />
-                          </div>
-                          <div>
-                            <div style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--text-primary)' }}>{c.phone_number}</div>
-                            <div style={{ fontSize: '0.8125rem', color: 'var(--text-tertiary)' }}>{c.full_name || 'No name'}</div>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {/*
+                The details block.
 
-              {/* Optional Details sliding in */}
-              {phone.length >= 3 && !searchResults.length && !isSearching && (
+                Gate was `phone.length >= 3 && !searchResults.length && !isSearching`, which hid
+                this — and with it B'Day, gender and the whole Recall entry point — for exactly the
+                customers it mattered for: typing a returning client's number kept the match
+                dropdown open, so the block vanished. It only appeared if staff happened to tap a
+                result.
+
+                Now: shown once somebody is chosen, or once enough of a NEW number is typed to
+                create one. `detailsReady` is the single definition, shared with the other flow.
+              */}
+              {detailsReady && (
                 <div className="animate-slide-up" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '1rem' }}>
                   <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
                     <div className="auth-field" style={{ flex: 1, margin: 0 }}>
@@ -2815,69 +2752,25 @@ export default function NewWalkInPage() {
             <div className="glass-panel" style={{ padding: '1.5rem', overflow: 'visible', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                 <h4 style={{ fontSize: '1rem', fontWeight: 700, margin: 0 }}>Client Check-In</h4>
-                <p style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', margin: 0 }}>Enter client mobile to search, check-in, or add details.</p>
+                <p style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', margin: 0 }}>Search by name or mobile to check in, or add a new client.</p>
               </div>
 
-              {/* Phone Search Wrapper */}
-              <div style={{ position: 'relative' }}>
-                <div className="auth-phone-wrapper" style={{ boxShadow: 'var(--shadow-sm)', transition: 'all 0.3s' }}>
-                  <span className="auth-phone-prefix" style={{ fontWeight: 600, color: 'var(--text-tertiary)' }}>+91</span>
-                  <input
-                    type="tel"
-                    className="auth-input auth-input-phone"
-                    placeholder="Mobile Number"
-                    value={phone}
-                    onChange={e => handlePhoneChange(e.target.value)}
-                    inputMode="numeric"
-                    maxLength={10}
-                    autoFocus
-                    style={{ fontSize: '1.0625rem', fontWeight: 600, padding: '0.875rem 0.5rem' }}
-                  />
-                  <div style={{ paddingRight: '1rem', display: 'flex', alignItems: 'center' }}>
-                    {isSearching ? (
-                      <Loader2 size={20} className="auth-spinner text-tertiary" />
-                    ) : existingCustomer ? (
-                      <CheckCircle2 size={22} style={{ color: 'var(--accent-secondary)' }} />
-                    ) : (
-                      <Search size={20} style={{ color: 'var(--text-tertiary)' }} />
-                    )}
-                  </div>
-                </div>
-
-                {/* Search Results Dropdown */}
-                {searchResults.length > 0 && (
-                  <div className="animate-slide-up" style={{
-                    position: 'absolute', top: '100%', left: 0, right: 0, marginTop: '0.5rem',
-                    padding: '0.5rem', zIndex: 30, boxShadow: 'var(--shadow-lg)', border: '1px solid var(--border-color)',
-                    background: 'var(--bg-primary)', borderRadius: 'var(--radius-md)'
-                  }}>
-                    {searchResults.map((c, i) => (
-                      <div
-                        key={c.id}
-                        onClick={() => selectCustomer(c)}
-                        style={{
-                          padding: '0.75rem 1rem', cursor: 'pointer', borderRadius: 'var(--radius-sm)',
-                          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                          background: 'transparent', transition: 'background 0.2s',
-                          borderBottom: i === searchResults.length - 1 ? 'none' : '1px solid var(--border-color)'
-                        }}
-                        onMouseOver={(e) => e.currentTarget.style.background = 'var(--bg-tertiary)'}
-                        onMouseOut={(e) => e.currentTarget.style.background = 'transparent'}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                          <div style={{ width: '32px', height: '32px', borderRadius: 'var(--radius-full)', background: 'var(--accent-primary-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent-primary)' }}>
-                            <User size={16} />
-                          </div>
-                          <div>
-                            <div style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--text-primary)' }}>{c.phone_number}</div>
-                            <div style={{ fontSize: '0.8125rem', color: 'var(--text-tertiary)' }}>{c.full_name || 'No name'}</div>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {/* Same field as the billing-first flow — one implementation, so the two cannot
+                  drift apart again the way the old duplicated markup did. */}
+              <CustomerSearchField
+                query={searchQuery}
+                onQueryChange={handleSearchQueryChange}
+                results={searchResults}
+                isSearching={isSearching}
+                onSelect={selectCustomer}
+                selected={existingCustomer ? { name: existingCustomer.full_name ?? null, phone: existingCustomer.phone_number } : null}
+                selectedVisitCount={selectedVisitCount}
+                selectedTags={selectedTags}
+                selectedRecallDate={nextCallbackDate || null}
+                onClear={clearSelectedCustomer}
+                onOpenHistory={existingCustomer?.id ? () => { fetchPastNotes(existingCustomer.id); setShowHistoryModal(true); } : undefined}
+                autoFocus
+              />
 
               {/* PREMIUM CUSTOMER PROFILE CARD (For Existing Customers) */}
               {existingCustomer && (
@@ -3023,8 +2916,10 @@ export default function NewWalkInPage() {
                 </div>
               )}
 
-              {/* Input details form (for New Customers or to Edit fields) */}
-              {phone.length >= 3 && !searchResults.length && !isSearching && (
+              {/* Input details form (for New Customers or to Edit fields).
+                  Same `detailsReady` gate as the billing-first flow — see its definition for why
+                  the old `!searchResults.length` condition hid this for every returning client. */}
+              {detailsReady && (
                 <div className="animate-slide-up" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
 
                   {/* Name and Birthday button (only show inputs if not selected existing customer, or let them update it) */}

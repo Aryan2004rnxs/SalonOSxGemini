@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { MapPin, Plus, Check, Loader2, X, Building2, RefreshCw } from 'lucide-react';
+import { MapPin, Plus, Check, Loader2, X, Building2, RefreshCw, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
-import { DetailScreen, Row, SkeletonRows, Empty } from './primitives';
+import { DetailScreen, Row, SkeletonRows, Empty, Notice } from './primitives';
 
 interface Branch {
   id: string;
@@ -11,7 +11,9 @@ interface Branch {
   is_active: boolean;
 }
 
-interface Membership {
+/** A different organization (tenant) the current user also belongs to — NOT a branch of
+ *  the one they're working in now. Each has its own separate branches, staff and bookings. */
+interface OtherOrganization {
   org_id: string;
   org_name: string;
   role: string;
@@ -30,9 +32,16 @@ interface MembershipRow {
  * Visibility rules are unchanged: an OWNER sees every active branch in the org, everyone
  * else only sees branches they're assigned to via staff_branch_assignments.
  *
- * The old screen also had a separate "Switch Organization / Salon" row that opened a
- * modal, which was confusing next to the branch list — two switchers, no clear
- * difference. Salons are now only shown when you actually belong to more than one.
+ * This screen shows two DELIBERATELY separate things, and used to blur them into one flat
+ * list with only a faint group label between them:
+ *   1. "Branches" — locations inside the organization you're working in right now.
+ *   2. "Other organizations" — entirely different businesses you also belong to. Each of
+ *      those has its OWN set of branches; switching to one is not "picking another branch",
+ *      it's leaving this business altogether. Only shown when you actually belong to more
+ *      than one, so a single-salon owner never sees a switcher for something they can't
+ *      switch.
+ * Both stay in this one screen/tab — they're just given their own clearly labeled section
+ * and an explicit notice, instead of reading as one list of interchangeable rows.
  */
 export default function BranchesScreen({ onBack }: { onBack: () => void }) {
   const { workspace, user, selectWorkspace } = useAuth();
@@ -40,7 +49,7 @@ export default function BranchesScreen({ onBack }: { onBack: () => void }) {
   const [loading, setLoading] = useState(true);
   const [switching, setSwitching] = useState<string | null>(null);
 
-  const [salons, setSalons] = useState<Membership[]>([]);
+  const [otherOrgs, setOtherOrgs] = useState<OtherOrganization[]>([]);
 
   const [addOpen, setAddOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -96,7 +105,7 @@ export default function BranchesScreen({ onBack }: { onBack: () => void }) {
   // for something they can't switch.
   useEffect(() => {
     let cancelled = false;
-    async function loadSalons() {
+    async function loadOtherOrgs() {
       if (!userId) return;
       const { data } = await supabase
         .from('memberships')
@@ -107,7 +116,7 @@ export default function BranchesScreen({ onBack }: { onBack: () => void }) {
       // The embedded `organizations(name)` comes back as an object here (many-to-one),
       // which the generated types widen to object-or-array — narrow it explicitly.
       const rows = (data ?? []) as unknown as MembershipRow[];
-      setSalons(
+      setOtherOrgs(
         rows.map((m) => ({
           org_id: m.org_id,
           org_name: m.organizations?.name ?? 'Unknown',
@@ -115,7 +124,7 @@ export default function BranchesScreen({ onBack }: { onBack: () => void }) {
         }))
       );
     }
-    loadSalons();
+    loadOtherOrgs();
     return () => { cancelled = true; };
   }, [userId]);
 
@@ -126,7 +135,7 @@ export default function BranchesScreen({ onBack }: { onBack: () => void }) {
     setSwitching(null);
   }
 
-  async function handleSwitchSalon(orgId: string) {
+  async function handleSwitchOrg(orgId: string) {
     if (orgId === workspace?.orgId) return;
     setSwitching(orgId);
     await selectWorkspace(orgId);
@@ -157,9 +166,10 @@ export default function BranchesScreen({ onBack }: { onBack: () => void }) {
       <DetailScreen
         title="Branches"
         onBack={onBack}
-        intro="Everything in Hivance — bills, staff, bookings — belongs to the branch you’re working in. Tap another branch to switch."
+        intro={`Everything in Hivance — bills, staff, bookings — belongs to the branch you’re working in. Tap another branch to switch.${otherOrgs.length > 1 ? ' If you also run a different business on Hivance, that’s a separate section below.' : ''}`}
       >
         <div className="set-group">
+          <div className="set-group-label">{workspace?.orgName ?? 'Your'} branches</div>
           <div className="set-list">
             {loading ? (
               <SkeletonRows count={2} />
@@ -201,34 +211,47 @@ export default function BranchesScreen({ onBack }: { onBack: () => void }) {
           </div>
         )}
 
-        {salons.length > 1 && (
-          <div className="set-group">
-            <div className="set-group-label">Your salons</div>
-            <div className="set-list">
-              {salons.map((s) => {
-                const active = s.org_id === workspace?.orgId;
-                return (
-                  <Row
-                    key={s.org_id}
-                    icon={<Building2 size={19} />}
-                    label={s.org_name}
-                    hint={s.role.toLowerCase()}
-                    onClick={active ? undefined : () => handleSwitchSalon(s.org_id)}
-                    disabled={switching !== null}
-                    trailing={
-                      switching === s.org_id ? (
-                        <Loader2 size={18} className="auth-spinner" />
-                      ) : active ? (
-                        <Check size={19} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
-                      ) : (
-                        <RefreshCw size={17} className="set-row-chevron" />
-                      )
-                    }
-                  />
-                );
-              })}
+        {/* A clearly separate business, not another location of this one — kept in its own
+            section, with its own explanatory notice, so it can never again read as one more
+            row in the branch list above. Switching here leaves the current organization
+            entirely (its own staff, its own branches, its own bookings). */}
+        {otherOrgs.length > 1 && (
+          <>
+            <div className="set-group">
+              <div className="set-group-label">Other organizations you belong to</div>
+              <div className="set-list">
+                {otherOrgs.map((o) => {
+                  const active = o.org_id === workspace?.orgId;
+                  return (
+                    <Row
+                      key={o.org_id}
+                      icon={<Building2 size={19} />}
+                      label={o.org_name}
+                      hint={o.role.toLowerCase()}
+                      onClick={active ? undefined : () => handleSwitchOrg(o.org_id)}
+                      disabled={switching !== null}
+                      trailing={
+                        switching === o.org_id ? (
+                          <Loader2 size={18} className="auth-spinner" />
+                        ) : active ? (
+                          <Check size={19} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+                        ) : (
+                          <RefreshCw size={17} className="set-row-chevron" />
+                        )
+                      }
+                    />
+                  );
+                })}
+              </div>
             </div>
-          </div>
+            <div className="set-group">
+              <Notice icon={<Info size={17} />}>
+                These are different organizations, not branches of {workspace?.orgName ?? 'this one'} —
+                each has its own branches, staff and bookings. Switching moves you into that
+                organization entirely.
+              </Notice>
+            </div>
+          </>
         )}
       </DetailScreen>
 
