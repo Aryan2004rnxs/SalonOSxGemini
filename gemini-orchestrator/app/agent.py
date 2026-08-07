@@ -12,14 +12,20 @@ from __future__ import annotations
 import contextvars
 import logging
 import os
+import time
 from functools import lru_cache
-from typing import Optional
+from typing import Any, Optional
 
 from google.adk.agents import LlmAgent
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.agents.readonly_context import ReadonlyContext
+from google.adk.models.llm_request import LlmRequest
+from google.adk.models.llm_response import LlmResponse
 from google.adk.runners import Runner
+from google.adk.tools import ToolContext
+from google.adk.tools.base_tool import BaseTool
 
+from . import observability
 from .agents.master.prompts import SYSTEM_PROMPT, build_instruction
 from .session import APP_NAME, get_session_service
 from .supa import (
@@ -110,6 +116,79 @@ def _seed_identity(callback_context: CallbackContext) -> None:
     return None
 
 
+# ── F9 structured logging: route_decision, llm_call, tool_call (doc 04 §7) ──
+#
+# route_decision is logged from _after_model_callback rather than from the
+# master's routing choice directly, because ADK gives no earlier hook where
+# "which tool did the model choose" is known: the model's function_call is
+# only visible once its response has been produced. `intent` is the owner's
+# raw turn text, logged in full at the owner's explicit request for this
+# hackathon submission — a deliberate, documented deviation from doc 04 §7's
+# "never a customer name" rule (that rule is about production PII exposure in
+# a log aggregator; there is no aggregator here, and the owner asked for full
+# visibility instead). Flip to a length-only summary before any real-customer
+# production rollout.
+
+_TURN_START_STATE_KEY = "temp:_turn_started_at"
+
+
+def _before_model_callback(callback_context: CallbackContext, llm_request: LlmRequest) -> None:
+    callback_context.state[_TURN_START_STATE_KEY] = time.monotonic()
+    return None
+
+
+def _after_model_callback(callback_context: CallbackContext, llm_response: LlmResponse) -> None:
+    started = callback_context.state.get(_TURN_START_STATE_KEY)
+    ms = (time.monotonic() - started) * 1000 if started else 0.0
+
+    usage = llm_response.usage_metadata
+    observability.log_llm_call(
+        model=llm_response.model_version or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
+        input_tokens=usage.prompt_token_count if usage else None,
+        output_tokens=usage.candidates_token_count if usage else None,
+        cached_tokens=usage.cached_content_token_count if usage else None,
+        ms=ms,
+    )
+
+    for call in llm_response.get_function_calls():
+        observability.log_route_decision(
+            intent=(callback_context.user_content.parts[0].text or "")[:300]
+            if callback_context.user_content and callback_context.user_content.parts
+            else "",
+            chosen_tool=call.name or "unknown",
+        )
+    return None
+
+
+_TOOL_START_STATE_KEY = "temp:_tool_started_at_{name}"
+
+
+def _before_tool_callback(tool: BaseTool, args: dict[str, Any], tool_context: ToolContext) -> None:
+    tool_context.state[_TOOL_START_STATE_KEY.format(name=tool.name)] = time.monotonic()
+    return None
+
+
+def _after_tool_callback(
+    tool: BaseTool, args: dict[str, Any], tool_context: ToolContext, tool_response: dict
+) -> None:
+    started = tool_context.state.get(_TOOL_START_STATE_KEY.format(name=tool.name))
+    ms = (time.monotonic() - started) * 1000 if started else 0.0
+    ok = tool_response.get("ok", True) if isinstance(tool_response, dict) else True
+    error = tool_response.get("error") if isinstance(tool_response, dict) else None
+    error_code = error.get("code") if isinstance(error, dict) else None
+    observability.log_tool_call(name=tool.name, ms=ms, ok=ok, error_code=error_code)
+    return None
+
+
+def _on_tool_error_callback(
+    tool: BaseTool, args: dict[str, Any], tool_context: ToolContext, error: Exception
+) -> None:
+    started = tool_context.state.get(_TOOL_START_STATE_KEY.format(name=tool.name))
+    ms = (time.monotonic() - started) * 1000 if started else 0.0
+    observability.log_tool_call(name=tool.name, ms=ms, ok=False, error_code="INTERNAL")
+    return None
+
+
 root_agent = LlmAgent(
     name="hivance_copilot",
     # Cost-optimal default: the copilot's job is "call a tool → 1–2 sentence
@@ -120,6 +199,11 @@ root_agent = LlmAgent(
     instruction=_dynamic_instruction,
     tools=ALL_TOOLS,
     before_agent_callback=_seed_identity,
+    before_model_callback=_before_model_callback,
+    after_model_callback=_after_model_callback,
+    before_tool_callback=_before_tool_callback,
+    after_tool_callback=_after_tool_callback,
+    on_tool_error_callback=_on_tool_error_callback,
 )
 
 

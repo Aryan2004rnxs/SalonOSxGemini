@@ -23,6 +23,13 @@ from .agent import (
     request_user_role,
 )
 from .auth import AuthContext, AuthError, verify_supabase_jwt
+from .observability import (
+    new_request_id,
+    request_branch_id as obs_branch_id,
+    request_id as obs_request_id,
+    request_org_id as obs_org_id,
+    request_user_id as obs_user_id,
+)
 from .schemas import Attachment, ChatRequest, ChatResponse, SessionDetail, SessionListResponse
 from .session import (
     APP_NAME,
@@ -138,6 +145,16 @@ async def chat(body: ChatRequest, authorization: Optional[str] = Header(default=
     request_user_id.set(auth.user_id)
     request_user_role.set(auth.role)
     request_attachments.set(accepted_attachments)
+
+    # F9 structured logging (doc 04 §7): every log line for this turn carries
+    # request_id/org_id/branch_id/user_id via these ContextVars, read by
+    # app/observability.py's _emit() — same one-set-at-the-boundary pattern as
+    # the identity ContextVars above.
+    rid = new_request_id()
+    obs_request_id.set(rid)
+    obs_org_id.set(auth.org_id)
+    obs_branch_id.set(auth.branch_id)
+    obs_user_id.set(auth.user_id)
 
     final_text = ""
     cards: list[dict] = []
