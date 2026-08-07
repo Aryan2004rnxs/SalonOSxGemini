@@ -9,7 +9,7 @@
 --  • One row per (user_id, key) so writes are idempotent upserts (no duplicate facts).
 --  • value is JSONB so a fact can be a scalar, object, or list.
 --  • RLS mirrors the rest of Hivance: a user only ever sees/edits their own memory.
---    The orchestrator writes through the user's JWT (client_from_state), so these
+--    The orchestrator writes through the user's JWT (client_from_state),  so these
 --    policies — not the app — are the enforcement boundary.
 --  • source distinguishes facts the user explicitly stated  vs. ones the AI inferred,
 --    so the UI can show provenance and the user can trust/prune accordingly.
@@ -52,7 +52,7 @@ RETURNS TRIGGER AS $$
 BEGIN
     NEW.updated_at = NOW();
     RETURN NEW;
-END;
+END; 
 $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS trg_touch_ai_user_memory ON public.ai_user_memory;

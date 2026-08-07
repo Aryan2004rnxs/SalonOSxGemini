@@ -1,5 +1,5 @@
 -- ====================================================================
--- 💬 TIER 9: WHATSAPP SETTINGS & PERMISSIONS LAYER
+-- 💬 TIER 9: WHATSAPP SETTINGS & PERMISSIONS LAYER 
 -- ====================================================================
 
 DO $$ BEGIN
