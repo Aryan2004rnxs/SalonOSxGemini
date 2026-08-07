@@ -18,12 +18,12 @@ orgs) are load-bearing here, not just historical context:
         (TenantContext.claims_json already builds them that way; see
         app/db/context.py). Top-level keys round-trip through
         current_setting and still yield NULL from every RLS helper.
-  G2 -> the ai_gateway role's membership grant needs WITH SET TRUE,
-        INHERIT FALSE (D-052). That clause belongs in migration S1, not
-        here -- but INHERIT FALSE is exactly why this module must never
-        assume ambient privileges: a query issued before the role switch
-        below completes reads with `ai_gateway`'s own authority, which is
-        zero table grants, by construction.
+  G2 -> the ai_gateway role's membership grant needs the role-switch
+        permission plus INHERIT FALSE (D-052). That clause belongs in
+        migration S1, not here -- but INHERIT FALSE is exactly why this
+        module must never assume ambient privileges: a query issued before
+        the role switch below completes reads with `ai_gateway`'s own
+        authority, which is zero table grants, by construction.
 """
 from __future__ import annotations
 
