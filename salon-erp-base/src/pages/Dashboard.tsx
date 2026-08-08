@@ -14,6 +14,7 @@ import NotificationCentre from '../components/NotificationCentre';
 import ArrivalPrompt from '../components/ArrivalPrompt';
 import BookingDetailSheet from '../components/BookingDetailSheet';
 import { fetchAppointmentById, type QueuedAppointment } from '../services/bookingService';
+import { getWhatsAppPermissions } from '../services/whatsappService';
 import { subscribeToNotifications } from '../services/invoiceEditService';
 import { useArrivalPrompts } from '../hooks/useArrivalPrompts';
 import { nowTimeString, todayString } from '../lib/dates';
@@ -75,6 +76,16 @@ export default function Dashboard() {
   const isOwnerOrManager = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
   const [displayName, setDisplayName] = useState('there');
   const greeting = useMemo(() => getDynamicGreeting(), []);
+  const [isTestAccount, setIsTestAccount] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!workspace?.branchId) return;
+    getWhatsAppPermissions(workspace.branchId)
+      .then((perms) => {
+        setIsTestAccount(Boolean(perms?.is_test_account));
+      })
+      .catch(() => setIsTestAccount(false));
+  }, [workspace?.branchId]);
 
   useEffect(() => {
     if (!user) return;
@@ -318,13 +329,29 @@ export default function Dashboard() {
               }} />
             )}
           </button>
-          {isOwnerOrManager && (
+          {isOwnerOrManager && isTestAccount && (
             <button
-              className="theme-toggle"
-              onClick={() => setActiveTab('whatsapp')}
-              aria-label="WhatsApp Inbox"
+              className="theme-toggle demo-header-btn"
+              onClick={() => navigate('/test')}
+              aria-label="AI Demo"
+              title="AI Demo Mode"
+              style={{
+                position: 'relative',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.35rem 0.65rem',
+                borderRadius: 'var(--radius-full)',
+                background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.25), rgba(236, 72, 153, 0.25))',
+                border: '1px solid rgba(236, 72, 153, 0.4)',
+                color: '#f472b6',
+                fontWeight: 600,
+                fontSize: '0.75rem',
+                cursor: 'pointer',
+              }}
             >
-              <MessageCircle size={18} />
+              <Sparkles size={15} />
+              <span>Demo</span>
             </button>
           )}
           {isOwnerOrManager && (

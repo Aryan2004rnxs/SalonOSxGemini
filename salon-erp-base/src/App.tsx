@@ -8,6 +8,7 @@ import WorkspaceSelectorPage from './pages/auth/WorkspaceSelectorPage';
 import Dashboard from './pages/Dashboard';
 import NewWalkInPage from './pages/NewWalkInPage';
 import AIPage from './pages/AIPage';
+import TestDemoPage from './pages/TestDemoPage';
 import ExternalRedirect from './pages/public/ExternalRedirect';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
 import BookingPortalRedirect from './pages/public/BookingPortalRedirect';
@@ -85,6 +86,7 @@ export default function App() {
           <>
             <Route path="/walk-in" element={<NewWalkInPage />} />
             <Route path="/ai" element={<AIPage />} />
+            <Route path="/test" element={<TestDemoPage />} />
             <Route path="/*" element={<Dashboard />} />
             <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="/setup" element={<Navigate to="/" replace />} />

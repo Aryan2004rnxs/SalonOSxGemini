@@ -154,6 +154,7 @@ export interface WhatsAppPermissions {
     setup_type: 'UNIVERSAL' | 'PRIVATE';
     private_number: string | null;
     private_status: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
+    is_test_account?: boolean;
 }
 
 /**
