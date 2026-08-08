@@ -238,6 +238,9 @@ rows is not the same as a clear 403, and the difference is what the owner sees.
 
 ## 8. Audience scope — org-wide vs branch-only
 
+> `audience_scope` is one column of `ai.salon_rulebook`. The **full** rulebook column set
+> — every field an owner sets, and every field they deliberately cannot — is §10.
+
 `customers` is unique on `(org_id, phone_number)`: **a customer belongs to the org, not
 to a branch.** Without a filter, a two-branch org's weekly scan targets every org
 customer from every branch — so someone who has gone to Kothrud for a year gets a "we
@@ -312,3 +315,212 @@ creates no tenancy boundary. Tenant isolation remains `org_id` + RLS, unchanged.
 cite `audience_scope` as an access control.
 
 `/internal/*` accepts no tenant identifier. Work is enumerated server-side (I4).
+
+---
+
+## 9. `ai.offer_catalog` — the mechanism table
+
+**24 rows. Global — no `org_id`, no `branch_id`, one row per mechanism for the whole
+platform.** This is the outermost of five rings; it answers exactly one question: *which
+of the 24 mechanisms may this salon use **at all**?* See [08 §6](08-opportunity-finder.md)
+for the four inner rings.
+
+### Why global and not per salon — D-053
+
+The alternative is 24 rows per branch. At 1500 branches that is 36,000 rows, and **no way
+to fix a mistake once**: discovering that `MYSTERY_OFFER` damages luxury brands would mean
+1500 `UPDATE`s. Worse, a new salon has no rows, so something must generate them — and
+whatever generates them *is* the global rubric, now written implicitly instead of
+explicitly.
+
+**The catalog holds physics; the rulebook holds policy.** *"A percentage discount erodes
+price perception"* is a fact about percentage discounts — true in Pune and in Nashik. *"This
+salon will not use them"* is a fact about the salon, and it lives in `ai.salon_rulebook`.
+
+Per-salon behaviour is produced by the **join**, not by per-salon rows:
+
+```
+4 business_goal × 3 brand_posture × 3 pricing_tier × 3 context_mode = 108 behaviours
+```
+
+…from 24 global rows, plus `forbidden_offer_codes` per branch, which is free-form and
+makes the space effectively unbounded. One code path, parameterised — never forked per
+salon type. Forking is how this becomes unmaintainable at 1500 branches.
+
+### Columns
+
+```sql
+code                        TEXT PRIMARY KEY
+display_name                TEXT        NOT NULL
+mechanism_class             TEXT        NOT NULL   -- diversity key (08 §8): last class sent is forbidden
+requires_salon_capabilities TEXT[]      NOT NULL DEFAULT '{}'
+requires_customer_traits    TEXT[]      NOT NULL DEFAULT '{}'
+forbidden_customer_traits   TEXT[]      NOT NULL DEFAULT '{}'
+min_data_maturity           SMALLINT    NOT NULL DEFAULT 1
+margin_risk                 TEXT        NOT NULL CHECK (margin_risk IN ('MINIMAL','VERY_LOW','LOW','MEDIUM','HIGH'))
+brand_risk                  TEXT        NOT NULL CHECK (brand_risk  IN ('VERY_LOW','LOW','MEDIUM','HIGH'))
+erodes_price_perception     BOOLEAN     NOT NULL
+requires_price_cut          BOOLEAN     NOT NULL
+tier_viability              JSONB       NOT NULL   -- {"BUDGET":"HIGH","MID":"MEDIUM","LUXURY":"LOW"}
+owned_by_workflow           TEXT                   -- 'birthday' | 'churned' | NULL; NULL = regular_due may use it
+template_code               TEXT        NOT NULL   -- which APPROVED template expresses it
+is_enabled_globally         BOOLEAN     NOT NULL DEFAULT TRUE
+disabled_reason             TEXT                   -- required when is_enabled_globally = FALSE
+```
+
+**There is no discount value anywhere in this table, and that is the point.** The catalog
+says *whether* a mechanism cuts price (`requires_price_cut`) and whether doing so damages
+the brand (`erodes_price_perception`). The *number* is computed per customer per run by
+four independent constraints, and the **minimum wins**:
+
+```
+1. rulebook ceiling      value ≤ max_discount_pct
+2. margin veto           (price − disc − cogs) / (price − disc) ≥ min_margin_floor_pct
+                         cogs = trusted cost_price, else assumed → sets used_assumed_cogs
+3. depth non-escalation  value ≤ previous depth sent to THIS customer
+4. NET > 0               gross_uplift × incrementality − discount_cost > 0
+final = min(1, 2, 3, 4)
+```
+
+So one `DISCOUNT_PCT` row yields **20% at a budget salon with a 15% floor and 8% at a
+luxury salon with a 55% floor** — and never appears at all where `brand_posture =
+'PREMIUM_PROTECTED'`. Same row, different answer, no per-salon table.
+
+### The two new gates — D-054
+
+Added to the menu query in [08 §6](08-opportunity-finder.md):
+
+```sql
+-- tier gate
+AND (tier_viability ->> branch.pricing_tier) <> 'UNVIABLE'
+
+-- brand gate: a VETO, not a weight
+AND NOT (rulebook.brand_posture = 'PREMIUM_PROTECTED' AND erodes_price_perception)
+AND brand_risk_rank(brand_risk) <= brand_risk_rank(rulebook.max_brand_risk)
+```
+
+**Margin and brand are two different vetoes, and conflating them is why luxury salons get
+bad suggestions.** Margin asks *can I afford this?* — arithmetic, already enforced in
+[08 §7](08-opportunity-finder.md). Brand asks *should I be seen doing this?* — perception.
+A 20%-off at a luxury salon can clear a 55% margin floor comfortably and still be the
+wrong move. Neither is a scoring weight: put either inside `NET` and a high-uplift
+customer can carry a brand-destroying discount to a positive total.
+
+`tier_viability` maps `plans/offers.md`'s T1–T4 onto the schema's actual axis. That doc
+conflates *price band* with *chain size*; `pricing_tier` (`BUDGET`/`MID`/`LUXURY`,
+inferred) is the real axis, and `subscription_tier` is **Hivance billing, not the salon's
+price band**. Collapse: T1→`BUDGET`, T2+T4→`MID`, T3→`LUXURY`. Chain size is dropped — it
+is not a property of an offer.
+
+### Phase 1 live menu
+
+`is_enabled_globally = FALSE` rows still exist, so the catalog stays a complete
+description of the mechanism space and the menu query needs no special cases. **Every
+disabled row carries `disabled_reason`** — a future session must be able to tell
+"deliberately off" from "forgotten".
+
+| Live at Stage 1 (7) | Stage 2 (+3) | Owner-triggered | Off — no data | Off — another workflow owns |
+|---|---|---|---|---|
+| `ADDON_FREE` `BUNDLE_SUITE` `REBOOKING_INCENTIVE` `SPEND_THRESHOLD` `VOLUME_PACKAGE` `UPGRADE_DIFFERENTIAL` `BOUNCEBACK_VOUCHER` | `DISCOUNT_CASH` `DISCOUNT_PCT` `OFFPEAK_YIELD` | `FLASH_LASTMIN` | `SUBSCRIPTION` `REFERRAL_TWO_SIDED` `REFERRAL_ONE_SIDED` `RETAIL_GWP` `MINI_SAMPLE` `GROUP_PARTY` `LOYALTY_POINTS` `PREPAID_PASS` `GIFT_CARD_BONUS` `MYSTERY_OFFER` | `BIRTHDAY_MILESTONE` `WINBACK_LAPSED` `FIRST_TIME_DISCOUNT` |
+
+**All 7 Stage-1 offers run on derived capabilities alone** — `HAS_ADDON_CANDIDATE`,
+`HAS_MULTI_CATEGORY_CATALOG`, `HAS_TIERED_CATALOG`, `HAS_APPOINTMENTS`, all pure SQL over
+`catalog_items` / `appointments` / `invoices`. **The engine works before the owner answers
+anything.** That is a deliberate property, not a coincidence.
+
+`LOYALTY_POINTS`, `PREPAID_PASS`, `GIFT_CARD_BONUS` are off with
+`disabled_reason = 'no balance storage exists; flip when the wallet ships'` — **D-055**.
+`branches.enable_wallets BOOLEAN DEFAULT FALSE` exists (`salonos_schema.sql:304`) and is
+read in `AuthContext.tsx:107`, but **no points or credit storage exists in migrations
+001–024** — no ledger, no balance column, no redemption path. The flag gates an onboarding
+toggle and nothing downstream. So these offers are undeliverable *even where the flag is
+on*: they would promise points that cannot be issued or spent.
+
+> **Naming trap, one letter apart in speech.** `enable_wallets` is customer credit
+> (**unbuilt**). `message_wallet_balance` is WhatsApp send credit (**built, and debited on
+> every campaign** — `010_wallet_and_unread_rpcs.sql:49`). `HAS_LOYALTY` has **no resolver
+> in Phase 1** precisely so nothing can read one for the other: gating offers on messaging
+> credit would be a silent, plausible-looking bug.
+
+`GROUP_PARTY` is off because guest count was **searched for and is absent** — no
+`guest`/`party_size`/`num_guests` column anywhere in migrations 001–024.
+
+---
+
+## 10. `ai.salon_rulebook` — what the owner sets
+
+Every field below needs a UI path, or it never gets filled. The full column set, split by
+**when it is asked** — because a thirty-field form on day one is a form nobody finishes.
+
+### Tier 1 — blocking. Six fields, one screen, ~2 minutes.
+
+`RULEBOOK_INCOMPLETE` halts every run until these exist.
+UI: **`OfferRulesScreen.tsx`**, Settings → AI Offers.
+
+| Column | Type | Default | Control |
+|---|---|---|---|
+| `business_goal` | `TEXT CHECK IN ('FILL_CHAIRS','PROTECT_MARGIN','GROW_REGULARS','REVIVE_LAPSED')` | `'GROW_REGULARS'` | 4 radio cards |
+| `brand_posture` | `TEXT CHECK IN ('VOLUME_LED','BALANCED','PREMIUM_PROTECTED')` | derived from `pricing_tier` | 3 radio cards, **shown as a suggestion with its evidence** |
+| `max_discount_pct` | `SMALLINT CHECK (0–40)` | `20` | slider |
+| `max_recipients_per_run` | `SMALLINT CHECK (1–100)` | `40` | stepper |
+| `festival_greeting_opt_in` | `BOOLEAN` | `TRUE` | toggle |
+| `audience_scope` | `TEXT CHECK IN ('BRANCH_ONLY','ORG_WIDE')` | `'BRANCH_ONLY'` | 2 radio — **multi-branch orgs only** (§8) |
+
+`brand_posture` defaults from the inferred `pricing_tier` (`LUXURY` →
+`PREMIUM_PROTECTED`), but is presented as a **suggestion carrying its evidence** — *"We
+estimated LUXURY from your ₹2,400 median ticket."* A wrong inference then becomes
+*visibly* wrong, which is the only correction mechanism that reliably fires. Silent
+defaults get lived with; wrong ones shown with their reasoning get fixed.
+
+### Tier 2 — policy with safe defaults. Same screen, "Advanced".
+
+`min_days_between_campaigns` `7` · `validity_days` `7` · `proposal_ttl_hours` `72` ·
+`min_total_targets` `5` · `default_uptake_pct` `12` · `max_brand_risk` `'MEDIUM'` ·
+`forbidden_offer_codes TEXT[]` `'{}'` · `never_discount_categories TEXT[]` `'{}'` ·
+`owner_notes TEXT` **capped 1000 chars** — the only free-text channel into any prompt
+(D-039), and it sits in the semi-stable block, never appended to the constant.
+
+### NOT owner-editable — deliberately
+
+| Field | Why not |
+|---|---|
+| `min_margin_floor_pct` (55) | **Platform safety floor, not a preference.** Letting an owner lower their own margin veto defeats the veto. |
+| `occupancy_halt_pct` (80) / `occupancy_restrict_pct` (60) | Arithmetic thresholds, not policy. |
+| contact caps — `max(21, 0.5 × current_gap)`, 2/60d, 8/365d | **Platform integrity.** One WhatsApp number is shared across all tenants: one salon over-messaging degrades Meta quality rating and throttles delivery **for every other salon**. Enforced in SQL where no prompt and no owner setting can override it. |
+| `maturity_stage`, `pricing_tier`, `regularity_index` | Measured nightly. An owner-editable maturity stage is a self-granted permission. |
+
+### Tier 3 — capabilities. Never a form.
+
+**`CapabilityInbox.tsx`, 2–3 cards maximum**, rendered on the proposal page the owner
+already opens weekly. Each card shows its **evidence** and **what it unlocks**:
+
+> **Do you sell retail products at the counter?**
+> We see no product sales in your last 90 days.
+> `[ Yes ]` `[ No, services only ]`
+> *Unlocks gift-with-purchase — protects margin better than a discount.*
+
+Three properties make this work where a settings form fails: it appears **where the owner
+already is**; it **shows its evidence**, so a wrong guess is obviously wrong; it **names
+the payoff**, so answering feels like buying rather than admin. ~1 card/month — a
+deliberate trickle. Twenty at once is abandoned.
+
+### Tier 4 — `cost_price`, via `stage_blockers`
+
+**Verified: `catalog_items.cost_price` exists in the schema and has zero references
+anywhere in `salon-erp-base/src` — no write path at all.** So every margin check today
+runs on `assumed_service_margin_pct` and sets `used_assumed_cogs = TRUE`, which the
+proposal must surface as a visible warning.
+
+Do not build a COGS form. Surface it as a blocker on the proposal they already opened:
+
+> *"Add cost prices for 6 more services to unlock percentage discounts."* → tap →
+> `ServicesScreen.tsx`
+
+**The blocker is the acquisition mechanism.** Owners fill it because it unlocks something,
+not because they were asked. This is also the general pattern: **stop asking for data,
+start asking for permission.** *"What is your COGS on a keratin treatment?"* is homework
+nobody does; *"We estimated 50% margin — right?"* is one tap, and a wrong answer is
+obvious on sight.
+
+**Total blocking owner input: six fields, once.** Everything else arrives progressively,
+or is derived and never asked.

@@ -12,3 +12,8 @@ venv/
 .env
 .env.*
 !.env.example
+
+# Throwaway DB probes from build sessions. They read CONNECTION_STRING from the
+# root .env and print live schema facts — useful while a session runs, never
+# something to commit.
+_probe_*.py

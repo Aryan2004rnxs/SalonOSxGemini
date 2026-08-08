@@ -304,20 +304,41 @@ eligible = ai.offer_catalog
   WHERE is_enabled_globally
     AND requires_salon_capabilities <@ branch_capabilities
     AND requires_customer_traits    <@ customer_traits
+    AND NOT (forbidden_customer_traits && customer_traits)
     AND code NOT IN (rulebook.forbidden_offer_codes)
+    AND (owned_by_workflow IS NULL OR owned_by_workflow = this_finder)
     AND (context_mode <> 'MARGIN_PROTECT'
          OR mechanism_class IN ('ADDON_FREE','BUNDLE','THRESHOLD','UPGRADE'))
     AND min_data_maturity <= branch_ai_state.maturity_stage
+    -- tier gate
+    AND (tier_viability ->> branch.pricing_tier) <> 'UNVIABLE'
+    -- brand gate: a VETO, not a weight
+    AND NOT (rulebook.brand_posture = 'PREMIUM_PROTECTED' AND erodes_price_perception)
+    AND brand_risk_rank(brand_risk) <= brand_risk_rank(rulebook.max_brand_risk)
 ```
 
-Two axes matter. `LOYALTY_POINTS` needs `HAS_LOYALTY` on the salon **and**
+Full column set and the 24 seeded rows: [09 §9](09-data-contracts.md). The rulebook fields
+this query reads, and where the owner sets each: [09 §10](09-data-contracts.md).
+
+Two capability axes matter. `LOYALTY_POINTS` needs `HAS_LOYALTY` on the salon **and**
 `HAS_WALLET_HISTORY` on the customer. `FIRST_TIME_DISCOUNT` needs `visit_count = 0`,
 which this workflow never has — so it drops out **mechanically**, not by instruction.
 
+**The tier and brand gates are separate from the margin veto in [§7](#7-s5--take-step), on
+purpose.** Margin asks *can I afford this?*; brand asks *should I be seen doing this?* A
+20%-off at a luxury salon can clear a 55% margin floor comfortably and still be the wrong
+move. Neither is ever a scoring term — see D-054.
+
 Because `HAS_RETAIL`/`HAS_NPS`/`HAS_LOYALTY`/`HAS_PREPAID`/`HAS_GIFT_CARDS`/
 `HAS_REFERRAL_TRACKING`/`HAS_SUBSCRIPTION` are never true in Phase 1, the 24-primitive
-catalog reduces to a **~11-code live menu**. Correct and intended: the action space is
-bounded by what the product can actually deliver.
+catalog reduces to a **~11-code live menu** — 7 background-live at Stage 1, 10 at Stage 2,
+plus 1 owner-triggered. Correct and intended: the action space is bounded by what the
+product can actually deliver.
+
+**All 7 Stage-1 offers run on derived capabilities only** — nothing the owner must answer
+first. `HAS_LOYALTY` has **no resolver at all** in Phase 1 (D-055): `enable_wallets` exists
+as a flag but no points or credit storage does, so those offers would promise balances that
+cannot be issued or spent.
 
 One naming trap: **`subscription_tier` is Hivance billing, not the salon's price band.**
 Use `pricing_tier` (inferred), `business_goal`, and the measured `regularity_index`.

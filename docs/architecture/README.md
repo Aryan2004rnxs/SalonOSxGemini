@@ -29,7 +29,14 @@ ignored, produce a broken system rather than an untidy one.
 | [10](10-file-layout.md) | **File layout** | Folder structure, module boundaries, the dependency rule and its test. |
 | [opportunities/](opportunities/README.md) | **The five finders** | One document per opportunity class. |
 
-Cross-cutting plan of record: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
+Cross-cutting plan of record: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) — what gets
+built, in what order, with what constraints.
+
+**Starting a build session?** Read [`EXECUTION_GUIDE.md`](EXECUTION_GUIDE.md) first. It maps
+the plan onto fifteen concrete sessions across seven waves, each with a verbatim prompt, says
+what may run in parallel and what may not, and explains the track
+IDs (`F1`, `S4`, …) that the plan uses as shorthand. It owns sequencing only — where it
+disagrees with a design doc, **the design doc wins.**
 
 ## Related documents outside this directory
 
@@ -76,11 +83,16 @@ rationale in [00-principles.md](00-principles.md); this is the list to keep in y
 | Fast-path tools | **Built** — `app/tools/*` |
 | Memory (eager load + save/forget) | **Built** — `app/tools/memory.py`, `public.ai_user_memory` |
 | Image generation | **Built** — `app/tools/imagegen.py` |
-| Claims-injection DB gateway | **Not built** — [02](02-identity-and-data-access.md) |
-| Streaming | **Not built** — `/api/ai/chat` buffers and returns once |
-| Analyst agent | **Not built** — [07](07-analyst-agent.md) |
-| Opportunity finder | **Not built** — [08](08-opportunity-finder.md) |
-| `ai` schema | **Not built** — next public migration is `025`; `ai` uses `ai_NN_` in a subfolder |
+| Claims-injection DB gateway | **Built** (S1) — `app/db/{gateway,context,errors}.py`, guardrail tests green |
+| Prompt-cache fix + structured logging | **Built** (S2) — `agents/master/prompts.py`, F3+F9 |
+| WhatsApp templates M2–M6 | **Approved by Meta** (S3) — cards at `WHATSAPP_MESSAGE_DESIGN.md:912-1090`, all with `/o/{{1}}` |
+| Streaming | **Not built** (S9) — `/api/ai/chat` buffers and returns once |
+| Analyst agent | **In progress** (S6) — [07](07-analyst-agent.md) |
+| Opportunity finder | **Not built** (S5, S10, S12–S14) — [08](08-opportunity-finder.md) |
+| `ai` schema | **In progress** (S4) — next public migration is `025`; `ai` uses `ai_NN_` in a subfolder |
+| Owner UI (track U) | **Not built** (S8, S11) — generic `CardMessage` exists; 4 new card kinds + 3 screens needed. [Plan §8b](IMPLEMENTATION_PLAN.md) |
+| Phase 0 | **In progress, synthetic only** (S7) — real-data arm **cancelled**: 23 customers / 6 weeks is ~20× short |
+| Festival seed (S10) | **Data built, schema not** — `docs/data/*.csv` (21 identities, 37 cited instances, runway 2028-03) → `scripts/build_festival_seed.mjs` → `ai_10_seed_festivals.sql`. **Generated; never hand-edit.** `ai_07_festivals.sql` must match its INSERT column lists |
 
 ## Amending these documents
 

@@ -1,0 +1,32 @@
+# Disposable local Postgres for Phase 0 (SELECTION_VALIDATION.md P0).
+#
+# Never used for real data. P1's sanitised backtest connects here too, but
+# only after load_real.py has verified the source connection is read-only.
+#
+# docker compose up -d      start
+# docker compose down -v    tear down + wipe the volume (safe: nothing here
+#                           is real data, and gen.py/load_real.py are
+#                           idempotent re-runs)
+services:
+  offer_lab_pg:
+    image: postgres:16-alpine
+    container_name: offer_lab_pg
+    restart: "no"
+    environment:
+      POSTGRES_USER: offer_lab
+      POSTGRES_PASSWORD: offer_lab_local_only
+      POSTGRES_DB: offer_lab
+    ports:
+      # Non-default host port so this never collides with a real local
+      # Postgres someone else on the machine is running on 5432.
+      - "55432:5432"
+    volumes:
+      - offer_lab_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U offer_lab -d offer_lab"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  offer_lab_pgdata:

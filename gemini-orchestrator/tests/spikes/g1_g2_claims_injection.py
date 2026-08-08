@@ -256,20 +256,97 @@ async def g2(conn: asyncpg.Connection) -> None:
             )
             return
 
+        # PostgreSQL 16 split role membership into three independent options:
+        # ADMIN (may grant onwards), SET (may `SET ROLE` to it), INHERIT (gets its
+        # privileges ambiently). `CREATE ROLE` gives its creator ADMIN only —
+        # verified on this database: pg_auth_members showed
+        # {admin_option: True, set_option: False, inherit_option: False}.
+        #
+        # So the connecting role needs an EXPLICIT `WITH SET TRUE` before it can
+        # switch, and the S1 migration must contain that clause. Without it the
+        # gateway raises "permission denied to set role" at runtime — which reads
+        # like a platform restriction and is really a missing grant.
+        #
+        # `INHERIT FALSE` is deliberate and load-bearing: the gateway must hold
+        # authority only while it has explicitly switched, never ambiently
+        # (doc 02 §4). Membership alone must confer nothing.
+        try:
+            await conn.execute(
+                f"GRANT {GATEWAY_ROLE} TO CURRENT_USER WITH SET TRUE, INHERIT FALSE"
+            )
+            check("GRANT ai_gateway TO CURRENT_USER WITH SET TRUE (PG16+ requirement)", True)
+        except Exception as e:  # noqa: BLE001
+            check(
+                "GRANT ai_gateway TO CURRENT_USER WITH SET TRUE (PG16+ requirement)",
+                False,
+                f"{type(e).__name__}: {e}",
+            )
+
         # Does the switch work *as* that role? Nested transaction, rolled back.
+        # Each step takes its own savepoint: a failed SET ROLE aborts the
+        # transaction, and every later probe would then report a misleading
+        # InFailedSQLTransactionError instead of its own real result.
         tx = conn.transaction()
         await tx.start()
         try:
-            await conn.execute(f"SET LOCAL ROLE {GATEWAY_ROLE}")
-            await conn.execute("SET LOCAL ROLE authenticated")
-            who = await conn.fetchval("SELECT current_user")
-            check(
-                "ai_gateway can SET LOCAL ROLE authenticated",
-                who == "authenticated",
-                f"got {who!r}",
-            )
-        except Exception as e:  # noqa: BLE001
-            check("ai_gateway can SET LOCAL ROLE authenticated", False, f"{type(e).__name__}: {e}")
+            await conn.execute("SAVEPOINT sp_switch")
+            try:
+                await conn.execute(f"SET LOCAL ROLE {GATEWAY_ROLE}")
+                who_gw = await conn.fetchval("SELECT current_user")
+                await conn.execute("RELEASE SAVEPOINT sp_switch")
+                check(
+                    f"connecting role can SET LOCAL ROLE {GATEWAY_ROLE}",
+                    who_gw == GATEWAY_ROLE,
+                    f"got {who_gw!r}",
+                )
+            except Exception as e:  # noqa: BLE001
+                await conn.execute("ROLLBACK TO SAVEPOINT sp_switch")
+                check(
+                    f"connecting role can SET LOCAL ROLE {GATEWAY_ROLE}",
+                    False,
+                    f"{type(e).__name__}: {e}",
+                )
+
+            # The real gateway path: from inside ai_gateway, reach `authenticated`.
+            await conn.execute("SAVEPOINT sp_auth")
+            try:
+                await conn.execute("SET LOCAL ROLE authenticated")
+                who = await conn.fetchval("SELECT current_user")
+                await conn.execute("RELEASE SAVEPOINT sp_auth")
+                check(
+                    "ai_gateway can SET LOCAL ROLE authenticated",
+                    who == "authenticated",
+                    f"got {who!r}",
+                )
+            except Exception as e:  # noqa: BLE001
+                await conn.execute("ROLLBACK TO SAVEPOINT sp_auth")
+                check(
+                    "ai_gateway can SET LOCAL ROLE authenticated",
+                    False,
+                    f"{type(e).__name__}: {e}",
+                )
+
+            # Membership must confer nothing on its own (INHERIT FALSE above).
+            # If this reads rows, a forgotten claims injection would silently
+            # read with ambient authority instead of failing closed.
+            await conn.execute("SAVEPOINT sp_ambient")
+            try:
+                await conn.execute("RESET ROLE")
+                await conn.execute(f"SET LOCAL ROLE {GATEWAY_ROLE}")
+                seen = await conn.fetchval("SELECT count(*) FROM public.customers")
+                await conn.execute("RELEASE SAVEPOINT sp_ambient")
+                check(
+                    "ai_gateway reads NO rows without claims injected (fails closed)",
+                    seen == 0,
+                    f"rows visible with no claims: {seen}",
+                )
+            except Exception as e:  # noqa: BLE001
+                await conn.execute("ROLLBACK TO SAVEPOINT sp_ambient")
+                check(
+                    "ai_gateway reads NO rows without claims injected (fails closed)",
+                    False,
+                    f"{type(e).__name__}: {e}",
+                )
         finally:
             await tx.rollback()
 
@@ -296,6 +373,7 @@ async def g2(conn: asyncpg.Connection) -> None:
         if created_here:
             try:
                 await conn.execute(f"REVOKE authenticated FROM {GATEWAY_ROLE}")
+                await conn.execute(f"REVOKE {GATEWAY_ROLE} FROM CURRENT_USER")
                 await conn.execute(f"DROP ROLE {GATEWAY_ROLE}")
                 print(f"  [note] cleaned up: dropped {GATEWAY_ROLE} (the spike created it)")
             except Exception as e:  # noqa: BLE001

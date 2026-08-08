@@ -1,0 +1,17 @@
+# Phase 0 is a lab, not a product. Everything here is regenerable from gen.py's
+# seed plus the code under test, so the artefacts are noise in a diff — and the
+# reports are large enough to bury the formula changes that actually matter.
+#
+# Keep the CODE and the SEED. Regenerate the OUTPUT.
+# Note the pattern: out/* and not out/, because git will not re-include a file
+# inside an excluded DIRECTORY — it never looks inside it to see the negation.
+out/*
+*.csv
+*.parquet
+*.db
+
+# EXCEPT the verdict. P14 is the go/no-go artefact that gates session S14, and
+# S14 is told to read it before writing a line. A gate nobody can find in the
+# repo is not a gate.
+!out/verdict.md
+!out/VERDICT.md

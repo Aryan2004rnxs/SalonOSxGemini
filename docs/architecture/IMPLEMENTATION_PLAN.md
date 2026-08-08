@@ -44,9 +44,14 @@ F   Foundation       gateway, data layer, layering test, envelope, streaming.
 S   Schema           the ai schema.
 E   Engine           the four deterministic finders + stages.
 A   Analyst          plan → query → compute → narrate.
+U   Owner UI         cards, proposal page, rulebook, capability inbox.   ← §8b
 P   Phase 0          validation of regular_due.  ← runs in PARALLEL with F/S/E
 R   Regular-due      gated on P.
+D   Deployment       Cloud Run config, Scheduler, one-branch rollout.
 ```
+
+**Track U was added 2026-08-08** after an audit found the eleven card kinds and three named
+screens in doc 09 had no owning task. Without it M2 ships as endpoints with no screen.
 
 Critical path: `G → F → S → E → ship four finders`. Phase 0 runs alongside; R starts only
 when P clears.
@@ -63,11 +68,14 @@ them first is the difference between a two-day correction and a two-week one.
 
 | Gate | Status | Spike |
 |---|---|---|
-| G1 — claims injection | **BLOCKED** — needs `AI_DATABASE_URL` | `tests/spikes/g1_g2_claims_injection.py` (written, runnable) |
-| G2 — role grants | **BLOCKED** — same credential | same file |
+| G1 — claims injection | **PASS** — 12/12, incl. the cross-tenant negative | `tests/spikes/g1_g2_claims_injection.py` |
+| G2 — role grants | **PASS** — 8/8, after a PG16 grant correction | same file |
 | G3 — `temp:` across the sub-agent boundary | **PASS, with a mechanism change** | `tests/spikes/g3_agent_tool_state.py` |
 
-### G1 — Claims injection works · GATE · BLOCKED ON CREDENTIAL
+**All three gates are cleared. F1 is unblocked.** Run of record: PostgreSQL **17.6**,
+managed Supabase (`xtvobisolpgiinvqpcrv`), 20/20 checks, two real orgs.
+
+### G1 — Claims injection works · GATE · **PASS**
 
 Reference: [02 §9](02-identity-and-data-access.md#9-stop-gates-before-implementation).
 
@@ -76,11 +84,15 @@ It refuses to run without a connection string rather than guessing, and it is re
 except for G2's role creation, which it tears down.
 
 ```bash
-AI_DATABASE_URL=postgresql://postgres:<pw>@<host>:6543/postgres \
+AI_DATABASE_URL=postgresql://postgres:<pw>@<host>:5432/postgres \
 G1_ORG_ID=<a real org uuid with customers> \
 G1_OTHER_ORG_ID=<a different org uuid> \
 python gemini-orchestrator/tests/spikes/g1_g2_claims_injection.py
 ```
+
+Use the **session pooler (5432)**, not the transaction pooler (6543): G2 issues
+`CREATE ROLE`. `statement_cache_size=0` is set regardless, since the transaction pooler
+is what F1 will run against in production.
 
 What it asserts:
 
@@ -102,23 +114,47 @@ What it asserts:
 > `NULL` from every helper — a silent, total RLS failure that presents as "no rows".
 > Carry this into F1.
 
-**Report the actual SQL and output.** If step 3 fails, stop: the fallback in
-[02 §9](02-identity-and-data-access.md#9-stop-gates-before-implementation) (Mode B +
-mandatory tenant predicate + a query builder that refuses to compile without one) becomes
-the design, and F1 changes shape.
+**Result: 12/12.** All six assertions hold, including step 5 — with two real orgs, the
+other org's rows were invisible (0 visible), so the policy is genuinely filtering rather
+than the table merely being empty. The `app_metadata` nesting requirement is confirmed
+empirically: the probe reported `auth.jwt()=True current_setting=False` for all three
+helpers, i.e. they resolve **only** through `auth.jwt()`.
 
-### G2 — Role grants are permitted on managed Supabase · GATE · BLOCKED ON CREDENTIAL
+### G2 — Role grants are permitted on managed Supabase · GATE · **PASS**
 
 Same file, same invocation; needs the `postgres` role. Skippable with `--skip-g2`.
 
-1. `CREATE ROLE ai_gateway NOLOGIN` (or LOGIN with a password if the pooler needs it).
-2. `GRANT authenticated TO ai_gateway` — **does managed Supabase permit this?**
-3. `SET LOCAL ROLE authenticated` as `ai_gateway` — does it succeed?
-4. Confirm `ai_gateway` holds **no table privileges of its own**, so a missing role switch
-   fails loudly rather than reading with the wrong identity, and does **not** have
-   `BYPASSRLS`.
+1. `CREATE ROLE ai_gateway NOLOGIN` — permitted.
+2. `GRANT authenticated TO ai_gateway` — permitted.
+3. `SET LOCAL ROLE ai_gateway` then `SET LOCAL ROLE authenticated` — both succeed, **but
+   only after the PG16 grant correction below.**
+4. `ai_gateway` holds no table privileges of its own (0) and does **not** have `BYPASSRLS`.
+5. Added: `ai_gateway` with no claims injected reads **0 rows** from `public.customers` —
+   it fails closed, so a forgotten claims injection cannot read with ambient authority.
 
-If (2) or (3) is refused, report before changing anything.
+> **PG16+ role-membership correction — this changes the S1 migration.**
+>
+> The first run failed step 3 with `permission denied to set role "ai_gateway"`, which
+> looked like a managed-Supabase restriction. It was not. PostgreSQL 16 split role
+> membership into three independent options — ADMIN (may grant onwards), SET (may
+> `SET ROLE` to it), INHERIT (gets privileges ambiently) — and **`CREATE ROLE` grants its
+> creator ADMIN only.** Verified directly: after `CREATE ROLE`, `pg_auth_members` showed
+> `{admin_option: True, set_option: False, inherit_option: False}`.
+>
+> So `ai_01_schema_and_roles.sql` (S1) **must** contain:
+>
+> ```sql
+> GRANT ai_gateway TO <connecting_role> WITH SET TRUE, INHERIT FALSE;
+> ```
+>
+> `SET TRUE` is what makes the switch legal. **`INHERIT FALSE` is load-bearing:** the
+> gateway must hold authority only while it has explicitly switched, never ambiently
+> ([02 §4](02-identity-and-data-access.md)) — that is what makes assertion 5 above hold.
+> Omit the clause and the gateway raises at runtime, reading like a platform limitation
+> when it is a one-line missing grant.
+>
+> Note this is a property of the *creator's* membership, not of Supabase. It will bite
+> identically on any self-hosted PG16+.
 
 ### G3 — `temp:` state across the sub-agent boundary · GATE · **RESOLVED**
 
@@ -169,8 +205,12 @@ there too. `_seed_identity` as a `before_agent_callback` is the only valid seedi
 | **F8** | `POST /api/ai/chat/stream` + `api/sse.py`; frontend consumes it | [09 §4](09-data-contracts.md#4-sse-frames) | `progress` emitted by the working layer, never the model |
 | **F9** | Structured logging: the eight events, incl. `route_decision` and `validation_reject` | [04](04-failure-and-observability.md) | Ship before the engine — you cannot debug a funnel you don't log |
 
-**F1 depends on G1+G2. F3 depends on nothing** and is the cheapest real win in the plan
-(restores the prompt-cache discount immediately).
+**F1's dependency on G1+G2 is cleared** (both PASS — see §2). **F3 depends on nothing** and
+is the cheapest real win in the plan (restores the prompt-cache discount immediately).
+
+Carry into F1, both measured rather than assumed:
+- Claims **must** nest `org_id` / `branch_id` / `role` under `app_metadata` (G1).
+- The role grant **must** be `WITH SET TRUE, INHERIT FALSE` (G2 / **D-052**).
 
 **One environment note for F1:** `DATABASE_URL` already exists as a Cloud Run secret and is
 consumed by ADK's `DatabaseSessionService` (`session.py:24`). The gateway needs a **separate**
@@ -190,16 +230,16 @@ Every file idempotent (`IF NOT EXISTS`, `CREATE OR REPLACE`, `DROP POLICY IF EXI
 
 | ID | File | Contents |
 |---|---|---|
-| **S1** | `ai_01_schema_and_roles.sql` | schema, `ai_gateway` role, enumerated grants, **`ai` NOT in Exposed schemas** |
-| **S2** | `ai_02_catalog_and_rulebook.sql` | `offer_catalog`, `salon_rulebook`, `service_cadence`. Includes `salon_rulebook.audience_scope TEXT NOT NULL DEFAULT 'BRANCH_ONLY' CHECK (audience_scope IN ('BRANCH_ONLY','ORG_WIDE'))` — D-050, [09 §8](09-data-contracts.md#8-audience-scope--org-wide-vs-branch-only) |
+| **S1** | `ai_01_schema_and_roles.sql` | schema, `ai_gateway` role, enumerated grants, **`ai` NOT in Exposed schemas**. Must include `GRANT ai_gateway TO <connecting_role> WITH SET TRUE, INHERIT FALSE` — **D-052**, verified on PG 17.6; omitting `SET TRUE` breaks the gateway at runtime, omitting `INHERIT FALSE` removes its fail-closed property |
+| **S2** | `ai_02_catalog_and_rulebook.sql` | `offer_catalog`, `salon_rulebook`, `service_cadence`. **`salon_rulebook`'s complete column set is [09 §10](09-data-contracts.md)** — including `brand_posture`, `max_brand_risk`, `festival_greeting_opt_in` (new), and `audience_scope TEXT NOT NULL DEFAULT 'BRANCH_ONLY' CHECK (audience_scope IN ('BRANCH_ONLY','ORG_WIDE'))` (D-050). **`min_margin_floor_pct` and the contact caps are NOT rulebook columns** — they are platform floors, not owner preferences. `offer_catalog`'s column set is [09 §9](09-data-contracts.md) |
 | **S3** | `ai_03_capabilities.sql` | `salon_capabilities`, `item_attributes`, `branch_ai_state` |
 | **S4** | `ai_04_context.sql` | `customer_lifecycle`, `customer_features`, `salon_briefing` |
 | **S5** | `ai_05_runs_proposals.sql` | `runs`, `run_steps`, `proposals`, `proposal_plays`, `proposal_targets` + **the partial unique index** ([03 §7](03-state-management.md#7-concurrency)) |
 | **S6** | `ai_06_ledger_tokens.sql` | `contact_ledger`, `offer_tokens`, `ranking_features`, `outcome_ledger` |
-| **S7** | `ai_07_festivals.sql` | the four tables from [04-festival §2](opportunities/04-festival.md) |
+| **S7** | `ai_07_festivals.sql` | the four tables from [04-festival §2](opportunities/04-festival.md). `ai.festivals` adds **`sensitivity_class TEXT NOT NULL CHECK IN ('SECULAR','CULTURAL_BROAD','REGIONAL_ONLY','IDENTITY_BOUND')`**, `region_scope TEXT[] NOT NULL DEFAULT '{ALL}'`, `festival_group_code TEXT`, `service_categories TEXT[]`, `lead_days SMALLINT`, `is_range BOOLEAN`. `ai.festival_calendar` adds **`source_url TEXT NOT NULL`** + `source_note TEXT` + `end_date DATE`. `festivals` and `festival_calendar` are **global — no `org_id`, no owner policy** — D-053 |
 | **S8** | `ai_08_functions.sql` | the five `SECURITY DEFINER` writers ([02 §5](02-identity-and-data-access.md)) + `resolve_offer_token` |
-| **S9** | `ai_09_seed_offer_catalog.sql` | 24 primitives from `plans/offers.md`, both capability axes |
-| **S10** | `ai_10_seed_festivals.sql` | 18 months, Maharashtra-weighted. **Gated on G4 below** |
+| **S9** | `ai_09_seed_offer_catalog.sql` | 24 primitives, **full column set and all 24 rows in [09 §9](09-data-contracts.md)** — both capability axes plus `brand_risk`, `erodes_price_perception`, `tier_viability`, `owned_by_workflow`, `disabled_reason` (D-054). Global table: no `org_id`, no owner policy. Disabled rows still inserted, each with a `disabled_reason` — incl. the three wallet-dependent codes (D-055) |
+| **S10** | `ai_10_seed_festivals.sql` | **GENERATED — never hand-edited.** Run `node scripts/build_festival_seed.mjs`. Already built and verified: 21 identities, 37 instances, runway 2028-03-27. Refuses to emit on a blank `source_url`, an unknown `festival_code`, a past date, <18 months runway, or a structural problem (duplicate `(code,date)`, impossible date, `end_date` vs `is_range` mismatch, unknown `sensitivity_class`, a category outside `catalog_items.category`, an unmapped region code). All nine refusals were exercised against a throwaway tree; each writes nothing and exits non-zero. **S7's table definitions must match the generated INSERT column lists** — a mismatch surfaces as the seed failing to apply, which is the intended place to find out. Also emits `ai.state_code(TEXT)`; see G4 finding 3 |
 | **S11** | `ai_11_cron.sql` | nightly lifecycle recompute, proposal expiry, festival runway alarm, log pruning. **Pure SQL only** — `pg_net` is absent |
 | **S12** | `scripts/verify_ai_access.mjs` | the ten CI assertions from [02 §8](02-identity-and-data-access.md) |
 
@@ -218,11 +258,79 @@ CREATE POLICY "<t>_owner_rw" ON ai.<t> FOR ALL TO authenticated
 **Never `GRANT ... ON ALL TABLES`.** Enumerate. A blanket grant silently includes every table
 added later, which is exactly when nobody is looking.
 
-### G4 — Festival calendar data · GATE
+### G4 — Festival calendar data · **CLEARED 2026-08-08**
 
-18 months of instances, dates **cited per date**, plus proposed MAJOR/MINOR per `salon_type`.
-Blocks S10, which blocks the festival finder. **Do not guess lunar dates** — a wrong Diwali
-date is a wrong campaign for every customer of every salon simultaneously.
+**Dates retrieved and cited**, not guessed. **Built and verified:**
+
+```
+festivals.csv        21 identities
+calendar             37 instances from 3 file(s)
+runway               2028-03-27 (floor 2028-02-08) OK
+no upcoming instance MUHURAT_SEASON
+wrote ./salon-erp-base/docs/migrations/ai/ai_10_seed_festivals.sql (272 lines)
+```
+
+Source `drikpanchang.com` per-month Indian calendar pages, one `source_url` per row, with
+**Diwali cross-verified against a second independent source** (Wikipedia infobox) — both give
+2026-11-08 and 2027-10-29. The table with `sensitivity_class` per festival is in
+[04-festival §2](opportunities/04-festival.md#seeded-dates--retrieved-2026-08-08-cited).
+
+**The calendar runs to 2028-03 because 18 months from 2026-08 is 2028-02** — 2026+2027 alone
+would leave the runway 6 weeks short and the script refuses to emit. That refusal is the
+point: it fired during the build and forced the 2028 file, which is exactly the failure it
+exists to catch happening to someone in a hurry in 2028.
+
+**Four dates across three codes are deliberately NOT seeded** rather than inferred. The two
+kinds of absence differ: Dhanteras (both years) and Navratri start have **no identity row at
+all**, so a calendar row for them is refused outright; `ANANT_CHATURDASHI` has an identity but
+no 2027 instance. Their pages 404 or omit the year.
+Dhanteras is conventionally two days before Lakshmi Puja, which *would* give 2026-11-06, but
+that is reasoning, not a citation, so it stays out. The build script rejects any row without a
+`source_url`, so a guess cannot enter later either.
+
+**A known limit of the runway check, stated so S4 does not assume more than it gives:** it
+compares the *global* maximum date against the floor, and the orphan advisory fires only for a
+code with zero instances anywhere. So `ANANT_CHATURDASHI`'s missing 2027 is currently silent —
+it surfaces only once the 2026 row falls into the past, at which point the past-date refusal
+forces the prune and the code becomes a reported orphan. Per-code runway coverage is the next
+refusal to add; it is not needed for S4.
+
+**Fixed during verification: the builder derived "today" from `toISOString()` (UTC).** For the
+first 5h30m of every IST day that reads as yesterday, which would let an already-past date pass
+the refusal and pull the runway floor a day early. It was live at the time — UTC said
+2026-08-07 while IST said 2026-08-08. Now `toLocaleDateString('en-CA', {timeZone:
+'Asia/Kolkata'})`, matching the plan's rule that every date window is branch-local.
+
+**Wedding muhurat season is on none of these calendars** and needs a panchang source.
+`MUHURAT_SEASON` therefore exists as an identity with zero instances, which the builder
+reports on every run (`no upcoming instance MUHURAT_SEASON`) rather than letting its absence
+read as "no festivals coming".
+
+**Two findings that change the build:**
+
+1. **The 2026 Diwali cluster is tighter than [04-festival §10](opportunities/04-festival.md)
+   assumed.** Narak Chaturdashi, Lakshmi Puja and Diwali **all fall on 2026-11-08 — one
+   date** — with Govardhan Puja 11-10 and Bhai Dooj 11-11. Five named festivals in four days.
+   `festival_group_code` clustering is therefore the difference between one message and
+   five, during the busiest week of the salon year. **Build it first, and use these exact
+   dates as the test fixture** — it is real data.
+2. **Owner decision: Diwali and Holi are `IDENTITY_BOUND`**, not `CULTURAL_BROAD` (D-053).
+   Greeting copy for them requires prior-year booking evidence; everyone else gets capacity
+   framing. Year 1 greets nobody for those two.
+3. **`salon_profiles.state` is free text, so Gate A as written would never match.**
+   `ProfileTab.tsx:226` is a plain 100-char input with the placeholder `"Maharashtra"`, saved
+   as `state.trim() || null` — there is no dropdown and no constraint. So the column holds
+   `"Maharashtra"`, `"maharashtra"`, `"MH"` or NULL, and comparing it directly against a
+   `region_scope` of `ARRAY['MH']` matches **nothing**. This is the kind of bug that ships:
+   `REGIONAL_ONLY` festivals would simply never fire, silently, and look like a data problem.
+   **Fix: `ai.state_code(TEXT)`**, emitted by the seed builder — lowercases, strips
+   non-letters (so `"M.H. "` and `"MAHARASHTRA"` both resolve), maps 34 states/UTs plus
+   common aliases (`Orissa`→`OD`, `Pondicherry`→`PY`, `Uttaranchal`→`UK`). **Unrecognised or
+   NULL returns NULL, which fails the region test** — a salon that never filled in its
+   address gets capacity copy, never a regional greeting. Fail closed.
+
+Remaining owner input is **verification** of the 37 rows against a panchang — not authoring.
+S10 is unblocked and generated.
 
 ---
 
@@ -294,9 +402,46 @@ Two things this plan adds:
 
 1. **P runs in parallel with F, S, E, and A.** It writes no migration, touches no production
    data, and lives in `scripts/offer_lab/`. Nothing in tracks F/S/E/A waits on it.
-2. **P1 is a hard gate on data handling:** the dump must be sanitised and the connection
-   **verified read-only before any run** — `load_real.py` asserts it by attempting a write
-   and requiring failure.
+2. ~~**P1 is a hard gate on data handling**~~ — **moot; see below.**
+
+### The real-data arm is cancelled · **decided 2026-08-08**
+
+Measured against the live database: **8 orgs, 10 branches, 23 customers, 71 COMPLETED
+invoices, first invoice 2026-06-25.** Six weeks of history. Per branch:
+
+```
+Main Branch    16 customers   58 invoices   2026-06-25 → 2026-08-07
+Kothrud         4 customers   12 invoices   2026-07-11 → 2026-08-05
+Baner           1 customer     1 invoice    2026-08-04
+```
+
+The real-data arm needs **≥6 months and ≥40 repeat customers per branch**. No branch is within
+an order of magnitude, and every branch is `STAGE_0_MANUAL_ONLY` under §5.1's own maturity
+rules — the engine would refuse to run on all of them.
+
+**So P11 is struck** (`backtest.py` on real branches, 3 truncation points) and **P1's STOP GATE
+is moot** — there is no dump to sanitise. Everything else in `SELECTION_VALIDATION.md` stands:
+P9 (longitudinal 26-period), P10 (closed-loop 52-period), P12 (sensitivity sweep), P13 (blind
+panel) and P14 (verdict) are synthetic or analytical and run unchanged.
+
+P13's blind panel becomes **more** important, not less: with no real calibration, an owner's
+judgment on 30 selected vs 30 rejected customers is the strongest external check available.
+
+**What this costs, stated plainly rather than glossed:** gap-bias calibration and donation rate
+— the two metrics that need *real* return behaviour — are **not measurable yet**. Synthetic
+archetypes validate non-degeneracy, stability and sensitivity only; recovering your own
+generator's parameters is circular and proves nothing about real customers. Two consequences:
+
+1. **Track R ships on weaker evidence than designed.** The live holdback (D15) becomes the only
+   real evidence rather than a confirmation of an offline result. It is already in from send
+   one, so the mechanism exists — it now carries more weight.
+2. **Do not report a donation rate or an uplift from synthetic data.** Fabricated precision
+   destroys owner trust faster than admitting you don't know yet (§4 L13).
+
+Revisit when any single branch reaches ~6 months and ~40 repeat customers. Until then this is
+evidence *for* the Stage 0 design: a 23-customer platform does not need an offer engine, it
+needs the recall call list, which is cheaper, converts better, and accumulates the data that
+unlocks Stage 1.
 
 ---
 
@@ -315,6 +460,64 @@ path with nothing to point at.
 
 ---
 
+## 8b. Track U — Owner UI
+
+**This track was missing from the plan until 2026-08-08.** Doc [09 §3](09-data-contracts.md)
+specifies eleven card kinds and [09 §10](09-data-contracts.md) specifies the rulebook field by
+field, but no task built either, so M2 would have shipped as working endpoints and
+`ai.proposals` rows **the owner had no screen to see.** A proposal nobody can look at cannot be
+approved, which is the one thing the entire engine waits on.
+
+### What already exists — less to build than it appears
+
+`salon-erp-base/src/components/chat/` is real and working: `MessageRenderer.tsx` switches on
+`part.type` over `text | card | audio | image`, and `CardMessage.tsx` renders
+`{title, rows, actions}`. Every existing tool already returns that shape — `financial.py:63`
+emits `ui_card: {title, rows}`.
+
+**So the generic card path is built.** Doc 09's eleven "kinds" are mostly this one renderer
+with different rows. Only three need genuinely new components, because they carry interaction
+rather than presentation:
+
+| Kind | Build? |
+|---|---|
+| `financial_summary`, `service_table`, `staff_breakdown`, `stylist_metrics`, `commission_table`, `customer_list`, `catalog_table` | **no** — already flow through `CardMessage` |
+| `derivation` | **yes** — steps, assumptions, exclusions; owner disagreement surfaces in `groups[].excluded` |
+| `comparison` | **yes** — two periods with deltas |
+| `opportunity_list` | **yes** — per-row include/exclude toggles, the funnel, `needs_your_call` |
+| `proposal_detail` | **yes** — plays, message previews, approve/reject |
+
+| ID | Task | Session | Doc |
+|---|---|---|---|
+| **U1** | Extend `chat/types.ts` + `MessageRenderer` with the closed `kind` enum and a **graceful unknown-kind fallback** | **A6 / S6** | [09 §3](09-data-contracts.md) |
+| **U2** | `cards/DerivationCard.tsx` + `ComparisonCard.tsx` | **A6 / S6** | [09 §3](09-data-contracts.md) |
+| **U3** | `cards/OpportunityListCard.tsx` — funnel, per-row include/exclude, `needs_your_call` section, `used_assumed_cogs` warning | S8 | [09 §3](09-data-contracts.md) |
+| **U4** | `pages/ai/OfferProposalPage.tsx` (route `/ai/offers`, **OWNER only**) — plays, previews, approve/reject with the fixed reason enum | S8 | [09 §7](09-data-contracts.md) |
+| **U5** | `settings/OfferRulesScreen.tsx` — Tier 1 six fields + Tier 2 "Advanced" | S11 | [09 §10](09-data-contracts.md) |
+| **U6** | `components/CapabilityInbox.tsx` — 2–3 cards, each with evidence + what it unlocks | S11 | [09 §10 Tier 3](09-data-contracts.md) |
+| **U7** | `stage_blockers` strip on the proposal page → deep-link to `ServicesScreen` | S11 | [09 §10 Tier 4](09-data-contracts.md) |
+| **U8** | Billing-screen **"Apply to this bill"** control | S13 (with E20) | [08 §11](08-opportunity-finder.md) |
+
+**U1 and U2 are A6, not new work — and S6 is already running.** A6 in §6 reads
+"`derivation` + `comparison` card renderers", which is exactly U1 + U2. Listing them twice
+would have had S8 rebuild what S6 shipped, or worse, both sessions editing `MessageRenderer.tsx`
+in parallel. **A6 owns them; S8 builds on top.** So S8's real scope is U3 + U4 only, and its
+first act is to read what S6 left in `chat/`.
+
+**U8 stays with E20, not with the UI sessions.** It is the walk-in attribution path, and
+without it attribution only covers customers who book online — a minority of Indian salon
+customers, and a biased sample that would skew every feedback edge toward the online segment.
+
+Constraints for every U task, from `salon-erp-base/CLAUDE.md`: **vanilla CSS or CSS Modules, no
+utility classes.** All `ai`-schema data comes from the orchestrator, **never PostgREST** — `ai`
+is not an exposed schema, so there is no route to it by design.
+
+**U1's fallback is load-bearing.** The PWA is a cached service-worker app, so old clients
+receive new card kinds for some time after a deploy. An untested fallback is a white screen for
+users mid-rollout.
+
+---
+
 ## 9. Deployment
 
 | ID | Task | Notes |
@@ -328,15 +531,20 @@ path with nothing to point at.
 
 ## 10. What ships when
 
-| Milestone | Contains | Owner-visible value |
-|---|---|---|
-| **M0** | G1–G3, F1–F4, F9 | nothing yet — the floor everything stands on |
-| **M1** | F5, F3, F8 | lapsed list is correct; chat streams; prompt cache earns its discount |
-| **M2** | S1–S8, E1–E6, E16–E18 | **birthday + callback proposals, approve/reject.** The first real feature |
-| **M3** | E7–E10, S10 | churned + festival |
-| **M4** | A1–A6 | the salary question, comparisons, derivations |
-| **M5** | E11–E15, E19–E22 | LLM offer assignment, dispatch, attribution |
-| **M6** | R1–R5 | regular due — **after** Phase 0 |
+| Milestone | Contains | Session | Owner-visible value |
+|---|---|---|---|
+| **M0** | G1–G3, F1–F3, F9 | S1, S2 ✅ | nothing yet — the floor everything stands on |
+| **M2** | S1–S9, S11–S12, E1–E6, E16–E18, **U3–U4** | S4, S5, S8 | **birthday + callback proposals, approve/reject, on a screen.** The first real feature |
+| **M4** | A1–A6 (**= U1, U2**) | S6 | the salary question, comparisons, derivations |
+| **M1** | F4, F5, F6, F7, F8 | S9 | lapsed list correct; chat streams |
+| **M3** | E7–E10, S10 | S10 | churned + festival |
+| — | **U5–U7** | S11 | rulebook fillable; capability inbox |
+| **M5** | E11–E15, E19–E22, **U8** | S12, S13 | LLM assignment, dispatch, attribution |
+| **M6** | R1–R5 | S14 | regular due — after Phase 0 |
+| — | D1–D4 | S15 | runs itself weekly, one branch |
+
+**M2 requires U3–U4**, and inherits U1–U2 from M4's A6. Without them the proposal exists only as
+a database row. That was the gap track U closes — see §8b.
 
 M2 is the milestone that matters. It is a complete vertical slice — finder → eligibility →
 draft → card → approve → dispatch — with **no unvalidated model anywhere in it.** Everything
@@ -358,19 +566,41 @@ Blocking, in order:
    authenticated to a **different account** — `supabase projects list` shows only
    `yoincnfnbwbvffalkcly` and `bijivuhguitbqdkvdopg`. The spike is written and will not
    run without it, by design.
-1. **Festival dates + MAJOR/MINOR ratings** — blocks S10 → E10. (G4)
-2. **Does Meta accept `/` in a dynamic URL suffix?** T1's `m/` base suggests the slash lives
-   in the *approved base path*, so `/o/` may need to be baked into the approved URL rather
-   than passed as a suffix. Blocks E20 and every template submission.
+1. ~~**Festival dates + MAJOR/MINOR ratings**~~ — **CLEARED 2026-08-08** (G4). 21 identities,
+   37 cited instances, runway 2028-03-27, Diwali double-sourced, S10 generated. Four dates
+   deliberately unseeded; **wedding muhurat season still needs a panchang source** —
+   non-blocking (its absence is reported on every build and by the staleness guard), but it is
+   the highest-revenue window in a salon's year, so it is worth sourcing before the next
+   festival season.
+2. ~~**Does Meta accept `/` in a dynamic URL suffix?**~~ — **ANSWERED 2026-08-08: yes, and the
+   question is closed.** All five templates are **approved** with
+   `https://booking.hivance.app/o/{{1}}`, and the same mechanism is already live in production
+   for `/r/` (receipts) and `/m/` (manage booking). E20 is unblocked. Do not re-open this.
 3. **Commission model per branch.** If `GROSS_PERCENTAGE`, cash and percentage discounts are
    forbidden outright and the live menu shrinks further. Blocks E12's real behaviour, not its
    code.
 4. **`max_discount_pct = 20` and `min_margin_floor_pct = 55` are placeholders.** Confirm
    before the first real send.
-5. **Five new WhatsApp templates** (M2–M6 in the plan's §5.8) are each a separate async Meta
-   approval on the critical path. **Submit early.** Build all five with
-   `https://booking.hivance.app/o/{{1}}` as the approved button URL — free at submission,
-   expensive to retrofit.
+6. **`catalog_items.cost_price` has no write path.** Verified: the column exists in the
+   schema and has **zero references anywhere in `salon-erp-base/src`**. So every margin
+   check runs on `assumed_service_margin_pct` and sets `used_assumed_cogs = TRUE`. Not
+   blocking — the design handles it honestly (E12 records the flag, the proposal shows a
+   warning) — but it is the largest live gap between the design and the code, and the
+   `stage_blockers` path in [09 §10](09-data-contracts.md) is how it gets closed without
+   building a COGS form.
+5. ~~**Five new WhatsApp templates**~~ — **CLEARED 2026-08-08. All five are APPROVED by Meta**,
+   each carrying `https://booking.hivance.app/o/{{1}}`. Cards are in
+   `WHATSAPP_MESSAGE_DESIGN.md:912-1090`. Nothing on the critical path remains here.
+
+7. **Cloud Scheduler API is not enabled** on `salonos-500214` — the *only* GCP gap. Everything
+   else is provisioned and live: Cloud Run (`gemini-orchestrator-mipi5j6y6q-el.a.run.app`),
+   three Cloud Build triggers on push to `main`, Vertex, Secret Manager, Artifact Registry, 16
+   secrets. One command at D3: `gcloud services enable cloudscheduler.googleapis.com`.
+
+8. **`AI_DATABASE_URL` is not yet in Secret Manager.** Must be a *distinct* connection string
+   for the `ai_gateway` role. `DATABASE_URL` exists but is consumed by ADK's
+   `DatabaseSessionService` — reusing it would run the gateway as that role and defeat G2's
+   entire purpose.
 
 Non-blocking but decide before M5: whether the bridge gains a service-key campaign path (a
 security change needing its own review) or dispatch stays inside the owner's approve request

@@ -884,5 +884,282 @@ T&C apply. You can stop promotional messages any time.
 
 ---
 
+## 15. Five new cards — regular offer engine, NOT YET SUBMITTED
+
+T10–T14 below are authored for the opportunity-finder engine
+(`docs/architecture/opportunities/`) and are drafted in T9's exact format. **They have not
+been submitted to Meta and carry no `Active` status** — unlike T1–T9 above, which are the
+live record of what Meta approved. The owner submits these; this document only writes the
+cards.
+
+One template per emotional register, not per offer type — the offer detail is pre-composed
+into a body variable by code, the same `billLine()` discipline as the original nine. That is
+how five templates cover the birthday / win-back / personal-recall / festival / off-peak
+registers used by the five finders in `docs/architecture/opportunities/`.
+
+All five: **Category `Marketing`**, language `English (IND)` (`en_IN`), footer carries the
+opt-out line, plus a **Button 2 Quick Reply** labelled exactly `Stop` (matches the
+`whatsappController.js:64` regex — do not reword). Button 1 is a dynamic CTA URL,
+base `https://booking.hivance.app/o/` + `{{1}}` — a **new** route; it does not exist in
+`booking-portal` yet (§1.2 lists only `/r/`, `/m/`, `/visits`), same build dependency `/r/`
+and `/m/` already have on T1–T8. The token itself must not contain a `/` — see the note at
+the end of this section.
+
+---
+
+### 🔹 T10 · Birthday Treat
+
+- **Template Name:** `hivance_birthday_treat_v1`
+- **Category:** `Marketing` *(Must select Marketing!)*
+- **Language:** `English (IND)` (`en_IN`)
+- **Header Type:** `Text` $\rightarrow$ `Happy birthday!`
+
+**Body Text:** *(Copy & Paste)*
+```text
+Hello {{1}},
+
+{{2}} is marking your birthday with {{3}} on your next visit.
+
+⏳ Valid until {{4}}
+
+To book, tap below or call {{5}} today.
+```
+
+**Footer Text:** *(Copy & Paste)*
+```text
+T&C apply. You can stop promotional messages any time.
+```
+
+**Buttons Setup:**
+- **Button 1 (CTA):** `Visit Website` $\rightarrow$ Label: `Book now` | URL Type: `Dynamic` | Website URL: `https://booking.hivance.app/o/{{1}}`
+- **Button 2 (Quick Reply):** `Quick Reply` $\rightarrow$ Label: `Stop`
+
+**Sample Variable Values for Meta:**
+- Body `{{1}}`: `Rahul`
+- Body `{{2}}`: `Sharma Hair Studio`
+- Body `{{3}}`: `a free head massage add-on`
+- Body `{{4}}`: `20 August 2026`
+- Body `{{5}}`: `+91 94227 67020`
+- Button 1 `{{1}}`: `bday-k3n8xq2m`
+
+**Why this shape.** [`01-birthday.md §5`](docs/architecture/opportunities/01-birthday.md)
+biases this class toward `ADDON_FREE`/`UPGRADE`, away from `DISCOUNT_CASH` — a percentage
+off on a birthday reads as a coupon and trains an annual expectation. `{{3}}` is pre-composed
+by code so the template never has to branch. No exclamation marks, no emotion words, per
+`WHATSAPP_MESSAGE_DESIGN.md §5`.
+
+---
+
+### 🔹 T11 · We Miss You
+
+- **Template Name:** `hivance_we_miss_you_v1`
+- **Category:** `Marketing` *(Must select Marketing!)*
+- **Language:** `English (IND)` (`en_IN`)
+- **Header Type:** `Text` $\rightarrow$ `We miss you`
+
+**Body Text:** *(Copy & Paste)*
+```text
+Hello {{1}},
+
+{{2}} noticed it has been a while since your {{3}}.
+
+{{4}} is available on your next visit.
+⏳ Valid until {{5}}
+
+To book, tap below or call {{6}} today.
+```
+
+**Footer Text:** *(Copy & Paste)*
+```text
+T&C apply. You can stop promotional messages any time.
+```
+
+**Buttons Setup:**
+- **Button 1 (CTA):** `Visit Website` $\rightarrow$ Label: `Book now` | URL Type: `Dynamic` | Website URL: `https://booking.hivance.app/o/{{1}}`
+- **Button 2 (Quick Reply):** `Quick Reply` $\rightarrow$ Label: `Stop`
+
+**Sample Variable Values for Meta:**
+- Body `{{1}}`: `Priya`
+- Body `{{2}}`: `Sharma Hair Studio`
+- Body `{{3}}`: `haircut and colour`
+- Body `{{4}}`: `15% off`
+- Body `{{5}}`: `31 August 2026`
+- Body `{{6}}`: `+91 94227 67020`
+- Button 1 `{{1}}`: `winback-r7m2k9xq`
+
+**Why this shape.** [`03-churned.md §5`](docs/architecture/opportunities/03-churned.md) is
+the **one** class where a real discount is the right instrument — the relationship has
+already ended, so there is no price integrity left to protect. `{{3}}` is the "usual
+service" variable the doc calls for explicitly, so the message references real history
+instead of reading as a cold broadcast.
+
+---
+
+### 🔹 T12 · Personal Check-in
+
+- **Template Name:** `hivance_personal_checkin_v1`
+- **Category:** `Marketing` *(Must select Marketing!)*
+- **Language:** `English (IND)` (`en_IN`)
+- **Header Type:** `Text` $\rightarrow$ `A note for you`
+
+**Body Text:** *(Copy & Paste)*
+```text
+Hello {{1}},
+
+This is {{2}} from {{3}}. {{4}}.
+
+To book, tap below or call {{5}} anytime.
+```
+
+**Footer Text:** *(Copy & Paste)*
+```text
+T&C apply. You can stop promotional messages any time.
+```
+
+**Buttons Setup:**
+- **Button 1 (CTA):** `Visit Website` $\rightarrow$ Label: `Book now` | URL Type: `Dynamic` | Website URL: `https://booking.hivance.app/o/{{1}}`
+- **Button 2 (Quick Reply):** `Quick Reply` $\rightarrow$ Label: `Stop`
+
+**Sample Variable Values for Meta:**
+- Body `{{1}}`: `Priya`
+- Body `{{2}}`: `Anjali`
+- Body `{{3}}`: `Sharma Hair Studio`
+- Body `{{4}}`: `Your colour touch-up looked due, so I thought I would check in`
+- Body `{{5}}`: `+91 94227 67020`
+- Button 1 `{{1}}`: `checkin-4k2pxq9m`
+
+**Why this shape.** [`02-final-callback.md §5`](docs/architecture/opportunities/02-final-callback.md):
+*"a stylist ringing from the salon's own number beats any template"* — this is the fallback
+for salons that won't call, signed by the stylist via `{{2}}`. Category is still `Marketing`
+per this section's header, but the copy is written to avoid the marketing register entirely —
+that tension is the point of this template.
+
+---
+
+### 🔹 T13 · Festive Booking Slots
+
+- **Template Name:** `hivance_festive_slots_v1`
+- **Category:** `Marketing` *(Must select Marketing!)*
+- **Language:** `English (IND)` (`en_IN`)
+- **Header Type:** `Text` $\rightarrow$ `Festive bookings open`
+
+**Body Text:** *(Copy & Paste)*
+```text
+Hello {{1}},
+
+{{2}} is taking {{3}} bookings now.
+
+{{4}}
+⏳ Valid until {{5}}
+
+To book, tap below or call {{6}} today.
+```
+
+**Footer Text:** *(Copy & Paste)*
+```text
+T&C apply. You can stop promotional messages any time.
+```
+
+**Buttons Setup:**
+- **Button 1 (CTA):** `Visit Website` $\rightarrow$ Label: `Book now` | URL Type: `Dynamic` | Website URL: `https://booking.hivance.app/o/{{1}}`
+- **Button 2 (Quick Reply):** `Quick Reply` $\rightarrow$ Label: `Stop`
+
+**Sample Variable Values for Meta:**
+- Body `{{1}}`: `Rahul`
+- Body `{{2}}`: `Sharma Hair Studio`
+- Body `{{3}}`: `Diwali`
+- Body `{{4}}`: `Book early to get your preferred time.`
+- Body `{{5}}`: `5 November 2026`
+- Body `{{6}}`: `+91 94227 67020`
+- Button 1 `{{1}}`: `diwali-r7m2k9xq`
+
+**Why this shape — `{{4}}` is the one variable that must carry two different meanings.**
+Templates cannot branch, so [`04-festival.md §5`](docs/architecture/opportunities/04-festival.md)
+requires this line be pre-composed per send:
+- **Early-bird (T−14 to T−8):** `{{4}}` = `Book early to get your preferred time.` — sell
+  certainty of a slot, never a discount; demand is coming anyway.
+- **Peak (T−7 to T+2):** `{{4}}` = the add-on/bundle/upgrade offer line. **Never a price
+  cut** — the salon is capacity-constrained, not demand-constrained, in this window.
+
+One template covers both because the finder decides which line to compose, not the template.
+
+---
+
+### 🔹 T14 · Quiet-Hours Offer
+
+- **Template Name:** `hivance_quiet_hours_v1`
+- **Category:** `Marketing` *(Must select Marketing!)*
+- **Language:** `English (IND)` (`en_IN`)
+- **Header Type:** `Text` $\rightarrow$ `Quiet-hours offer`
+
+**Body Text:** *(Copy & Paste)*
+```text
+Hello {{1}},
+
+{{2}} has open slots this week, and {{3}} for booking one.
+
+⏳ Valid until {{4}}
+
+To book, tap below or call {{5}} today.
+```
+
+**Footer Text:** *(Copy & Paste)*
+```text
+T&C apply. You can stop promotional messages any time.
+```
+
+**Buttons Setup:**
+- **Button 1 (CTA):** `Visit Website` $\rightarrow$ Label: `Book now` | URL Type: `Dynamic` | Website URL: `https://booking.hivance.app/o/{{1}}`
+- **Button 2 (Quick Reply):** `Quick Reply` $\rightarrow$ Label: `Stop`
+
+**Sample Variable Values for Meta:**
+- Body `{{1}}`: `Rahul`
+- Body `{{2}}`: `Sharma Hair Studio`
+- Body `{{3}}`: `20% off is available on Tuesday afternoons`
+- Body `{{4}}`: `16 August 2026`
+- Body `{{5}}`: `+91 94227 67020`
+- Button 1 `{{1}}`: `quiet-k3n8xq2m`
+
+**Why this shape.** Serves the `regular_due` finder
+([`05-regular-due.md`](docs/architecture/opportunities/05-regular-due.md)) and the
+occupancy-gate off-peak fill case in `plan.md` — `{{3}}` is pre-composed so both a flat
+discount and a bundle/add-on line fit the same slot without a template edit.
+
+---
+
+### A note on the dynamic URL suffix — reported, not assumed
+
+The S3 brief asked whether Meta accepts a `/` inside the dynamic suffix, since a slash in
+the wrong place silently shifts a route. The evidence already in this document:
+
+- T1/T2/T4 register base `https://booking.hivance.app/m/` with `{{1}}` as a bare token
+  (`k3n8xq2m`) — the `/m/` segment is baked into the **approved static base**, never passed
+  through the variable.
+- T5 registers base `https://booking.hivance.app/r/` the same way; T6–T8 register
+  `https://bill.hivance.app/r/` (a Vercel alias of the same project).
+- T9 registers the bare root `https://booking.hivance.app/` with `{{1}}` as a slug
+  (`texture-salon`) — no path segment inside the variable there either.
+
+**In every one of the nine approved templates, the dynamic suffix itself never contains a
+`/`.** That is consistent with — but does not prove — "Meta rejects a slash inside a
+button-URL variable." It is equally consistent with "nobody happened to need one." T10–T14
+above follow the same pattern (`{{1}}` is a bare token, `/o/` lives in the static base), so
+they carry no risk either way.
+
+**What remains unconfirmed:** whether the YCloud/Meta template validator would actually
+reject a `{{1}}` value containing `/` at send time, since no existing template has ever
+tried it. If a future template needs a nested path in the dynamic portion, test it in the
+YCloud console with a literal `/` in the sample value before relying on it — don't infer an
+answer from absence of a counterexample.
+
+**Also flagged, not fixed here:** `booking.hivance.app/o/{token}` does not exist yet in
+`booking-portal`'s route list (§1.2). It needs the same treatment `/r/{token}` (§2) and
+`/m/{token}` already have — a resolver, a page, a decision on whether it requires the
+`allow_customer_cancellation`-style per-salon gating — before Button 1 on any of T10–T14
+does anything but 404. Out of scope for this authoring pass; flagging so it isn't mistaken
+for done.
+
+---
+
 ## ⚡ What to do after submitting:
 As soon as you submit these in YCloud, Meta's AI will review them (usually within 5-15 minutes). Once they show as **Active**, let me know and we will connect them in your app's codebase! 

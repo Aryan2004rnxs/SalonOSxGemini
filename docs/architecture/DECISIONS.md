@@ -834,6 +834,219 @@ an auth bug. Nothing fails at wiring time.
 
 ---
 
+### D-052 — The `ai_gateway` membership grant needs `WITH SET TRUE, INHERIT FALSE` (PG16+)
+**2026-08-07** · ACTIVE · Owner doc: [02 §6](02-identity-and-data-access.md), S1
+
+**Decision.** `ai_01_schema_and_roles.sql` must grant the gateway role with both options
+explicit:
+
+```sql
+GRANT ai_gateway TO <connecting_role> WITH SET TRUE, INHERIT FALSE;
+```
+
+**Why `SET TRUE`.** PostgreSQL 16 split role membership into three independent options —
+ADMIN (may grant onwards), SET (may `SET ROLE` to it), INHERIT (privileges apply
+ambiently) — and **`CREATE ROLE` grants its creator ADMIN only.** Measured on the live
+database (PG 17.6): immediately after `CREATE ROLE`, `pg_auth_members` held
+`{admin_option: True, set_option: False, inherit_option: False}`. Without `SET TRUE` the
+gateway raises `permission denied to set role "ai_gateway"` on its first request.
+
+**Why `INHERIT FALSE`.** This is the security half, not a formality. With inheritance, the
+gateway would carry `authenticated`'s privileges *ambiently* — so a code path that forgot
+to inject claims would still read rows, under whatever identity the pool happened to hold.
+With `INHERIT FALSE` it reads **0 rows** until it has explicitly switched and injected
+claims: the G2 spike asserts exactly this. Fail-closed by construction rather than by
+remembering.
+
+**Why this is recorded.** The first G2 run failed and looked like a managed-Supabase
+platform restriction — the kind of result that would have triggered the Mode B fallback in
+[02 §9](02-identity-and-data-access.md#9-stop-gates-before-implementation) and reshaped F1
+for no reason. It was a missing clause in the spike. **A gate failure is a claim about the
+platform; verify the claim before acting on it.** This bites identically on any
+self-hosted PG16+, so it is not Supabase-specific.
+
+---
+
+### D-053 — Festival sensitivity is handled by three gates and a copy variant; **no religion field anywhere**
+**2026-08-08** · ACTIVE · Owner doc: [opportunities/04-festival §2.5](opportunities/04-festival.md)
+
+**Decision.** A festival message must never assert that its recipient observes the
+festival unless there is behavioural evidence. Enforced by three gates — **scope**
+(`region_scope` × `salon_profiles.state`, plus owner-set `branch_festival_importance`),
+**register** (`ai.festivals.sensitivity_class`), and **evidence** (prior-year booking in
+the festival window) — resolving to `copy_variant ∈ ('GREETING','CAPACITY')` in SQL before
+the copywriter runs.
+
+**No `religion` column is added to `customers`, or anywhere else.** Three reasons, each
+sufficient: name-based inference is unreliable in India specifically, where surnames cross
+communities and religions; religion is sensitive personal data under the DPDP Act 2023, and
+inferring it without consent into a multi-tenant table staff can read is a real liability;
+and **it does not solve the problem anyway.** The failure is not the timing of the message
+but the **assertion** in it. *"Happy Raksha Bandhan"* claims the recipient has a sibling and
+observes the ritual; *"we're fully booked Friday — book early"* claims nothing and is a
+perfectly good festival-week campaign.
+
+So an `IDENTITY_BOUND` festival still runs — at `CAPACITY`, with no greeting. **The festival
+is not suppressed; the claim about the person is.** Year 1 greets nobody, the campaign
+generates the bookings that become the evidence, and year 2 the greeting variant has a real
+list. It bootstraps out of its own cold start without ever asking anyone their religion.
+
+**Diwali and Holi are `IDENTITY_BOUND` by owner decision (2026-08-08)**, not by default
+reasoning — both are commonly argued to be `CULTURAL_BROAD`. Recorded because a later
+session will otherwise "correct" it.
+
+**Locality needs no new column — but it does need a normaliser.**
+`salon_profiles.state`/`city`/`pincode` already exist (`001_booking_portal.sql:339`), so no
+migration to `public` is required. However `state` is **free text**: `ProfileTab.tsx:226` is a
+plain 100-char input with the placeholder `"Maharashtra"`, saved as `state.trim() || null`. No
+dropdown, no CHECK, optional. So `salon_profiles.state = ANY(region_scope)` against `{'MH'}`
+matches **nothing**, and `REGIONAL_ONLY` festivals would never fire — silently, looking like a
+data-entry problem rather than a join that cannot match.
+
+Gate A therefore compares **`ai.state_code(salon_profiles.state)`**, emitted by
+`scripts/build_festival_seed.mjs` alongside the data whose codes it resolves: lowercase, strip
+non-letters, map 34 states/UTs plus real-world aliases (`Orissa`→`OD`, `Pondicherry`→`PY`,
+`Uttaranchal`→`UK`). **Unrecognised or NULL returns NULL, which fails the region test** — an
+address-less salon gets capacity copy, never a regional greeting. Fail closed. `region_scope`
+holds `ALL` or ISO-3166-2 codes only; **never a zone name like `NORTH`**, because there is no
+zone column to compare against.
+
+---
+
+### D-054 — The brand veto is separate from the margin veto, and neither is a scoring weight
+**2026-08-08** · ACTIVE · Owner doc: [09 §9](09-data-contracts.md), [08 §6](08-opportunity-finder.md)
+
+**Decision.** `ai.offer_catalog` carries `brand_risk`, `erodes_price_perception` and
+`tier_viability`; `ai.salon_rulebook` carries `brand_posture` and `max_brand_risk`. Two new
+clauses gate the menu, both vetoes:
+
+```sql
+AND (tier_viability ->> branch.pricing_tier) <> 'UNVIABLE'
+AND NOT (rulebook.brand_posture = 'PREMIUM_PROTECTED' AND erodes_price_perception)
+AND brand_risk_rank(brand_risk) <= brand_risk_rank(rulebook.max_brand_risk)
+```
+
+**Why separate from margin.** Margin asks *can I afford this?* — arithmetic, already a hard
+veto in [08 §7](08-opportunity-finder.md). Brand asks *should I be seen doing this?* —
+perception. A 20%-off at a luxury salon can clear a 55% margin floor comfortably and still
+be the wrong move. Conflating them is why luxury salons receive plausible-looking bad
+suggestions.
+
+**Why never a weight.** Put either inside `NET` and a sufficiently high-uplift customer
+carries a brand-destroying discount to a positive total. The same argument as D-013 for
+margin, and it holds identically here.
+
+**`tier_viability` uses `pricing_tier`, not `plans/offers.md`'s T1–T4**, which conflates
+price band with chain size. Collapse T1→`BUDGET`, T2+T4→`MID`, T3→`LUXURY`; chain size is
+dropped — it is not a property of an offer. `subscription_tier` is **Hivance billing** and
+must never be read as a price band.
+
+**The catalog stays global — 24 rows, no `org_id`.** Per-salon rows would mean 36,000 rows
+at 1500 branches and no way to fix a mistake once. Per-salon *behaviour* comes from the join
+(`4 business_goal × 3 brand_posture × 3 pricing_tier × 3 context_mode` = 108, plus
+free-form `forbidden_offer_codes`). **The catalog holds physics; the rulebook holds policy.**
+And the catalog holds **no discount numbers at all** — the value is `min()` of four
+constraints computed per customer per run.
+
+---
+
+### D-055 — `LOYALTY_POINTS`, `PREPAID_PASS` and `GIFT_CARD_BONUS` ship disabled; `HAS_LOYALTY` gets no resolver
+**2026-08-08** · ACTIVE · Owner doc: [09 §9](09-data-contracts.md)
+
+**Decision.** Seed all three rows with `is_enabled_globally = FALSE` and
+`disabled_reason = 'no balance storage exists; flip when the wallet ships'`. Implement **no**
+`HAS_LOYALTY` resolver in Phase 1.
+
+**Why.** `branches.enable_wallets BOOLEAN DEFAULT FALSE` exists
+(`salonos_schema.sql:304`) and is read in `AuthContext.tsx:107` — so the flag is real. But
+**no points or credit storage exists in migrations 001–024**: no ledger, no balance column,
+no redemption path. The flag gates an onboarding toggle and nothing downstream. These offers
+are therefore undeliverable *even at salons where the flag is on* — they would promise
+points that cannot be issued or spent. Gating on the flag would have looked correct and
+shipped a broken promise.
+
+**Why no resolver, rather than a resolver returning false.** `enable_wallets` (customer
+credit, unbuilt) and `message_wallet_balance` (WhatsApp send credit, built and debited on
+every campaign — `010_wallet_and_unread_rpcs.sql:49`) are one letter apart in conversation.
+With no resolver there is nothing to mis-wire; a resolver reading the wrong column would
+gate offers on messaging credit, which is plausible enough to survive review.
+
+The rows exist so the catalog remains a complete description of the mechanism space and the
+menu query needs no special case. `disabled_reason` is what distinguishes "deliberately off"
+from "forgotten".
+
+---
+
+### D-056 — The festival seed is generated from cited CSVs by a script that refuses to emit
+**2026-08-08** · ACTIVE · Owner doc: [opportunities/04-festival §2](opportunities/04-festival.md)
+
+**Decision.** `ai_10_seed_festivals.sql` is a **generated artefact**, built by
+`scripts/build_festival_seed.mjs` from `docs/data/festivals.csv` and
+`docs/data/festival_calendar_<year>.csv`. It is never hand-edited. The script exits non-zero
+and writes nothing when any row has a blank `source_url`, an unknown `festival_code`, a past
+date, an impossible date, a duplicate `(code, date)`, an `end_date`/`is_range` mismatch, an
+unknown `sensitivity_class`, a `service_categories` value outside `catalog_items.category`, an
+unmapped `region_scope` code, or when the runway is under 18 months.
+
+**Why a script and not a STOP GATE.** A gate depends on a session *choosing* to stop, and the
+documented failure mode of a capable model on a large plan is filling a gap plausibly instead
+of asking. Dhanteras is the concrete case: it is conventionally two days before Lakshmi Puja,
+which would give 2026-11-06, and every reachable source page 404s. That inference is exactly
+what a hurried session would write down. The script makes it impossible — an uncited row cannot
+become SQL. **Prefer a mechanical refusal to a documented gate wherever the check can be
+automated**; a wrong Diwali date is a wrong campaign in front of every customer of every salon
+simultaneously, in the busiest week of the salon year.
+
+**The runway refusal is the load-bearing one, because a stale calendar fails OPEN.** With no
+future rows, every festival gate passes and the engine discounts straight through Diwali. An
+alarm *beside* the data is not enough — the refusal has to sit in the path of the person who
+has to fix it. It proved itself during the initial build: 2026+2027 satisfied the original
+"through 2027-05" reading but not 18 months measured from 2026-08, so the script refused and
+forced `festival_calendar_2028.csv`. That is the 2028-in-a-hurry scenario, caught in 2026.
+
+**CSV is the interface, SQL is the artefact** — a spreadsheet is what someone will actually
+edit next year. The parser is a real RFC4180-ish state machine rather than a split on commas,
+because `source_note` is free text that will eventually contain one, and a silently misaligned
+row is the single failure this whole mechanism exists to prevent.
+
+**Four dates are deliberately absent** (Dhanteras ×2, Navratri start 2026, Anant Chaturdashi
+2027) and `MUHURAT_SEASON` has zero instances. The builder reports the orphan on every run so
+its absence never reads as "no festivals coming".
+
+---
+
+### D-057 — Track U's card renderers belong to A6, and Phase 0 is synthetic-only
+**2026-08-08** · ACTIVE · Owner doc: [IMPLEMENTATION_PLAN §8b](IMPLEMENTATION_PLAN.md)
+
+**Decision.** Two ownership corrections found while writing the wave plan, recorded because both
+were duplications that would have surfaced as merge conflicts rather than as errors.
+
+**U1 and U2 are task A6, owned by session S6 — not new work in S8.** §6 has always listed A6 as
+"`derivation` + `comparison` card renderers", which is precisely what track U named U1 and U2
+when it was added earlier the same day. Listed twice, either S8 rebuilds what S6 shipped, or —
+worse, because S6 was already in flight — both sessions edit
+`salon-erp-base/src/components/chat/MessageRenderer.tsx` in parallel. **S8's real scope is U3 and
+U4 only**, and S8 therefore moves behind S6 in the wave order rather than beside it. The general
+rule this makes explicit: a new track must be reconciled against the existing task list before it
+gets session assignments, because tracks are cross-cutting and tasks are not.
+
+**Phase 0's real-data arm is cancelled, not deferred.** Measured against the live database:
+23 customers, 71 COMPLETED invoices, six weeks of history, best branch 16 customers. The bar is
+≥40 repeat customers and ≥6 months **per branch** — roughly 20× short, and every branch is
+`STAGE_0_MANUAL_ONLY` by the engine's own maturity rules. So P1 and P11 are struck, no dump is
+produced, and no `load_real.py` is written. **The honest cost:** gap-bias calibration and
+donation rate become *not measurable*, not *passed* — synthetic data validates non-degeneracy and
+robustness only, since recovering your own generator's parameters is circular. This puts the
+whole evidential weight on the live holdback (D-015, D15) and on P13's blind panel, which is now
+the strongest external check available. Revisit when any single branch reaches ~6 months and ~40
+repeat customers.
+
+**Why this is evidence for the design rather than against it.** The engine refuses to run on this
+much data, which is exactly what Stage 0 is for. The failure mode worth naming is the opposite
+one: a harness that reports a synthetic pass as a real one, and a session that then builds on it.
+
+---
+
 ## Reversal index
 
 The entries most likely to be re-litigated, and the one-line reason not to:
@@ -852,3 +1065,15 @@ The entries most likely to be re-litigated, and the one-line reason not to:
 | D-047 | drafting into `public.active_campaigns` | `get_public_offers` makes that row customer-visible immediately |
 | D-050 | filtering on `customers.branch_id` | nullable first-seen-at stamp; no writer updates it, so it silently drops legacy rows and misattributes switchers |
 | D-051 | `AgentTool` for specialists | strips `temp:` identity **silently** — reads as `None`, surfaces as an auth error elsewhere |
+| D-052 | granting `ai_gateway` without `INHERIT FALSE` | the gateway would read rows ambiently when claims injection was skipped, instead of failing closed |
+| D-053 | a `religion` column, or name-based community inference | unreliable on Indian surnames, sensitive data under DPDP 2023, and it does not fix the actual failure — which is the *assertion* in the copy, not the timing |
+| D-053 | suppressing `IDENTITY_BOUND` festivals entirely | throws away the busiest revenue week; `CAPACITY` copy carries no claim about the recipient |
+| D-054 | per-salon `offer_catalog` rows | 36,000 rows at 1500 branches and no way to fix a mistake once; behaviour belongs in the join, not in forked data |
+| D-054 | `brand_risk` or `margin_pct` as a scoring term | a high-uplift customer then carries a brand- or margin-destroying discount to a positive total |
+| D-055 | gating loyalty offers on `enable_wallets` | the flag exists but no balance storage does — it would promise points that cannot be issued or spent |
+| D-053 | comparing `salon_profiles.state` to `region_scope` directly | the column is free text (`ProfileTab.tsx:226`), so `"Maharashtra" = ANY('{MH}')` is false and `REGIONAL_ONLY` festivals never fire — **silently**. Go through `ai.state_code()` |
+| D-053 | zone names (`NORTH`, `WEST`) in `region_scope` | there is no zone column to compare against; enumerate ISO-3166-2 state codes even when verbose |
+| D-056 | hand-writing `ai_10_seed_festivals.sql` | a gate relies on a session choosing to stop; a build script that cannot emit an uncited date removes the choice |
+| D-057 | assigning the card renderers to S8 | they are A6, already owned by S6; two sessions editing `MessageRenderer.tsx` in parallel |
+| D-057 | waiting for a production dump before Phase 0 | 23 customers / 6 weeks is ~20× short of the bar; there is nothing to sanitise |
+| D-057 | reporting a synthetic calibration result as a pass | recovering your own generator's parameters proves nothing about real customers |
