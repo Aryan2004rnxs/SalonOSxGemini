@@ -1,0 +1,9 @@
+{
+  "name": "hivance-scripts",
+  "private": true,
+  "type": "module",
+  "description": "Repo-maintenance and verification scripts. Scoped its own package.json rather than adding one at the monorepo root: this is a toolbox, not a deployable, and verify_ai_access.mjs is the only thing here that needs a real Postgres client (catalog checks over pg_class/pg_policies/pg_proc, which PostgREST cannot reach).",
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}
