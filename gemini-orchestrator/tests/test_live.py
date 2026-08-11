@@ -1,0 +1,299 @@
+"""app/live.py — the voice tool bridge and its gates.
+
+Reference: docs/architecture/00-principles.md I1; 05-master-agent.md §8;
+salon-erp-base/docs/migrations/030_live_voice_sessions.sql.
+
+This module is a security surface in a way the other tools are not: the browser holds a
+credential to Gemini, and Gemini asks THIS service for numbers by name. The name arrives from
+a model. So the tests that matter here are about what happens when that name (or its arguments)
+is not what we expected.
+
+No network, no LLM, no Gemini client — `mint_live_token` is only exercised as far as its
+flags and ordering, because everything past that is an HTTP call to Google.
+
+Run: python -m pytest gemini-orchestrator/tests/test_live.py -q
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.auth import AuthContext  # noqa: E402
+from app.live import (  # noqa: E402
+    LIVE_SYSTEM_INSTRUCTION,
+    LIVE_TOOL_DECLARATIONS,
+    LIVE_TOOLS,
+    LiveError,
+    live_enabled,
+    mint_live_token,
+    run_live_tool,
+)
+from app.supa import (  # noqa: E402
+    USER_BRANCH_STATE_KEY,
+    USER_ID_STATE_KEY,
+    USER_ORG_STATE_KEY,
+    USER_PLAN_STATE_KEY,
+    USER_ROLE_STATE_KEY,
+    USER_TOKEN_STATE_KEY,
+)
+
+
+def _auth(role="STAFF", plan="BILLING_ONLY", branch="branch-1"):
+    return AuthContext(
+        token="tok",
+        user_id="staff-1",
+        org_id="org-1",
+        branch_id=branch,
+        role=role,
+        plan_code=plan,
+    )
+
+
+# ── The allowlist ───────────────────────────────────────────────────────────────────────────
+
+
+def test_declarations_and_allowlist_are_the_same_set():
+    """A tool declared but not allow-listed is a call the model makes and we reject; one
+    allow-listed but not declared is unreachable. Either way it is a bug, so they must match."""
+    assert set(LIVE_TOOLS) == {d["name"] for d in LIVE_TOOL_DECLARATIONS}
+
+
+def test_no_write_tool_is_reachable_by_voice():
+    """Voice has no reliable confirmation step. "Did you agree to that, or was that the radio?"
+    is not a question to leave hanging over a write, so the bridge is read-only."""
+    forbidden = {"remember_preference", "forget_preference", "generate_or_edit_image", "create_walkin_bill"}
+    assert not (set(LIVE_TOOLS) & forbidden)
+
+
+def test_unknown_tool_name_is_refused_not_dispatched():
+    """The name comes from a model. Dispatch must be a dict lookup, never getattr on a module —
+    otherwise a hallucinated string becomes an arbitrary call into this package."""
+    with pytest.raises(LiveError) as exc:
+        run_live_tool("os.system", {}, _auth())
+    assert exc.value.reason == "unknown_tool"
+
+    with pytest.raises(LiveError) as exc:
+        run_live_tool("_developer_client", {}, _auth())
+    assert exc.value.reason == "unknown_tool"
+
+
+def test_non_dict_arguments_are_refused():
+    with pytest.raises(LiveError) as exc:
+        run_live_tool("get_my_salary", ["2026-08"], _auth())
+    assert exc.value.reason == "bad_args"
+
+
+# ── Argument handling ───────────────────────────────────────────────────────────────────────
+
+
+def test_hallucinated_arguments_are_dropped_not_passed_through(monkeypatch):
+    """A model inventing `user_id="ramesh"` must not become a TypeError — and much more
+    importantly, must not become a parameter the tool honours."""
+    seen = {}
+
+    def fake_salary(month, tool_context):
+        seen["month"] = month
+        seen["state"] = tool_context.state
+        return {"ok": True}
+
+    monkeypatch.setitem(LIVE_TOOLS, "get_my_salary", fake_salary)
+
+    out = run_live_tool(
+        "get_my_salary",
+        {"month": "2026-08", "user_id": "ramesh", "org_id": "someone-else", "limit": 999},
+        _auth(),
+    )
+
+    assert out == {"ok": True}
+    assert seen["month"] == "2026-08"
+
+
+def test_identity_comes_from_the_verified_jwt_not_the_arguments(monkeypatch):
+    """The whole tenant boundary. Nothing the model says may influence whose data is read."""
+    captured = {}
+
+    def fake_salary(month, tool_context):
+        captured.update(tool_context.state)
+        return {"ok": True}
+
+    monkeypatch.setitem(LIVE_TOOLS, "get_my_salary", fake_salary)
+    run_live_tool("get_my_salary", {"month": ""}, _auth(role="MANAGER", plan="FULL"))
+
+    assert captured[USER_TOKEN_STATE_KEY] == "tok"
+    assert captured[USER_ID_STATE_KEY] == "staff-1"
+    assert captured[USER_ORG_STATE_KEY] == "org-1"
+    assert captured[USER_BRANCH_STATE_KEY] == "branch-1"
+    assert captured[USER_ROLE_STATE_KEY] == "MANAGER"
+    assert captured[USER_PLAN_STATE_KEY] == "FULL"
+
+
+def test_absent_plan_claim_becomes_full():
+    """A token minted before migration 027 belongs to a salon that has always had everything."""
+    captured = {}
+
+    def fake(month, tool_context):
+        captured.update(tool_context.state)
+        return {}
+
+    LIVE_TOOLS["_probe"] = fake
+    LIVE_TOOL_DECLARATIONS.append({"name": "_probe", "parameters": {"properties": {"month": {}}}})
+    try:
+        run_live_tool("_probe", {"month": ""}, AuthContext(
+            token="t", user_id="u", org_id="o", branch_id=None, role="STAFF", plan_code=None,
+        ))
+        assert captured[USER_PLAN_STATE_KEY] == "FULL"
+        # branch_id None is a legitimate org-wide session, not a broken one — so the key is
+        # simply absent rather than set to the string "None".
+        assert USER_BRANCH_STATE_KEY not in captured
+    finally:
+        del LIVE_TOOLS["_probe"]
+        LIVE_TOOL_DECLARATIONS[:] = [d for d in LIVE_TOOL_DECLARATIONS if d["name"] != "_probe"]
+
+
+def test_a_refusing_tool_returns_its_refusal_rather_than_raising(monkeypatch):
+    """A staff member asking for team pay gets a payload the model can relay. Raising would
+    kill the voice session over a question that has a perfectly good answer."""
+    monkeypatch.setitem(
+        LIVE_TOOLS, "get_stylist_metrics",
+        lambda period, tool_context: {"ok": False, "reason": "not_permitted", "message": "no"},
+    )
+    out = run_live_tool("get_stylist_metrics", {"period": "this_month"}, _auth())
+    assert out["reason"] == "not_permitted"
+
+
+def test_a_broken_tool_becomes_a_typed_error_not_a_traceback(monkeypatch):
+    monkeypatch.setitem(
+        LIVE_TOOLS, "get_financial_summary",
+        lambda period, tool_context: (_ for _ in ()).throw(RuntimeError("postgres exploded")),
+    )
+    with pytest.raises(LiveError) as exc:
+        run_live_tool("get_financial_summary", {"period": "today"}, _auth())
+    assert exc.value.reason == "tool_failed"
+    assert exc.value.status == 502
+
+
+# ── Flags and ordering ──────────────────────────────────────────────────────────────────────
+
+
+def test_voice_is_off_unless_explicitly_enabled(monkeypatch):
+    """This repo auto-deploys on push to main and Live bills per second of audio. Default off."""
+    monkeypatch.delenv("AI_LIVE_ENABLED", raising=False)
+    assert live_enabled() is False
+    monkeypatch.setenv("AI_LIVE_ENABLED", "true")
+    assert live_enabled() is True
+    monkeypatch.setenv("AI_LIVE_ENABLED", "no")
+    assert live_enabled() is False
+
+
+def test_minting_refuses_before_touching_the_cap_when_disabled(monkeypatch):
+    """The flag is checked first, so a disabled deployment never records a session or calls out."""
+    monkeypatch.delenv("AI_LIVE_ENABLED", raising=False)
+    called = {"claim": False}
+    monkeypatch.setattr("app.live.claim_session", lambda _a: called.__setitem__("claim", True))
+
+    with pytest.raises(LiveError) as exc:
+        mint_live_token(_auth())
+    assert exc.value.reason == "disabled"
+    assert called["claim"] is False
+
+
+def test_a_user_over_the_daily_cap_never_receives_a_credential(monkeypatch):
+    """Admission runs BEFORE minting. A refused user must not end up holding a usable token."""
+    monkeypatch.setenv("AI_LIVE_ENABLED", "true")
+    monkeypatch.setattr(
+        "app.live.claim_session",
+        lambda _a: (_ for _ in ()).throw(LiveError("limit", reason="daily_limit", status=429)),
+    )
+    minted = {"called": False}
+    monkeypatch.setattr("app.live._developer_client", lambda: minted.__setitem__("called", True))
+
+    # OWNER, because a STAFF caller is now refused by the role gate before the cap is consulted
+    # — which is itself asserted separately below.
+    with pytest.raises(LiveError) as exc:
+        mint_live_token(_auth(role="OWNER"))
+    assert exc.value.reason == "daily_limit"
+    assert minted["called"] is False
+
+
+def test_missing_developer_key_is_a_clear_message_not_a_crash(monkeypatch):
+    """Ephemeral tokens need a Gemini Developer API key; Vertex cannot mint them. Until that
+    key exists, voice has to degrade to text with a sentence a salon employee can act on."""
+    monkeypatch.setenv("AI_LIVE_ENABLED", "true")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr("app.live.claim_session", lambda _a: {"allowed": True, "used": 1, "limit": 12})
+
+    with pytest.raises(LiveError) as exc:
+        mint_live_token(_auth(role="OWNER"))
+    assert exc.value.reason == "not_configured"
+    assert "type your question" in str(exc.value)
+
+
+# ── The locked instruction ──────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("role", ["STAFF", "APPRENTICE"])
+def test_voice_refuses_staff_before_spending_anything(role, monkeypatch):
+    """Role is checked BEFORE the usage claim.
+
+    Ordering matters for a reason that is easy to miss: if admission ran first, a stylist who is
+    not allowed voice at all would still burn a slot from their salon's monthly allowance every
+    time they tapped the mic.
+    """
+    monkeypatch.setenv("AI_LIVE_ENABLED", "true")
+    spent = {"claimed": False}
+    monkeypatch.setattr("app.live.claim_session", lambda _a: spent.__setitem__("claimed", True))
+
+    with pytest.raises(LiveError) as exc:
+        mint_live_token(_auth(role=role))
+
+    assert exc.value.reason == "not_permitted"
+    assert exc.value.status == 403
+    assert spent["claimed"] is False
+    # Points them at the thing that actually answers their question.
+    assert "My pay" in str(exc.value)
+
+
+def test_session_ceiling_reflects_the_measured_rates():
+    """45s, not the 180s this started as.
+
+    Live re-bills the whole session context every turn, so a 180s session was ~₹2.50 against a
+    ₹199/month plan. If someone raises this, they should have new rate measurements in hand.
+    """
+    from app.live import MAX_SESSION_SECONDS
+    assert MAX_SESSION_SECONDS <= 60
+
+
+def test_live_model_has_published_pricing():
+    """Guards against silently moving to a model whose cost nobody can predict.
+
+    Every Gemini 3.x Live/native-audio model was unpriced as of 2026-08. Enabling voice on one
+    would mean an unpredictable bill on the cheapest plan in the product.
+    """
+    from app.live import _LIVE_MODEL
+    assert "native-audio" in _LIVE_MODEL
+
+
+def test_instruction_forbids_the_model_producing_numbers():
+    """Frozen into the ephemeral token, so the browser cannot re-instruct the agent. These are
+    the sentences that keep invariant I1 alive once the model is speaking freely."""
+    text = LIVE_SYSTEM_INSTRUCTION
+    assert "Every figure must come from a tool call" in text
+    assert "spoken_text" in text
+    # The ₹0 trap, spelled out where the model will actually read it.
+    assert "do NOT say they earned zero" in text
+    # Language, since staff access across en/hi/mr is the point of the feature.
+    for lang in ("Hindi", "Marathi", "English"):
+        assert lang in text
+
+
+def test_instruction_routes_own_pay_to_the_self_scoped_tool():
+    assert "get_my_salary" in LIVE_SYSTEM_INSTRUCTION
+    assert "named colleague" in LIVE_SYSTEM_INSTRUCTION
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))

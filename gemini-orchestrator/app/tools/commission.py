@@ -1,10 +1,15 @@
-"""Feature 3 — Automated Commission Engine (percent + flat-rate rules)."""
+"""Feature 3 — Automated Commission Engine (percent + flat-rate rules). Owner/Manager only."""
 from __future__ import annotations
 
 from google.adk.tools import ToolContext
 
-from ..supa import client_from_state
+from ..supa import client_from_state, role_from_state
 from ._util import inr, month_range
+
+# Same reasoning as tools/stylist.py: this returns a payout figure for every person in the
+# salon, which is not a stylist's business. Their own figure is get_my_salary (tools/salary.py),
+# which is self-scoped by construction — it has no user-id argument.
+_ALLOWED_ROLES = {"OWNER", "MANAGER"}
 
 
 def calculate_commissions(
@@ -14,6 +19,9 @@ def calculate_commissions(
     tool_context: ToolContext,
 ) -> dict:
     """Calculate each stylist's commission payout for a calendar month.
+
+    Owner/Manager only. For one person's own pay — any role — use get_my_salary instead, which
+    also shows the full derivation.
 
     By default (flat_amount_per_service = 0) it uses the commission already
     recorded on each bill line (your catalog's percentage). If
@@ -27,6 +35,17 @@ def calculate_commissions(
         flat_amount_per_service: Flat ₹ per matching service unit. 0 = use the recorded percentage.
         service_keyword: Case-insensitive service-name filter for the flat rule. Empty = all services.
     """
+    role = role_from_state(tool_context.state)
+    if role not in _ALLOWED_ROLES:
+        return {
+            "ok": False,
+            "reason": "not_permitted",
+            "message": (
+                "Team payout figures are available to salon owners and managers. "
+                "If they asked about their own pay, use get_my_salary."
+            ),
+        }
+
     client = client_from_state(tool_context.state)
     start_iso, end_iso, label = month_range(month)
     keyword = (service_keyword or "").strip().lower()

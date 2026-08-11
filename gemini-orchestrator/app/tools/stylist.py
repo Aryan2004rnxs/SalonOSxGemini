@@ -1,22 +1,45 @@
-"""Feature 2 — Stylist Metrics."""
+"""Feature 2 — Stylist Metrics. Owner/Manager only — see the gate below."""
 from __future__ import annotations
 
 from google.adk.tools import ToolContext
 
-from ..supa import client_from_state
+from ..supa import client_from_state, role_from_state
 from ._util import inr, period_range
+
+# This tool ranks every colleague's revenue and payout side by side. Before the Counter plan
+# only owners and managers could reach the copilot at all in practice, so it carried no gate —
+# but /ai has always been route-ungated, and staff are now a first-class audience for it. A
+# stylist asking "what did Ramesh earn?" must get a refusal, not the whole team's pay.
+#
+# Gated in the tool BODY, never by omitting the tool from the prompt (doc 05 §8): a prompt-level
+# hide is one jailbreak away from being no gate at all, and it also makes the refusal
+# unexplainable. A staff member's own numbers are get_my_salary (tools/salary.py).
+_ALLOWED_ROLES = {"OWNER", "MANAGER"}
 
 
 def get_stylist_metrics(period: str, tool_context: ToolContext) -> dict:
     """Per-stylist performance for the signed-in user's salon over a period.
 
-    Returns each stylist's attributed revenue, number of services performed and
-    commission earned, ranked by revenue. Scoped by RLS to the caller's salon.
+    Owner/Manager only. Returns each stylist's attributed revenue, number of services performed
+    and commission earned, ranked by revenue. Scoped by RLS to the caller's salon.
+
+    For a staff member's OWN pay, use get_my_salary instead — that works for every role.
 
     Args:
         period: One of "today", "yesterday", "this_week", "this_month",
             "last_7_days", "last_30_days". Use "this_month" if unsure.
     """
+    role = role_from_state(tool_context.state)
+    if role not in _ALLOWED_ROLES:
+        return {
+            "ok": False,
+            "reason": "not_permitted",
+            "message": (
+                "Team performance figures are available to salon owners and managers. "
+                "If they asked about their own work, use get_my_salary."
+            ),
+        }
+
     client = client_from_state(tool_context.state)
     start_iso, end_iso, label = period_range(period)
 

@@ -18,11 +18,15 @@ from .agent import (
     get_runner,
     request_attachments,
     request_auth_token,
+    request_branch_id,
+    request_plan_code,
     request_org_id,
     request_user_id,
     request_user_role,
 )
+from . import ratelimit
 from .auth import AuthContext, AuthError, verify_supabase_jwt
+from .live import LiveError, live_enabled, mint_live_token, run_live_tool
 from .observability import (
     new_request_id,
     request_branch_id as obs_branch_id,
@@ -119,12 +123,104 @@ def _build_user_message(
 
 @app.get("/healthz")
 async def healthz() -> dict:
-    return {"status": "ok"}
+    return {"status": "ok", "live_voice": live_enabled()}
+
+
+# ── Who may use the assistant at all ────────────────────────────────────────────────────────
+#
+# OWNER and MANAGER only, on every plan and on every entrypoint.
+#
+# Enforced HERE rather than only in the UI because /ai has never been route-gated in the SPA —
+# so before this, any staff member could reach the copilot by typing the URL, and two of its
+# money tools had no role check either.
+#
+# Staff are not left without their pay figures: the Counter shell's "My pay" screen reads the
+# same get_my_earnings/get_my_salary_rules RPCs and renders the same derivation deterministically.
+# For a number somebody is going to be paid, a screen is better than a model — it cannot rephrase
+# the amount, and it costs nothing per view.
+_AI_ALLOWED_ROLES = {"OWNER", "MANAGER"}
+
+
+def _require_ai_role(auth: AuthContext) -> None:
+    role = (auth.role or "").strip().upper()
+    if role not in _AI_ALLOWED_ROLES:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "reason": "not_permitted",
+                "message": (
+                    "The assistant is available to salon owners and managers. You can see your "
+                    "own pay under More → My pay."
+                ),
+            },
+        )
+
+
+def _claim_or_429(auth: AuthContext, kind: str) -> None:
+    """Meter one action, or refuse with a message written for a salon owner."""
+    try:
+        ratelimit.claim(auth, kind)
+    except ratelimit.RateLimitError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={"reason": exc.reason, "message": str(exc), "retry_scope": exc.retry_scope},
+        )
+
+
+# ── Live voice (Gemini Live API) ────────────────────────────────────────────────────────────
+#
+# Two endpoints, and neither carries audio. The browser opens its own WebSocket straight to
+# Gemini with the short-lived token minted below, so Cloud Run — min-instances 0, concurrency
+# 20 — never sits in the audio path. What it does do is supply every number: the model's
+# function calls come back to the browser, which posts them to /api/ai/tool, which runs the
+# tool under this caller's own JWT and RLS. See app/live.py.
+
+
+@app.post("/api/ai/live-token")
+async def live_token(authorization: Optional[str] = Header(default=None)) -> dict:
+    """Mint a single-use ephemeral token with the model, instruction and tools locked in."""
+    auth = _authenticate(authorization)
+    # mint_live_token checks the role again itself, because it is what hands out the credential
+    # and a check that only lived at the route would be one refactor away from being bypassed.
+    _require_ai_role(auth)
+    try:
+        return mint_live_token(auth)
+    except LiveError as exc:
+        # The message is already written for a salon employee; pass it through rather than
+        # replacing it with a status code the client would have to translate back.
+        raise HTTPException(status_code=exc.status, detail={"reason": exc.reason, "message": str(exc)})
+
+
+@app.post("/api/ai/tool")
+async def live_tool(body: dict, authorization: Optional[str] = Header(default=None)) -> dict:
+    """Run one allow-listed read-only tool for an in-flight voice session.
+
+    Authenticated on its own — the ephemeral Live token grants access to Gemini, never to this
+    service, so a tool call arrives with the user's Supabase JWT exactly like any other request
+    and is scoped by RLS identically.
+    """
+    auth = _authenticate(authorization)
+    _require_ai_role(auth)
+    if not live_enabled():
+        raise HTTPException(status_code=503, detail={"reason": "disabled", "message": "Voice is not enabled."})
+
+    name = str(body.get("name") or "")
+    args = body.get("args") or {}
+    try:
+        return {"ok": True, "name": name, "result": run_live_tool(name, args, auth)}
+    except LiveError as exc:
+        raise HTTPException(status_code=exc.status, detail={"reason": exc.reason, "message": str(exc)})
 
 
 @app.post("/api/ai/chat", response_model=ChatResponse)
 async def chat(body: ChatRequest, authorization: Optional[str] = Header(default=None)) -> ChatResponse:
     auth = _authenticate(authorization)
+    _require_ai_role(auth)
+    # Metered BEFORE any work: the expensive part is the model turn, and a turn that has already
+    # run cannot be un-billed. Until this existed, /api/ai/chat had no limit of any kind — a loop
+    # against it was simultaneously a bill (~₹0.12/call) and an outage (one of 20 Cloud Run slots).
+    _claim_or_429(auth, "chat")
+
     svc = get_session_service()
     runner = get_runner()
 
@@ -144,6 +240,8 @@ async def chat(body: ChatRequest, authorization: Optional[str] = Header(default=
     request_org_id.set(auth.org_id)
     request_user_id.set(auth.user_id)
     request_user_role.set(auth.role)
+    request_branch_id.set(auth.branch_id)
+    request_plan_code.set(auth.plan_code)
     request_attachments.set(accepted_attachments)
 
     # F9 structured logging (doc 04 §7): every log line for this turn carries

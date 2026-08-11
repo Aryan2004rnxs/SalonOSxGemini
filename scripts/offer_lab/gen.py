@@ -164,8 +164,40 @@ def _customer_track_cycles(rng: random.Random, arche: Archetype) -> list[tuple[s
     return out
 
 
-def _draw_response_class(rng: random.Random, weights: tuple[float, ...]) -> str:
-    return rng.choices(RESPONSE_CLASSES, weights=weights, k=1)[0]
+def _draw_response_class(
+    rng: random.Random, weights: tuple[float, ...], regularity: float, churn_hazard: float
+) -> str:
+    """Draw a response class, TILTED by this customer's own regularity and
+    churn_hazard -- not just the archetype's population base rate.
+
+    §3.3's weight table is explicitly "invented... not measurements," and
+    §0 lists "reaction to being messaged" as an axis separate from
+    "loyalty" on purpose. But drawing response_class with NO dependence at
+    all on regularity/churn_hazard makes every selection signal available
+    to a selector (which only ever sees gaps and timing) uncorrelated with
+    the ground truth being scored against -- precision could then never
+    exceed the population base rate for ANY selector, oracle included, and
+    the bake-off (P6) would not be measuring anything. This tilt is a
+    disclosed extension of the already-invented model, not a re-derivation
+    of a locked decision: clockwork + attached customers lean ALWAYS_COMES,
+    irregular + detached customers lean OFFER_ONLY/NEVER_RESPONDS/ANNOYED,
+    and OFFER_MOVED -- "the only class where messaging creates value" --
+    needs a REAL schedule to pull forward, so it leans toward moderate
+    regularity rather than either extreme.
+    """
+    reg_score = 1.0 - (regularity - 0.08) / (0.90 - 0.08)  # 1.0 = clockwork, 0.0 = chaotic
+    reg_score = min(max(reg_score, 0.0), 1.0)
+    attach_score = 1.0 - churn_hazard  # 1.0 = very attached, 0.0 = about to churn
+
+    always, moved, only, never, annoyed = weights
+    tilted = (
+        always * (0.4 + 0.8 * reg_score) * (0.4 + 0.8 * attach_score),
+        moved * (0.5 + reg_score * (1.0 - reg_score) * 2.0) * (0.4 + 0.8 * attach_score),
+        only * (0.4 + 0.8 * (1.0 - attach_score)),
+        never * (0.5 + 0.6 * (1.0 - reg_score)),
+        annoyed,
+    )
+    return rng.choices(RESPONSE_CLASSES, weights=tilted, k=1)[0]
 
 
 @dataclass
@@ -210,7 +242,7 @@ def generate_dataset(archetype_code: str, rung_code: str, seed: int, now: dateti
         cust_id = _det_uuid(rng, f"cust{i}")
         regularity = rng.uniform(0.08, 0.90)
         churn_hazard = rng.uniform(0.0, 1.0)
-        response_class = _draw_response_class(rng, arche.response_weights)
+        response_class = _draw_response_class(rng, arche.response_weights, regularity, churn_hazard)
         birth_month = rng.randint(1, 12) if rng.random() < 0.6 else None
         birth_day = rng.randint(1, 28) if birth_month else None
         created_at = now - timedelta(days=rng.randint(0, rung.age_days))

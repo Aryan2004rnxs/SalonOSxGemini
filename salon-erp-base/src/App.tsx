@@ -7,6 +7,9 @@ import OrgSetupPage from './pages/auth/OrgSetupPage';
 import WorkspaceSelectorPage from './pages/auth/WorkspaceSelectorPage';
 import Dashboard from './pages/Dashboard';
 import NewWalkInPage from './pages/NewWalkInPage';
+import PureBillingShell from './pages/pure-billing/PureBillingShell';
+import PureBillPage from './pages/pure-billing/PureBillPage';
+import { isCounterPlan, capabilitiesFor } from './lib/capabilities';
 import AIPage from './pages/AIPage';
 import TestDemoPage from './pages/TestDemoPage';
 import ExternalRedirect from './pages/public/ExternalRedirect';
@@ -84,10 +87,42 @@ export default function App() {
 
         {(workspaceState === 'ready' || (workspace && (workspaceState === 'loading' || workspaceState === 'resolving'))) && (
           <>
-            <Route path="/walk-in" element={<NewWalkInPage />} />
-            <Route path="/ai" element={<AIPage />} />
+            {/* The Counter plan (₹199) is a different product, not a variant of this one: no
+                customers, no bookings, no marketing. Rather than thread a plan condition
+                through Dashboard's 700-line tab switchboard and 5-slot nav, it gets its own
+                shell and its own POS, chosen here.
+
+                Both routes are switched, not just the shell — otherwise typing /walk-in
+                directly would open the full walk-in screen with its customer-capture fields
+                on a plan whose whole point is not having them. Reaching the underlying DATA
+                is separately impossible: migration 027's RESTRICTIVE policies return zero
+                rows from customers, appointments, campaigns and WhatsApp for these sessions,
+                so this switch is about what makes sense to show, not about access. */}
+            <Route
+              path="/walk-in"
+              element={isCounterPlan(workspace?.planCode) ? <PureBillPage /> : <NewWalkInPage />}
+            />
+            {/* The assistant is OWNER/MANAGER only. This route has been reachable by URL for
+                any role since it was added, so a staff member could open the copilot even
+                though the button was hidden from them — and two of its money tools had no role
+                check, which meant the whole team's pay was one typed URL away.
+
+                The server refuses independently (main.py `_require_ai_role`); this just stops
+                showing a screen that would only apologise. Staff are sent home rather than to
+                an error, and their own pay lives on a real screen instead. */}
+            <Route
+              path="/ai"
+              element={
+                capabilitiesFor(workspace?.planCode, workspace?.role).canUseAI
+                  ? <AIPage />
+                  : <Navigate to="/" replace />
+              }
+            />
             <Route path="/test" element={<TestDemoPage />} />
-            <Route path="/*" element={<Dashboard />} />
+            <Route
+              path="/*"
+              element={isCounterPlan(workspace?.planCode) ? <PureBillingShell /> : <Dashboard />}
+            />
             <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="/setup" element={<Navigate to="/" replace />} />
             <Route path="/select" element={<Navigate to="/" replace />} />

@@ -40,6 +40,9 @@ class AuthContext:
     org_id: Optional[str]
     branch_id: Optional[str]
     role: Optional[str]
+    # Billing entitlement (migration 027). None on tokens minted before it existed, which
+    # plan_from_state() reads as FULL.
+    plan_code: Optional[str] = None
 
 
 def _extract_bearer(authorization: Optional[str]) -> str:
@@ -82,4 +85,5 @@ def verify_supabase_jwt(authorization: Optional[str]) -> AuthContext:
         org_id=app_meta.get("org_id"),
         branch_id=app_meta.get("branch_id"),
         role=app_meta.get("role"),
+        plan_code=app_meta.get("plan_code"),
     )

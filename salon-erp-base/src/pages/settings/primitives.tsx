@@ -177,7 +177,12 @@ export function Pill({ tone, children }: { tone: 'live' | 'off'; children: React
 
 interface DetailScreenProps {
   title: string;
-  onBack: () => void;
+  /**
+   * Omit when the screen is a destination in its own right rather than one level down — the
+   * Counter shell mounts the salary screen directly from a bottom-nav tab, where a back arrow
+   * would have nowhere to go. Every existing caller passes it, so nothing changes for them.
+   */
+  onBack?: () => void;
   /** One plain sentence explaining the whole screen. */
   intro?: string;
   children: ReactNode;
@@ -187,9 +192,11 @@ export function DetailScreen({ title, onBack, intro, children }: DetailScreenPro
   return (
     <div className="set-detail animate-fade-in">
       <div className="set-detail-header">
-        <button type="button" className="set-back" onClick={onBack} aria-label="Back to settings">
-          <ArrowLeft size={20} />
-        </button>
+        {onBack && (
+          <button type="button" className="set-back" onClick={onBack} aria-label="Back to settings">
+            <ArrowLeft size={20} />
+          </button>
+        )}
         <h2 className="set-detail-title">{title}</h2>
       </div>
       {intro && <p className="set-detail-intro">{intro}</p>}

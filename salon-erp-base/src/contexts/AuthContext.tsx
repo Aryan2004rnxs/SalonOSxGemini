@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { logout as firebaseLogout, initTokenRefresh, refreshSupabaseToken } from '../lib/phoneAuth';
+import type { PlanCode } from '../lib/capabilities';
 
 type WorkspaceState =
   | 'loading'
@@ -31,6 +32,12 @@ export interface WorkspaceInfo {
   workflowMode: 'BILLING_FIRST' | 'CUSTOMER_FIRST';
   enableWallets: boolean;
   enableWhatsapp: boolean;
+  /**
+   * Billing entitlement (migration 027). Decides which shell renders, and overrides
+   * workflowMode: a BILLING_ONLY branch gets the Counter shell whatever its stored
+   * workflow_mode says. Advisory only — the server gates the data. See lib/capabilities.ts.
+   */
+  planCode: PlanCode;
 }
 
 interface AuthState {
@@ -50,7 +57,17 @@ interface AuthContextType extends AuthState {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const WORKSPACE_CACHE_KEY = 'hivance-workspace-cache';
+/**
+ * Bumped to -v2 when planCode joined WorkspaceInfo (migration 027).
+ *
+ * This is not housekeeping. The cached object is read synchronously on mount and rendered
+ * before the network resolves, so a v1 cache would hand App.tsx a workspace with
+ * `planCode: undefined` on every warm start — which renders the full Dashboard to a Counter
+ * salon until the fetch lands. Changing the key discards those caches instead of migrating
+ * them, which is right: one cold resolve is cheaper than a shape-migration path nobody will
+ * maintain. Bump it again the next time WorkspaceInfo gains a field that gates rendering.
+ */
+const WORKSPACE_CACHE_KEY = 'hivance-workspace-cache-v2';
 
 function getCachedWorkspace(): { workspace: WorkspaceInfo; workspaceState: 'ready' } | null {
   try {
@@ -86,6 +103,7 @@ async function fetchWorkspaceDetails(
   workflowMode: 'BILLING_FIRST' | 'CUSTOMER_FIRST';
   enableWallets: boolean;
   enableWhatsapp: boolean;
+  planCode: PlanCode;
 }> {
   let orgName = '';
   let branchName = '';
@@ -93,6 +111,10 @@ async function fetchWorkspaceDetails(
   let workflowMode = (userMetadata?.workflow_mode as 'BILLING_FIRST' | 'CUSTOMER_FIRST') ?? 'BILLING_FIRST';
   let enableWallets = !!userMetadata?.enable_wallets;
   let enableWhatsapp = !!userMetadata?.enable_whatsapp;
+  // Seeded from the JWT claim, then overwritten by the branch row below — same precedence as
+  // workflowMode. FULL is the safe default: a salon paying for the whole product must never be
+  // locked into the Counter shell because a claim was missing.
+  let planCode = (userMetadata?.plan_code as PlanCode) ?? 'FULL';
 
   // Parallel queries for org and branch
   const orgPromise = supabase
@@ -101,15 +123,37 @@ async function fetchWorkspaceDetails(
     .eq('id', orgId)
     .single();
 
-  const branchPromise = branchId
-    ? supabase
-        .from('branches')
-        .select('name, salon_type, workflow_mode, enable_wallets, enable_whatsapp')
-        .eq('id', branchId)
-        .single()
-    : Promise.resolve(null);
+  const BRANCH_COLS = 'name, salon_type, workflow_mode, enable_wallets, enable_whatsapp';
 
-  const [orgResult, branchResult] = await Promise.all([orgPromise, branchPromise]);
+  /**
+   * Selects plan_code, and survives it not existing yet.
+   *
+   * This app auto-deploys on push to main while migrations are applied by hand, so there is a
+   * window where this bundle is live and `branches.plan_code` is not. Without the retry,
+   * PostgREST rejects the whole statement for one unknown column and the caller's
+   * `!branchResult.error` guard then discards the ENTIRE branch row — so every user in every
+   * salon silently loses their branch name, and a CUSTOMER_FIRST salon falls back to whatever
+   * stale workflow_mode its JWT happens to carry. That is a visible regression for everyone to
+   * gain a column only Counter salons need.
+   *
+   * One retry without the column, and the deploy order stops mattering.
+   */
+  const fetchBranch = async () => {
+    if (!branchId) return null;
+    const withPlan = await supabase
+      .from('branches')
+      .select(`${BRANCH_COLS}, plan_code`)
+      .eq('id', branchId)
+      .single();
+
+    // 42703 = undefined_column. Anything else (RLS, network, no row) is a real failure and is
+    // returned as-is so the existing error handling still sees it.
+    if (withPlan.error?.code !== '42703') return withPlan;
+
+    return supabase.from('branches').select(BRANCH_COLS).eq('id', branchId).single();
+  };
+
+  const [orgResult, branchResult] = await Promise.all([orgPromise, fetchBranch()]);
 
   if (!orgResult.error && orgResult.data?.name) {
     orgName = orgResult.data.name;
@@ -121,6 +165,11 @@ async function fetchWorkspaceDetails(
     if (branchResult.data.workflow_mode) workflowMode = branchResult.data.workflow_mode;
     if (branchResult.data.enable_wallets !== undefined) enableWallets = branchResult.data.enable_wallets;
     if (branchResult.data.enable_whatsapp !== undefined) enableWhatsapp = branchResult.data.enable_whatsapp;
+    // Read through a widened view: the fallback select above omits plan_code, so the union of
+    // the two row shapes doesn't carry it. Absent simply means "pre-027", and planCode keeps the
+    // JWT-claim-or-FULL value it was seeded with.
+    const row = branchResult.data as { plan_code?: PlanCode };
+    if (row.plan_code) planCode = row.plan_code;
   }
 
   // Fallback for org name if RLS blocked
@@ -135,7 +184,7 @@ async function fetchWorkspaceDetails(
     orgName = (membership as unknown as { organizations: { name: string } | null } | null)?.organizations?.name ?? '';
   }
 
-  return { orgName, branchName, salonType, workflowMode, enableWallets, enableWhatsapp };
+  return { orgName, branchName, salonType, workflowMode, enableWallets, enableWhatsapp, planCode };
 }
 
 async function findActiveBranch(orgId: string): Promise<string | null> {
@@ -224,6 +273,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           workflowMode: details.workflowMode,
           enableWallets: details.enableWallets,
           enableWhatsapp: details.enableWhatsapp,
+          planCode: details.planCode,
         };
         cacheWorkspace(workspace);
         setState({ user, session, workspaceState: 'ready', memberships: [], workspace });
@@ -310,6 +360,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             workflowMode: details.workflowMode,
             enableWallets: details.enableWallets,
             enableWhatsapp: details.enableWhatsapp,
+            planCode: details.planCode,
           };
           cacheWorkspace(workspace);
           setState({ user: activeUser, session: activeSession, workspaceState: 'ready', memberships: [], workspace });
@@ -325,6 +376,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             workflowMode: 'BILLING_FIRST',
             enableWallets: false,
             enableWhatsapp: false,
+            // Fail OPEN to the full shell. If we could not read the branch, we do not know
+            // what they pay for — and hiding paid features from a Full salon is a worse
+            // failure than briefly showing Counter salons a tab whose data the server
+            // already refuses to return.
+            planCode: 'FULL',
           };
           cacheWorkspace(workspace);
           setState({ user, session, workspaceState: 'ready', memberships: [], workspace });
@@ -501,6 +557,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         workflowMode: details.workflowMode,
         enableWallets: details.enableWallets,
         enableWhatsapp: details.enableWhatsapp,
+        // Branch-switching matters here: an org can hold a Counter branch and a Full branch,
+        // so the shell has to change as they switch, not only at sign-in.
+        planCode: details.planCode,
       };
       cacheWorkspace(workspace);
       setState({ user: finalSession.user, session: finalSession, workspaceState: 'ready', memberships: [], workspace });

@@ -621,3 +621,34 @@
   color: #a855f7;
   pointer-events: none;
 }
+
+/* ─── Voice (Live) ──────────────────────────────────────────────────────────
+   The chat window and the voice bar share one column so the bar sits below the
+   composer rather than floating over it. ChatWindow already flexes, so it keeps
+   taking the leftover height. */
+
+.ai-main-column {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* Capped and scrollable: a long voice conversation must not push the mic button
+   off the bottom of the screen — the control has to stay reachable. */
+.ai-voice-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 40vh;
+  padding: 0 1rem 0.5rem;
+  overflow-y: auto;
+}
+
+.ai-voice-card-footer {
+  padding: 0.35rem 0.15rem 0;
+  color: var(--text-tertiary);
+  font-size: 0.72rem;
+  line-height: 1.35;
+}

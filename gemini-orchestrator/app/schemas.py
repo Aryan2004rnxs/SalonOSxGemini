@@ -28,9 +28,34 @@ class CardAction(BaseModel):
 
 
 class CardPart(BaseModel):
+    """The `card` message part. Doc 09 §3 defines an open, growing set of
+    card `kind`s, most of which (`derivation`, `comparison`,
+    `opportunity_list`, `proposal_detail`) carry NO `title`/`rows` at all —
+    only the original title/rows shape (financial_summary, service_table,
+    etc., all pre-existing tools) has them.
+
+    `model_config = extra="allow"` + everything below Optional is
+    deliberate: this is the ONE place a strict, closed field list would be
+    wrong. Doc 09 §3 itself requires "an unknown kind must render as a
+    graceful fallback, never crash" — a strict Pydantic model that 500s on
+    a card shape it doesn't recognise is exactly the crash that rule exists
+    to prevent, and the frontend (not this API layer) is where the
+    kind-dispatch and the fallback rendering belong (MessageRenderer.tsx +
+    the per-kind card components under salon-erp-base's cards/ directory).
+    So this model's job is narrower than the frontend's: accept ANY JSON
+    object a tool hands back under `ui_card`, forward it whole. `kind` is
+    typed as Optional[str] rather than a closed Literal so a NEW kind added
+    to a future tool never needs a schemas.py change to ship — the doc 09
+    §3 table is the source of truth for what kinds exist; this file's job
+    is only "don't crash," never "validate which kinds are legitimate."
+    """
+
+    model_config = {"extra": "allow"}
+
     type: Literal["card"] = "card"
-    title: str
-    rows: list[CardRow]
+    kind: Optional[str] = None
+    title: Optional[str] = None
+    rows: Optional[list[CardRow]] = None
     actions: Optional[list[CardAction]] = None
 
 

@@ -1,0 +1,1019 @@
+/* ============================================================================
+   Counter plan — the POS, the salary screens, and the plan cards.
+   ============================================================================
+   Only genuinely new surfaces live here. The shell's chrome (header, workspace
+   bar, bottom nav, the centre + button) reuses the existing classes from
+   dashboard.css and App.css verbatim, so the two shells stay visually identical
+   without sharing a component and a token change moves both.
+
+   Everything below is built on index.css's variables — no literal colours except
+   the one error red, which has no token.
+   ============================================================================ */
+
+/* ─── Plan chip in the header ──────────────────────────────────────────────── */
+
+.counter-plan-chip {
+  padding: 0.25rem 0.6rem;
+  border-radius: var(--radius-full);
+  background: var(--accent-secondary-light);
+  border: 1px solid var(--accent-secondary);
+  color: var(--accent-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+/* ============================================================================
+   THE POS
+   ============================================================================ */
+
+.pb {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--bg-primary);
+}
+
+.pb-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  background: var(--header-bg);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.pb-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.pb-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+/* The pay bar is fixed to the bottom, so the scrolling body needs room to clear
+   it — otherwise the last service tile sits permanently under the Charge button
+   and cannot be tapped. */
+.pb-body {
+  flex: 1;
+  padding: 1rem 1rem 15rem;
+  overflow-y: auto;
+}
+
+/* ─── Search ───────────────────────────────────────────────────────────────── */
+
+.pb-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 0.9rem;
+}
+
+.pb-search-icon {
+  position: absolute;
+  left: 0.75rem;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.pb-search-input {
+  width: 100%;
+  padding: 0.7rem 2.25rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: var(--font-family);
+  font-size: 0.9rem;
+}
+
+.pb-search-input:focus {
+  outline: none;
+  border-color: var(--accent-secondary);
+}
+
+.pb-search-clear {
+  position: absolute;
+  right: 0.6rem;
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+/* ─── Service grid ─────────────────────────────────────────────────────────── */
+
+/* auto-fill rather than a fixed column count: two columns on a small phone,
+   three or four on a tablet at the counter, without a media query per size. */
+.pb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: 0.6rem;
+}
+
+.pb-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  overflow: hidden;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.pb-tile-on {
+  border-color: var(--accent-secondary);
+  background: var(--accent-secondary-light);
+}
+
+.pb-tile-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  /* 64px of vertical target. This is tapped hundreds of times a day, often with
+     a thumb, sometimes with wet hands. */
+  min-height: 64px;
+  padding: 0.75rem;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font-family: var(--font-family);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pb-tile-name {
+  font-size: 0.85rem;
+  font-weight: 550;
+  line-height: 1.25;
+}
+
+.pb-tile-price {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent-secondary);
+}
+
+.pb-tile-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.3rem 0.5rem;
+  border-top: 1px solid var(--glass-border);
+  background: var(--bg-primary);
+}
+
+.pb-tile-stepper button {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.pb-tile-count {
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.pb-tile-skeleton {
+  min-height: 64px;
+  padding: 0.75rem;
+}
+
+.pb-tile-skeleton .skeleton-pulse {
+  display: block;
+  width: 70%;
+  height: 0.8rem;
+  border-radius: var(--radius-sm);
+}
+
+/* ─── Empty catalog ────────────────────────────────────────────────────────── */
+
+.pb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 2.5rem 1.5rem;
+  color: var(--text-tertiary);
+  text-align: center;
+}
+
+.pb-empty-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pb-empty-text {
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+/* ─── Ad-hoc service ───────────────────────────────────────────────────────── */
+
+.pb-custom-open,
+.pb-custom-add,
+.pb-split-add,
+.pb-split-off {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.pb-custom-open {
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.9rem;
+}
+
+.pb-custom {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+}
+
+.pb-custom-name,
+.pb-custom-price,
+.pb-line-price,
+.pb-search-input {
+  font-family: var(--font-family);
+}
+
+.pb-custom-name {
+  flex: 1;
+  min-width: 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+}
+
+.pb-custom-price-wrap,
+.pb-line-price-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0 0.55rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+
+.pb-prefix {
+  color: var(--text-tertiary);
+  font-size: 0.8rem;
+}
+
+.pb-custom-price,
+.pb-line-price {
+  width: 4.5rem;
+  padding: 0.55rem 0;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-weight: 550;
+}
+
+.pb-custom-price:focus,
+.pb-line-price:focus,
+.pb-custom-name:focus {
+  outline: none;
+}
+
+/* Number inputs get spinners that steal tap area on a phone and let a stray
+   scroll change a price. */
+.pb-custom-price::-webkit-outer-spin-button,
+.pb-custom-price::-webkit-inner-spin-button,
+.pb-line-price::-webkit-outer-spin-button,
+.pb-line-price::-webkit-inner-spin-button,
+.sal-input::-webkit-outer-spin-button,
+.sal-input::-webkit-inner-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.pb-custom-price,
+.pb-line-price,
+.sal-input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.pb-custom-add {
+  padding: 0.55rem 0.9rem;
+  border-style: solid;
+  border-color: var(--accent-secondary);
+  color: var(--accent-secondary);
+}
+
+.pb-custom-cancel {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+/* ─── The bill so far ──────────────────────────────────────────────────────── */
+
+.pb-lines {
+  margin-top: 1.25rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  overflow: hidden;
+}
+
+.pb-lines-head {
+  padding: 0.6rem 0.85rem;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-tertiary);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.pb-line {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0.6rem 0.55rem 0.85rem;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.pb-line:last-of-type {
+  border-bottom: none;
+}
+
+.pb-line-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pb-line-staff,
+.pb-split-method {
+  max-width: 6.5rem;
+  padding: 0.35rem 0.4rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 0.75rem;
+}
+
+.pb-line-remove {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.pb-discount {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.6rem 0.6rem 0.85rem;
+  border-top: 1px solid var(--border-color);
+}
+
+.pb-discount label {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 550;
+}
+
+/* ─── Pay bar ──────────────────────────────────────────────────────────────── */
+
+.pb-pay {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
+  background: var(--nav-bg);
+  backdrop-filter: blur(14px);
+  border-top: 1px solid var(--border-color);
+}
+
+.pb-methods {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.pb-method {
+  flex: 1;
+  padding: 0.5rem 0.35rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 0.8rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.pb-method-on {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+}
+
+.pb-method-split {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 40px;
+  align-items: center;
+  justify-content: center;
+}
+
+.pb-split {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.pb-split-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.pb-split-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pb-split-add,
+.pb-split-off {
+  padding: 0.4rem 0.7rem;
+}
+
+.pb-split-off {
+  margin-left: auto;
+}
+
+.pb-split-delta {
+  color: #dc2626;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.pb-charge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  /* 54px, deliberately the tallest target in the app. */
+  min-height: 54px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  font-family: var(--font-family);
+  font-size: 1rem;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow: var(--shadow-glow);
+}
+
+.pb-charge:disabled {
+  background: var(--bg-tertiary);
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.pb-pay-sub {
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.pb-error {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid rgba(220, 38, 38, 0.3);
+  border-radius: var(--radius-sm);
+  background: rgba(220, 38, 38, 0.08);
+  color: #dc2626;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+/* ─── Confirmation ─────────────────────────────────────────────────────────── */
+
+.pb-done {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 100dvh;
+  padding: 2rem;
+  background: var(--bg-primary);
+}
+
+.pb-done-tick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 78px;
+  height: 78px;
+  margin-bottom: 0.75rem;
+  border-radius: var(--radius-full);
+  background: var(--accent-secondary-light);
+  color: var(--accent-secondary);
+  animation: pb-pop 0.28s ease-out;
+}
+
+@keyframes pb-pop {
+  from { transform: scale(0.7); opacity: 0; }
+  to   { transform: scale(1);   opacity: 1; }
+}
+
+.pb-done-amount {
+  color: var(--text-primary);
+  font-size: 2.4rem;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.pb-done-label {
+  color: var(--text-tertiary);
+  font-size: 0.9rem;
+}
+
+.pb-done-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  width: 100%;
+  max-width: 18rem;
+  margin-top: 2rem;
+}
+
+.pb-done-primary,
+.pb-done-secondary {
+  min-height: 48px;
+  border-radius: var(--radius-md);
+  font-family: var(--font-family);
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pb-done-primary {
+  border: none;
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+}
+
+.pb-done-secondary {
+  border: 1px solid var(--border-color);
+  background: none;
+  color: var(--text-secondary);
+}
+
+/* ============================================================================
+   SALARY
+   ============================================================================ */
+
+.sal-field {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.sal-label {
+  display: block;
+  margin-bottom: 0.5rem;
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.sal-help {
+  margin: 0.5rem 0 0;
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.sal-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+}
+
+.sal-input-wrap-narrow {
+  flex: 0 0 5.5rem;
+}
+
+.sal-prefix {
+  color: var(--text-tertiary);
+  font-size: 0.85rem;
+}
+
+.sal-input {
+  width: 100%;
+  min-width: 0;
+  padding: 0.55rem 0;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font-family: var(--font-family);
+  font-size: 0.9rem;
+  font-weight: 550;
+}
+
+.sal-input:focus {
+  outline: none;
+}
+
+.sal-input-group {
+  flex: 1;
+  min-width: 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+}
+
+.sal-rule-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem 0.5rem 0.85rem;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.sal-remove {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.sal-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.7rem 0.85rem;
+}
+
+.sal-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.45rem 0.8rem;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.sal-empty-hint {
+  padding: 0.85rem;
+  color: var(--text-tertiary);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+/* ─── Derivation ───────────────────────────────────────────────────────────── */
+
+.sal-breakdown {
+  display: flex;
+  flex-direction: column;
+}
+
+.sal-step {
+  display: grid;
+  grid-template-columns: minmax(4rem, auto) 1fr auto auto;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.65rem 0.85rem;
+  border: none;
+  border-bottom: 1px solid var(--glass-border);
+  background: none;
+  font-family: var(--font-family);
+  text-align: left;
+}
+
+.sal-step:not(.sal-step-total) {
+  cursor: pointer;
+}
+
+.sal-step:disabled {
+  cursor: default;
+}
+
+.sal-step-label {
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.sal-step-formula {
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+}
+
+.sal-step-value {
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  /* Tabular figures so the column of amounts lines up on the decimal — a pay
+     breakdown that doesn't align is harder to check by eye. */
+  font-variant-numeric: tabular-nums;
+}
+
+.sal-step-chevron {
+  color: var(--text-tertiary);
+}
+
+.sal-step-total {
+  grid-template-columns: 1fr auto;
+  border-bottom: none;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+}
+
+.sal-step-rows {
+  margin: 0;
+  padding: 0.4rem 0.85rem 0.6rem;
+  background: var(--bg-tertiary);
+  list-style: none;
+}
+
+.sal-step-rows li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 0.6rem;
+  padding: 0.25rem 0;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sal-total-card {
+  padding: 1.25rem;
+  margin-top: 1.25rem;
+  border: 1px solid var(--accent-secondary);
+  border-radius: var(--radius-lg);
+  background: var(--accent-secondary-light);
+  text-align: center;
+}
+
+.sal-total-label {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+.sal-total-value {
+  margin-top: 0.25rem;
+  color: var(--text-primary);
+  font-size: 2.1rem;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.sal-actions {
+  margin-top: 1.5rem;
+}
+
+.sal-save {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 50px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  font-family: var(--font-family);
+  font-size: 0.95rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.sal-save:disabled {
+  background: var(--bg-tertiary);
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+}
+
+/* ============================================================================
+   PLAN CARDS — shared by the signup chooser and the upgrade screen
+   ============================================================================ */
+
+.plan-card {
+  position: relative;
+  padding: 1.35rem 1.15rem 1.15rem;
+  margin-top: 1.25rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+}
+
+.plan-card-current {
+  border-color: var(--accent-secondary);
+  background: var(--accent-secondary-light);
+}
+
+.plan-card-selectable {
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+  width: 100%;
+  text-align: left;
+  font-family: var(--font-family);
+}
+
+.plan-card-selectable:active {
+  transform: scale(0.995);
+}
+
+.plan-card-selected {
+  border-color: var(--accent-primary);
+  box-shadow: var(--shadow-glow);
+}
+
+.plan-badge {
+  position: absolute;
+  top: -0.7rem;
+  left: 1rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--radius-full);
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.plan-badge-current {
+  background: var(--accent-secondary);
+  color: var(--accent-primary-fg);
+}
+
+.plan-head {
+  margin-bottom: 0.6rem;
+}
+
+.plan-name {
+  color: var(--text-primary);
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.plan-tagline {
+  margin-top: 0.1rem;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+
+.plan-price {
+  display: flex;
+  align-items: baseline;
+  gap: 0.3rem;
+}
+
+.plan-price-amount {
+  color: var(--text-primary);
+  font-size: 2.1rem;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.plan-price-period {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  font-weight: 550;
+}
+
+.plan-price-gst {
+  margin-top: 0.15rem;
+  color: var(--text-tertiary);
+  font-size: 0.72rem;
+}
+
+.plan-list {
+  margin: 0.9rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.28rem 0;
+  color: var(--text-primary);
+  font-size: 0.83rem;
+  line-height: 1.4;
+}
+
+.plan-list-off {
+  color: var(--text-tertiary);
+}
+
+.plan-tick {
+  flex: 0 0 auto;
+  margin-top: 0.15rem;
+  color: var(--accent-secondary);
+}
+
+.plan-cross {
+  flex: 0 0 auto;
+  margin-top: 0.15rem;
+  color: var(--text-tertiary);
+}

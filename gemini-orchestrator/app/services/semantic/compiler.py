@@ -76,12 +76,28 @@ def _bucket_expr(column: str, group: GroupBy, tz_placeholder: str) -> str:
     return f"date_trunc('{unit}', {column} AT TIME ZONE {tz_placeholder})"
 
 
-def _assemble(select_exprs: list[str], from_clause: str, joins: list[str], where: list[str], group_exprs: list[str]) -> str:
+def _assemble(
+    select_exprs: list[str],
+    from_clause: str,
+    joins: list[str],
+    where: list[str],
+    group_exprs: list[str],
+    group_dims: list[str],
+) -> str:
     """SELECT ... FROM ... [JOIN ...] [WHERE ...] [GROUP BY ... ORDER BY ...],
     with no LIMIT -- callers append that themselves (compile_and_run needs the
     un-limited text twice: once with LIMIT for the page, once wrapped for the
-    truncation count)."""
-    columns = list(group_exprs) + list(select_exprs)
+    truncation count).
+
+    Each group_by dimension is aliased `AS group_<dimension>` (e.g.
+    `group_service`, `group_day`) so the row dicts compile_and_run returns
+    have a STABLE, predictable key regardless of which raw column or
+    date_trunc expression produced it -- `analyst_tool.py` (A5) reads these
+    keys directly and must not guess whether a grouped column came back as
+    `item_name` or `staff_user_id` or a bare `date_trunc(...)` alias.
+    """
+    aliased_group_exprs = [f"{expr} AS group_{dim}" for expr, dim in zip(group_exprs, group_dims)]
+    columns = aliased_group_exprs + list(select_exprs)
     sql = f"SELECT {', '.join(columns)} FROM {from_clause}"
     if joins:
         sql += " " + " ".join(joins)
@@ -142,7 +158,7 @@ def _compile_invoices(spec: QuerySpec, tz_name: str) -> tuple[str, list[Any]]:
         for g in spec.group_by
     ]
 
-    sql = _assemble(select_exprs, "public.invoices i", joins, where, group_exprs)
+    sql = _assemble(select_exprs, "public.invoices i", joins, where, group_exprs, list(spec.group_by))
     return sql, p.values
 
 
@@ -197,7 +213,7 @@ def _compile_line_items(spec: QuerySpec, tz_name: str) -> tuple[str, list[Any]]:
         else:
             group_exprs.append(_bucket_expr("li.created_at", g, p.tz_placeholder(tz_name)))
 
-    sql = _assemble(select_exprs, "public.invoice_line_items li", joins, where, group_exprs)
+    sql = _assemble(select_exprs, "public.invoice_line_items li", joins, where, group_exprs, list(spec.group_by))
     return sql, p.values
 
 
@@ -221,7 +237,7 @@ def _compile_customers(spec: QuerySpec, tz_name: str) -> tuple[str, list[Any]]:
     select_exprs = ["COUNT(*) AS count"]
     group_exprs = [_bucket_expr("c.created_at", g, p.tz_placeholder(tz_name)) for g in spec.group_by]
 
-    sql = _assemble(select_exprs, "public.customers c", [], where, group_exprs)
+    sql = _assemble(select_exprs, "public.customers c", [], where, group_exprs, list(spec.group_by))
     return sql, p.values
 
 
@@ -243,7 +259,7 @@ def _compile_appointments(spec: QuerySpec, tz_name: str) -> tuple[str, list[Any]
         f"date_trunc('{unit_by_group[g]}', a.appointment_date::timestamp)" for g in spec.group_by
     ]
 
-    sql = _assemble(select_exprs, "public.appointments a", [], where, group_exprs)
+    sql = _assemble(select_exprs, "public.appointments a", [], where, group_exprs, list(spec.group_by))
     return sql, p.values
 
 
@@ -262,7 +278,7 @@ def _compile_catalog_items(spec: QuerySpec, tz_name: str) -> tuple[str, list[Any
         for g in spec.group_by
     ]
 
-    sql = _assemble(select_exprs, "public.catalog_items ci", [], where, group_exprs)
+    sql = _assemble(select_exprs, "public.catalog_items ci", [], where, group_exprs, list(spec.group_by))
     return sql, p.values
 
 

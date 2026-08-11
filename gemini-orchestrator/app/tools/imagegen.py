@@ -30,6 +30,7 @@ from ..supa import (
     TURN_ATTACHMENTS_STATE_KEY,
     download_media,
     org_from_state,
+    is_counter_plan,
     role_from_state,
     tenant_client,
     token_from_state,
@@ -140,6 +141,31 @@ def generate_or_edit_image(
             message; False to generate a brand-new image from the prompt alone. If the
             user referred to "this photo"/"this image", set True.
     """
+    # Marketing imagery is a Full-plan feature: the Counter plan has no campaigns, no offers and
+    # no WhatsApp to send an image through, so generating one would bill us for a Vertex call
+    # producing something the salon has no way to use.
+    if is_counter_plan(tool_context.state):
+        return {
+            "ok": False,
+            "reason": "not_permitted",
+            "message": "Marketing images come with the Full plan, which adds offers and WhatsApp campaigns.",
+        }
+
+    # Metered: ~₹3.40 an image, and this was previously uncapped. Unlike chat and voice the claim
+    # happens inside the tool rather than at a route, because image generation is reached through
+    # the agent loop — there is no dedicated endpoint to put it in front of.
+    #
+    # Failing open on a ledger error, matching ratelimit.claim: a counting outage should not take
+    # away a feature people are paying ₹800 for.
+    try:
+        from ..ratelimit import RateLimitError, claim_image_for_state
+
+        claim_image_for_state(tool_context.state)
+    except RateLimitError as exc:
+        return {"ok": False, "reason": exc.reason, "message": str(exc)}
+    except Exception:
+        pass
+
     role = role_from_state(tool_context.state)
     if role not in _ALLOWED_ROLES:
         # Friendly refusal — not an error. Mirrors the customer-insights gating.

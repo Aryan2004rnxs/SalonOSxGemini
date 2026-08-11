@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from google.adk.tools import ToolContext
 
-from ..supa import client_from_state
+from ..supa import client_from_state, is_counter_plan
 from ._util import ist_date_iso, month_start_utc_iso, today_ist
 
 # Sidebar/card lists stay scannable; the structured payload carries the full set.
@@ -51,6 +51,23 @@ def get_customer_insights(
         lapsed_days: For focus="lapsed", the inactivity threshold in days
             (e.g. 30, 60, 90). Ignored for other focuses; pass 60 if unsure.
     """
+    # The Counter plan (₹199) does not include customer records at all. Refusing here — with a
+    # reason the model can explain — matters because the alternative is worse than an error:
+    # migration 027's RESTRICTIVE policy makes the customers table return ZERO ROWS for these
+    # sessions, which this tool cannot tell apart from "you have no lapsed customers". Doc 00 I7
+    # is explicit that NOT_PERMITTED and NO_DATA must never be conflated, and quietly reporting
+    # "no customers due a callback" to a salon with 400 customers is exactly that failure.
+    if is_counter_plan(tool_context.state):
+        return {
+            "ok": False,
+            "reason": "not_permitted",
+            "message": (
+                "Customer records aren't part of the Counter plan, so there is nothing to read — "
+                "this is NOT the same as having no customers. Say that plainly and mention the "
+                "Full plan adds customer history. Do not state or imply any customer counts."
+            ),
+        }
+
     client = client_from_state(tool_context.state)
     key = (focus or "").strip().lower()
     if key not in _VALID_FOCUS:

@@ -26,12 +26,15 @@ from google.adk.tools import ToolContext
 from google.adk.tools.base_tool import BaseTool
 
 from . import observability
+from .agents.analyst.agent import analyst
 from .agents.master.prompts import SYSTEM_PROMPT, build_instruction
 from .session import APP_NAME, get_session_service
 from .supa import (
     TURN_ATTACHMENTS_STATE_KEY,
+    USER_BRANCH_STATE_KEY,
     USER_ID_STATE_KEY,
     USER_ORG_STATE_KEY,
+    USER_PLAN_STATE_KEY,
     USER_ROLE_STATE_KEY,
     USER_TOKEN_STATE_KEY,
     tenant_client,
@@ -53,6 +56,14 @@ request_user_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
 )
 request_user_role: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
     "request_user_role", default=None
+)
+# May legitimately be None (an org-wide OWNER session) — see supa.branch_from_state.
+request_branch_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "request_branch_id", default=None
+)
+# Billing entitlement (migration 027). None on pre-027 tokens; plan_from_state reads that as FULL.
+request_plan_code: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "request_plan_code", default=None
 )
 # This turn's attachments as [{"storage_path","mime_type"}], so the image tool can
 # edit the image the user just attached without the LLM handling media plumbing.
@@ -111,6 +122,12 @@ def _seed_identity(callback_context: CallbackContext) -> None:
     role = request_user_role.get()
     if role:
         callback_context.state[USER_ROLE_STATE_KEY] = role
+    branch_id = request_branch_id.get()
+    if branch_id:
+        callback_context.state[USER_BRANCH_STATE_KEY] = branch_id
+    plan_code = request_plan_code.get()
+    if plan_code:
+        callback_context.state[USER_PLAN_STATE_KEY] = plan_code
     # Always set (even to []) so a stale prior turn's attachments never leak forward.
     callback_context.state[TURN_ATTACHMENTS_STATE_KEY] = request_attachments.get() or []
     return None
@@ -198,6 +215,12 @@ root_agent = LlmAgent(
     # Dynamic: base prompt + the user's saved memory, resolved per turn.
     instruction=_dynamic_instruction,
     tools=ALL_TOOLS,
+    # D-051/G3: the analyst attaches via sub_agents + mode='single_turn'
+    # (set on `analyst` itself, agents/analyst/agent.py), NEVER AgentTool —
+    # a bare AgentTool silently strips temp: identity. ADK exposes a
+    # single_turn sub-agent to the model as a tool automatically; nothing
+    # else is needed here.
+    sub_agents=[analyst],
     before_agent_callback=_seed_identity,
     before_model_callback=_before_model_callback,
     after_model_callback=_after_model_callback,

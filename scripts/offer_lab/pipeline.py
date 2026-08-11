@@ -179,7 +179,13 @@ def _customer_gaps(conn, branch_id: str, today: date) -> dict[tuple[str, str], d
                  WHERE gc.customer_id = vd.customer_id AND gc.category = vd.category) AS n_gaps,
                (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY gc.gap_days)
                   FROM gaps_clean gc
-                 WHERE gc.customer_id = vd.customer_id AND gc.category = vd.category) AS median_gap
+                 WHERE gc.customer_id = vd.customer_id AND gc.category = vd.category) AS median_gap,
+               (SELECT percentile_cont(0.75) WITHIN GROUP (ORDER BY gc.gap_days)
+                  FROM gaps_clean gc
+                 WHERE gc.customer_id = vd.customer_id AND gc.category = vd.category) AS q3_gap,
+               (SELECT percentile_cont(0.25) WITHIN GROUP (ORDER BY gc.gap_days)
+                  FROM gaps_clean gc
+                 WHERE gc.customer_id = vd.customer_id AND gc.category = vd.category) AS q1_gap
           FROM visit_days vd
          GROUP BY vd.customer_id, vd.category
         """,
@@ -187,11 +193,17 @@ def _customer_gaps(conn, branch_id: str, today: date) -> dict[tuple[str, str], d
     )
     out = {}
     for r in rows:
+        median_gap = float(r["median_gap"]) if r["median_gap"] is not None else None
+        iqr = None
+        if r["q3_gap"] is not None and r["q1_gap"] is not None:
+            iqr = float(r["q3_gap"]) - float(r["q1_gap"])
         out[(str(r["customer_id"]), r["category"])] = {
             "last_visit_date": r["last_visit_date"],
             "n_visits": r["n_visits"],
             "n_gaps": r["n_gaps"] or 0,
-            "median_gap": float(r["median_gap"]) if r["median_gap"] is not None else None,
+            "median_gap": median_gap,
+            "iqr": iqr,
+            "iqr_over_median": (iqr / median_gap) if iqr is not None and median_gap else None,
         }
     return out
 
@@ -338,7 +350,23 @@ TARGETABLE_STATES = {"DUE", "OVERDUE"}
 # ---------------------------------------------------------------------------
 
 
-def run(conn, branch_id: str, today: date | None = None, business_goal: str = "GROW_REGULARS") -> RunResult:
+def run(
+    conn,
+    branch_id: str,
+    today: date | None = None,
+    business_goal: str = "GROW_REGULARS",
+    platform_branch_ids: list[str] | None = None,
+) -> RunResult:
+    """Run L0-L5 for one branch.
+
+    `platform_branch_ids`, when given, restricts the PLATFORM level of the
+    L2 shrinkage cascade to gaps observed on those branches only -- the
+    knob P8's contamination test needs to simulate "the platform prior is
+    seeded from BARBER_TIGHT only" (SELECTION_VALIDATION.md §6.2) without
+    actually deleting other archetypes' data. None (the default) means
+    "every branch in the mirror," matching production, where the platform
+    genuinely is every salon.
+    """
     today = today or datetime.now(timezone.utc).date()
     funnel: dict[str, int] = {}
 
@@ -358,65 +386,128 @@ def run(conn, branch_id: str, today: date | None = None, business_goal: str = "G
     # Cascade priors: branch level = every row on this branch; segment level
     # = every row on branches sharing (pricing_tier, salon_type); platform =
     # every row, full stop. Segment/platform pooling queries the ENTIRE
-    # public mirror, which is correct here (§4 L2 "pooling across branches
-    # is the statistical power mechanism") and is exactly the mechanism P8
-    # tests for contamination.
+    # public mirror by default (§4 L2 "pooling across branches is the
+    # statistical power mechanism") -- UNLESS `platform_branch_ids` narrows
+    # "the platform" to a specific set (P8's contamination test). That
+    # narrowing applies to segment too, not just platform: §6.2's scenario
+    # is "the platform prior is 5 salons [and they're all barbershops]" --
+    # at that moment there is no OTHER segment-matching salon either, so a
+    # same-segment pool with real support does not yet exist. Restricting
+    # only the platform level while leaving segment unrestricted would let
+    # the cascade quietly stop at segment and never exercise contamination
+    # at all (measured: this is exactly what happened before this fix).
     branch_rows = [{"category": cat, **v} for (_, cat), v in gaps.items()]
 
-    segment_rows = fetch_all(
-        conn,
-        """
-        WITH visit_days AS (
-            SELECT i.customer_id, ci.category, (i.created_at)::date AS visit_date
-              FROM invoices i
-              JOIN invoice_line_items li ON li.invoice_id = i.id
-              JOIN catalog_items ci ON ci.id = li.catalog_item_id
-              JOIN branches b ON b.id = i.branch_id
-             WHERE i.status = 'COMPLETED'
-               AND b.pricing_tier = %s AND b.salon_type = %s
-             GROUP BY i.customer_id, ci.category, (i.created_at)::date
-        ),
-        gaps AS (
-            SELECT customer_id, category,
-                   (visit_date - LEAD(visit_date) OVER (
-                       PARTITION BY customer_id, category ORDER BY visit_date DESC)
-                   )::int AS gap_days
-              FROM visit_days
+    if platform_branch_ids is not None:
+        segment_rows = fetch_all(
+            conn,
+            """
+            WITH visit_days AS (
+                SELECT i.customer_id, ci.category, (i.created_at)::date AS visit_date
+                  FROM invoices i
+                  JOIN invoice_line_items li ON li.invoice_id = i.id
+                  JOIN catalog_items ci ON ci.id = li.catalog_item_id
+                  JOIN branches b ON b.id = i.branch_id
+                 WHERE i.status = 'COMPLETED' AND i.branch_id = ANY(%s::uuid[])
+                   AND b.pricing_tier = %s AND b.salon_type = %s
+                 GROUP BY i.customer_id, ci.category, (i.created_at)::date
+            ),
+            gaps AS (
+                SELECT customer_id, category,
+                       (visit_date - LEAD(visit_date) OVER (
+                           PARTITION BY customer_id, category ORDER BY visit_date DESC)
+                       )::int AS gap_days
+                  FROM visit_days
+            )
+            SELECT category, count(*) AS n_gaps,
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY gap_days) AS median_gap
+              FROM gaps WHERE gap_days IS NOT NULL AND gap_days > 0
+             GROUP BY category
+            """,
+            (platform_branch_ids, branch["pricing_tier"], branch["salon_type"]),
         )
-        SELECT category, count(*) AS n_gaps,
-               percentile_cont(0.5) WITHIN GROUP (ORDER BY gap_days) AS median_gap
-          FROM gaps WHERE gap_days IS NOT NULL AND gap_days > 0
-         GROUP BY category
-        """,
-        (branch["pricing_tier"], branch["salon_type"]),
-    )
+    else:
+        segment_rows = fetch_all(
+            conn,
+            """
+            WITH visit_days AS (
+                SELECT i.customer_id, ci.category, (i.created_at)::date AS visit_date
+                  FROM invoices i
+                  JOIN invoice_line_items li ON li.invoice_id = i.id
+                  JOIN catalog_items ci ON ci.id = li.catalog_item_id
+                  JOIN branches b ON b.id = i.branch_id
+                 WHERE i.status = 'COMPLETED'
+                   AND b.pricing_tier = %s AND b.salon_type = %s
+                 GROUP BY i.customer_id, ci.category, (i.created_at)::date
+            ),
+            gaps AS (
+                SELECT customer_id, category,
+                       (visit_date - LEAD(visit_date) OVER (
+                           PARTITION BY customer_id, category ORDER BY visit_date DESC)
+                       )::int AS gap_days
+                  FROM visit_days
+            )
+            SELECT category, count(*) AS n_gaps,
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY gap_days) AS median_gap
+              FROM gaps WHERE gap_days IS NOT NULL AND gap_days > 0
+             GROUP BY category
+            """,
+            (branch["pricing_tier"], branch["salon_type"]),
+        )
     segment_rows = [{"category": r["category"], "n_gaps": r["n_gaps"],
                       "median_gap": float(r["median_gap"]) if r["median_gap"] else None} for r in segment_rows]
 
-    platform_rows = fetch_all(
-        conn,
-        """
-        WITH visit_days AS (
-            SELECT i.customer_id, ci.category, (i.created_at)::date AS visit_date
-              FROM invoices i
-              JOIN invoice_line_items li ON li.invoice_id = i.id
-              JOIN catalog_items ci ON ci.id = li.catalog_item_id
-             WHERE i.status = 'COMPLETED'
-             GROUP BY i.customer_id, ci.category, (i.created_at)::date
-        ),
-        gaps AS (
-            SELECT customer_id, category,
-                   (visit_date - LEAD(visit_date) OVER (
-                       PARTITION BY customer_id, category ORDER BY visit_date DESC)
-                   )::int AS gap_days
-              FROM visit_days
+    if platform_branch_ids is not None:
+        platform_rows = fetch_all(
+            conn,
+            """
+            WITH visit_days AS (
+                SELECT i.customer_id, ci.category, (i.created_at)::date AS visit_date
+                  FROM invoices i
+                  JOIN invoice_line_items li ON li.invoice_id = i.id
+                  JOIN catalog_items ci ON ci.id = li.catalog_item_id
+                 WHERE i.status = 'COMPLETED' AND i.branch_id = ANY(%s::uuid[])
+                 GROUP BY i.customer_id, ci.category, (i.created_at)::date
+            ),
+            gaps AS (
+                SELECT customer_id, category,
+                       (visit_date - LEAD(visit_date) OVER (
+                           PARTITION BY customer_id, category ORDER BY visit_date DESC)
+                       )::int AS gap_days
+                  FROM visit_days
+            )
+            SELECT category, count(*) AS n_gaps,
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY gap_days) AS median_gap
+              FROM gaps WHERE gap_days IS NOT NULL AND gap_days > 0
+             GROUP BY category
+            """,
+            (platform_branch_ids,),
         )
-        SELECT category, count(*) AS n_gaps,
-               percentile_cont(0.5) WITHIN GROUP (ORDER BY gap_days) AS median_gap
-          FROM gaps WHERE gap_days IS NOT NULL AND gap_days > 0
-         GROUP BY category
-        """,
-    )
+    else:
+        platform_rows = fetch_all(
+            conn,
+            """
+            WITH visit_days AS (
+                SELECT i.customer_id, ci.category, (i.created_at)::date AS visit_date
+                  FROM invoices i
+                  JOIN invoice_line_items li ON li.invoice_id = i.id
+                  JOIN catalog_items ci ON ci.id = li.catalog_item_id
+                 WHERE i.status = 'COMPLETED'
+                 GROUP BY i.customer_id, ci.category, (i.created_at)::date
+            ),
+            gaps AS (
+                SELECT customer_id, category,
+                       (visit_date - LEAD(visit_date) OVER (
+                           PARTITION BY customer_id, category ORDER BY visit_date DESC)
+                       )::int AS gap_days
+                  FROM visit_days
+            )
+            SELECT category, count(*) AS n_gaps,
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY gap_days) AS median_gap
+              FROM gaps WHERE gap_days IS NOT NULL AND gap_days > 0
+             GROUP BY category
+            """,
+        )
     platform_rows = [{"category": r["category"], "n_gaps": r["n_gaps"],
                        "median_gap": float(r["median_gap"]) if r["median_gap"] else None} for r in platform_rows]
 
@@ -439,6 +530,21 @@ def run(conn, branch_id: str, today: date | None = None, business_goal: str = "G
             k_by_category[cat] = 3.0
 
     cadence_seed_days_by_category = {cat: (rows[0].get("median_gap") or 35.0) for cat, rows in by_category.items()}
+
+    # Branch-level dispersion per category: median of per-customer
+    # iqr_over_median, for customers with >= 2 clean gaps. This is the
+    # shrinkage TARGET for a customer whose own IQR is thin or absent (§4
+    # L4: "dispersion... shrunk toward segment IQR, same L2 machinery").
+    # Falls back to a moderate 0.4 (mid-range CV) when the branch itself has
+    # no customer with enough gaps yet -- an honest default, not a silent 0.
+    branch_dispersion_by_category: dict[str, float] = {}
+    for cat, rows in by_category.items():
+        vals = sorted(r["iqr_over_median"] for r in rows if r.get("iqr_over_median") is not None)
+        if vals:
+            mid = len(vals) // 2
+            branch_dispersion_by_category[cat] = vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2
+        else:
+            branch_dispersion_by_category[cat] = 0.4
 
     lam = LAMBDA_BY_GOAL.get(business_goal, LAMBDA_BY_GOAL["GROW_REGULARS"])
     candidates: list[Candidate] = []
@@ -495,12 +601,20 @@ def run(conn, branch_id: str, today: date | None = None, business_goal: str = "G
             suppressed["LIFECYCLE_ACTIVE"] += 1
             continue
 
-        # regularity_index proxy for a single track: IQR/median of just this
-        # customer's own clean gaps is unavailable from the pooled query
-        # above (we only kept n_gaps + median), so P0's harness uses the
-        # branch-level regularity_index (report.py) as the dispersion input
-        # here -- an acceptable Phase-0 simplification, noted in the report.
-        dispersion_proxy = min(max((v.get("n_gaps", 1) and 0.5), 0.0), 1.0)
+        # Dispersion (§4 L4): this customer's own IQR/median where they have
+        # >= 2 clean gaps to compute an IQR from at all; shrunk toward the
+        # branch-level dispersion otherwise (same w as the gap shrinkage
+        # above -- "same L2 machinery" per the doc). A customer with a
+        # single gap has no IQR of their own, so w=0 collapses cleanly to
+        # the branch estimate rather than a hardcoded constant.
+        own_dispersion = v.get("iqr_over_median")
+        branch_dispersion = branch_dispersion_by_category.get(category, 0.4)
+        dispersion_proxy = (
+            w * own_dispersion + (1 - w) * branch_dispersion
+            if own_dispersion is not None
+            else branch_dispersion
+        )
+        dispersion_proxy = min(max(dispersion_proxy, 0.0), 1.0)
 
         row_aov = fetch_one(
             conn,

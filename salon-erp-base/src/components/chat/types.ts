@@ -16,14 +16,54 @@ export interface CardAction {
   prompt: string;
 }
 
+/** doc 09 §3 `derivation` card — the analyst's core answer shape. */
+export interface DerivationStep {
+  label: string;
+  formula: string;
+  value: string | number;
+}
+
+export interface DerivationGroup {
+  label: string;
+  included: string[];
+  /** Where owner disagreement usually surfaces — required, not optional (doc 09 §3). */
+  excluded: string[];
+}
+
+export interface DerivationCard {
+  type: 'card';
+  kind: 'derivation';
+  answer: { label: string; value: string | number; currency: string };
+  steps: DerivationStep[];
+  assumptions: string[];
+  groups: DerivationGroup[];
+  disclaimer: string;
+}
+
+/** doc 09 §3 `comparison` card — "two periods, deltas." */
+export interface ComparisonCard {
+  type: 'card';
+  kind: 'comparison';
+  metric_label: string;
+  periods: [{ label: string; value: string | number }, { label: string; value: string | number }];
+  delta: { value: string | number; percent_change: string | number | null };
+  currency: string;
+}
+
 /**
  * A single renderable block inside an assistant (or user) message.
  * Phase 1 emits `text` and `card`; `audio` and `image` are wired for Phase 2
  * (voice replies and Imagen marketing posters) but render today if present.
+ * `derivation`/`comparison` are the analyst's cards (session 6, doc 09 §3) —
+ * a card with an unrecognised `kind` (or none) falls back to the legacy
+ * title/rows layout, matching doc 09 §3's "unknown kind must render as a
+ * graceful fallback, never crash."
  */
 export type MessagePart =
   | { type: 'text'; text: string }
   | { type: 'card'; title: string; rows: CardRow[]; actions?: CardAction[] }
+  | DerivationCard
+  | ComparisonCard
   | { type: 'audio'; url: string; transcript?: string }
   | {
       type: 'image';

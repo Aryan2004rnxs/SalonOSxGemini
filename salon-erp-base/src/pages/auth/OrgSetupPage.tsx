@@ -3,10 +3,12 @@ import { Building2, Ticket, ArrowRight, LogOut, CheckCircle2, Sparkles, Loader2 
 import { supabase } from '../../lib/supabase';
 import { refreshSupabaseToken } from '../../lib/phoneAuth';
 import { useAuth } from '../../contexts/AuthContext';
+import type { PlanCode } from '../../lib/capabilities';
 import './auth.css';
 
 // Import Modular Components
 import ShopCountStep from '../../components/onboarding/ShopCountStep';
+import ConfigPlanStep from '../../components/onboarding/ConfigPlanStep';
 import DetailsStep from '../../components/onboarding/DetailsStep';
 import ConfigTypeStep from '../../components/onboarding/ConfigTypeStep';
 import ConfigWorkflowStep from '../../components/onboarding/ConfigWorkflowStep';
@@ -37,6 +39,7 @@ type OnboardStep =
   | 'choice'
   | 'invite_code'
   | 'invite_success'
+  | 'salon_config_plan'
   | 'shop_count'
   | 'salon_details_single'
   | 'salon_details_multi'
@@ -107,6 +110,17 @@ export default function OrgSetupPage() {
   // General Setup state
   const [shopCountMode, setShopCountMode] = useState<'single' | 'multiple'>('single');
   const [salonName, setSalonName] = useState('');
+
+  /**
+   * Which plan they picked (migration 027). Top-level rather than per-branch on BranchConfig,
+   * deliberately: Counter is single-shop by definition, and a chain signing up on Full wants
+   * one plan across its branches, not a per-branch billing decision buried in a setup wizard.
+   * If a mixed-plan org is ever needed, that is a service-role change after signup.
+   *
+   * FULL by default so the existing path is untouched for anyone who skips past the chooser.
+   */
+  const [planCode, setPlanCode] = useState<PlanCode>('FULL');
+  const isCounter = planCode === 'BILLING_ONLY';
 
   // Unified configurations state (single has length 1, multiple has length 2-3)
   const [multiBranches, setMultiBranches] = useState<BranchConfig[]>([
@@ -350,8 +364,50 @@ export default function OrgSetupPage() {
 
   // ─── Wizard Navigation Logic ──────────────────────────────────
 
+  /**
+   * Plan chosen. Counter skips the shop-count question entirely and goes straight to naming:
+   * one shop, seeded exactly as handleSelectShopCount('single') would.
+   *
+   * workflowMode is left at its BILLING_FIRST default and stored as such. It has no effect
+   * under this plan — plan_code overrides it — but keeping a sane value means an upgrade to
+   * Full lands on the sensible mode rather than on whatever happened to be in the column.
+   */
+  function handlePlanNext() {
+    if (planCode === 'BILLING_ONLY') {
+      setMultiBranches([
+        { name: 'Main Branch', salonType: 'unisex', workflowMode: 'BILLING_FIRST', enableWallets: false },
+      ]);
+      setShopCountMode('single');
+      setActiveConfigBranchIdx(0);
+      setStep('salon_details_single');
+    } else {
+      setStep('shop_count');
+    }
+    clearError();
+  }
+
+  // Counter has no workflow choice and no wallets, so type leads straight to services. This is
+  // one of the two forks in the wizard; handleWizardBack mirrors both.
   function handleTypeNext() {
+    if (isCounter) {
+      seedServicesForActiveBranch();
+      setStep('services');
+      return;
+    }
     setStep('salon_config_workflow');
+  }
+
+  /** Fill the service list from the salon-type presets if this branch has none yet. Extracted
+   *  from handleWalletsNext so the Counter fork can seed them too — skipping the wallets step
+   *  must not mean arriving at an empty service list. */
+  function seedServicesForActiveBranch() {
+    const key = activeConfigBranchIdx.toString();
+    if (!branchServices[key] || branchServices[key].length === 0) {
+      setBranchServices(prev => ({
+        ...prev,
+        [key]: getDefaultServices(multiBranches[activeConfigBranchIdx].salonType),
+      }));
+    }
   }
 
   function handleWorkflowNext() {
@@ -360,13 +416,7 @@ export default function OrgSetupPage() {
 
   function handleWalletsNext() {
     // Populate service recommendations dynamically if they don't exist yet for this branch
-    const key = activeConfigBranchIdx.toString();
-    if (!branchServices[key] || branchServices[key].length === 0) {
-      setBranchServices(prev => ({
-        ...prev,
-        [key]: getDefaultServices(multiBranches[activeConfigBranchIdx].salonType)
-      }));
-    }
+    seedServicesForActiveBranch();
     setStep('services');
   }
 
@@ -381,6 +431,9 @@ export default function OrgSetupPage() {
     }
   }
 
+  // Mirrors BOTH forks in the forward path. A branched wizard whose back button doesn't branch
+  // the same way walks the user into a screen the plan skipped — and on Counter that would be
+  // the workflow-mode chooser, a question with no answer under this plan.
   function handleWizardBack() {
     if (step === 'salon_config_type') {
       if (activeConfigBranchIdx === 0) {
@@ -395,7 +448,7 @@ export default function OrgSetupPage() {
     } else if (step === 'salon_config_wallets') {
       setStep('salon_config_workflow');
     } else if (step === 'services') {
-      setStep('salon_config_wallets');
+      setStep(isCounter ? 'salon_config_type' : 'salon_config_wallets');
     }
   }
 
@@ -424,6 +477,9 @@ export default function OrgSetupPage() {
         name: b.name.trim(),
         salon_type: b.salonType.toUpperCase(),
         workflow_mode: b.workflowMode,
+        // The only client-side write to plan_code that will ever succeed: create_new_salon_v2
+        // INSERTs these rows, and migration 027's guard trigger fires on UPDATE only.
+        plan_code: planCode,
         enable_wallets: b.enableWallets,
         services: enabledServices,
       };
@@ -461,11 +517,15 @@ export default function OrgSetupPage() {
   function renderStepIndicator() {
     if (step === 'choice' || step === 'invite_code' || step === 'invite_success' || step === 'creating_loading' || step === 'success') return null;
 
-    // Linear steps matching the layout wizard
-    const steps = ['shop_count', 'details', 'type', 'workflow', 'wallets', 'services'];
-    
+    // Derived from the plan, so the dots count the screens this user will actually see. A fixed
+    // six-dot rail on a four-screen path would stall at dot four and read as a broken wizard.
+    const steps = isCounter
+      ? ['plan', 'details', 'type', 'services']
+      : ['plan', 'shop_count', 'details', 'type', 'workflow', 'wallets', 'services'];
+
     // Determine pseudo-current step
     let activeStepName = 'shop_count';
+    if (step === 'salon_config_plan') activeStepName = 'plan';
     if (step === 'salon_details_single' || step === 'salon_details_multi') activeStepName = 'details';
     if (step === 'salon_config_type') activeStepName = 'type';
     if (step === 'salon_config_workflow') activeStepName = 'workflow';
@@ -500,6 +560,7 @@ export default function OrgSetupPage() {
               {step === 'choice' && 'Welcome to Hivance'}
               {step === 'invite_code' && 'Join a Salon'}
               {step === 'invite_success' && "You're In!"}
+              {step === 'salon_config_plan' && 'Pick your plan'}
               {step === 'shop_count' && 'How many shops do you run?'}
               {step === 'salon_details_single' && 'Name Your Salon'}
               {step === 'salon_details_multi' && 'Chain Setup'}
@@ -513,6 +574,7 @@ export default function OrgSetupPage() {
               {step === 'choice' && "Let's get you set up"}
               {step === 'invite_code' && 'Enter the code from your salon owner'}
               {step === 'invite_success' && 'Welcome to the team'}
+              {step === 'salon_config_plan' && 'You can change this later'}
               {step === 'shop_count' && 'Choose layout designed for your scale'}
               {step === 'salon_details_single' && 'Give your workspace a clean name'}
               {step === 'salon_details_multi' && 'Define brand name and branches'}
@@ -537,7 +599,7 @@ export default function OrgSetupPage() {
             <button
               type="button"
               className="auth-choice-card"
-              onClick={() => { setStep('shop_count'); clearError(); }}
+              onClick={() => { setStep('salon_config_plan'); clearError(); }}
             >
               <div className="auth-choice-icon">
                 <Building2 size={24} />
@@ -620,11 +682,24 @@ export default function OrgSetupPage() {
           </div>
         )}
 
+        {/* ── PLAN ──
+            First question of setup, because the answer decides which of the following screens
+            exist at all. Only on the create-a-salon path: someone joining with an invite code
+            inherits their branch's plan and must never be shown a price. */}
+        {step === 'salon_config_plan' && (
+          <ConfigPlanStep
+            selectedPlan={planCode}
+            onSelect={setPlanCode}
+            onNext={handlePlanNext}
+            onBack={() => { setStep('choice'); clearError(); }}
+          />
+        )}
+
         {/* ── SHOP COUNT SELECTION ── */}
         {step === 'shop_count' && (
           <ShopCountStep
             onSelect={handleSelectShopCount}
-            onBack={() => { setStep('choice'); clearError(); }}
+            onBack={() => { setStep('salon_config_plan'); clearError(); }}
           />
         )}
 
@@ -645,7 +720,8 @@ export default function OrgSetupPage() {
                 handleMultiDetailsNext(e);
               }
             }}
-            onBack={() => { setStep('shop_count'); clearError(); }}
+            // Counter never saw the shop-count question, so back from here is the plan chooser.
+            onBack={() => { setStep(isCounter ? 'salon_config_plan' : 'shop_count'); clearError(); }}
           />
         )}
 

@@ -281,6 +281,117 @@
   padding: 0.375rem 0.75rem;
 }
 
+/* ---- Derivation card (doc 09 §3 "derivation") ---- */
+.ai-derivation-answer {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0.75rem 0.5rem;
+  border-bottom: 1px dashed var(--border-color);
+}
+.ai-derivation-answer-label {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.ai-derivation-answer-value {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.ai-derivation-step-formula {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+.ai-derivation-groups {
+  padding: 0.5rem 0.75rem;
+  border-top: 1px dashed var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.ai-derivation-group {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.ai-derivation-group-label {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ai-derivation-group-excluded-label {
+  font-weight: 600;
+  color: var(--accent-secondary);
+}
+.ai-derivation-group-excluded {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+.ai-derivation-assumptions {
+  margin: 0;
+  padding: 0.5rem 1.5rem 0.5rem 1.75rem;
+  border-top: 1px dashed var(--border-color);
+  font-size: 0.6875rem;
+  color: var(--text-tertiary);
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+.ai-derivation-disclaimer {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+
+/* ---- Comparison card (doc 09 §3 "comparison") ---- */
+.ai-comparison-periods {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+}
+.ai-comparison-period {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding: 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+.ai-comparison-period-label {
+  font-size: 0.6875rem;
+  color: var(--text-tertiary);
+}
+.ai-comparison-period-value {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ai-comparison-delta {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  padding: 0.625rem 0.75rem;
+  border-top: 1px solid var(--border-color);
+}
+.ai-comparison-delta-value {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.ai-comparison-delta.is-up .ai-comparison-delta-value {
+  color: #16a34a;
+}
+.ai-comparison-delta.is-down .ai-comparison-delta-value {
+  color: #dc2626;
+}
+.ai-comparison-delta-percent {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+}
+
 /* ---- Audio part ---- */
 .ai-audio-part {
   margin-top: 0.5rem;

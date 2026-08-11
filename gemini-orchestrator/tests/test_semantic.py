@@ -168,6 +168,21 @@ def test_customers_branch_filter_never_touches_customers_dot_branch_id():
     assert "inv.status = 'COMPLETED'" in sql
 
 
+def test_group_by_columns_get_a_stable_predictable_alias():
+    """Row dicts must have a consistent key per dimension regardless of
+    which raw column or date_trunc expression produced it — a caller reading
+    QueryResult.rows should never have to guess between `item_name` and
+    `staff_user_id` and a bare date_trunc column name."""
+    spec = QuerySpec(entity="line_items", metrics=["revenue"], period=PERIOD, group_by=["service", "staff"])
+    sql, _ = compile_spec(spec, TZ)
+    assert "AS group_service" in sql
+    assert "AS group_staff" in sql
+
+    spec2 = QuerySpec(entity="invoices", metrics=["revenue"], period=PERIOD, group_by=["day"])
+    sql2, _ = compile_spec(spec2, TZ)
+    assert "AS group_day" in sql2
+
+
 # ── Timezone (doc 07 §9.6) ──────────────────────────────────────────────────
 
 

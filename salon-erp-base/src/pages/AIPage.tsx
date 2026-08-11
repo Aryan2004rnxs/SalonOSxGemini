@@ -6,14 +6,34 @@ import ChatWindow from '../components/chat/ChatWindow';
 import { useChat } from '../components/chat/useChat';
 import { useAttachments } from '../components/chat/useAttachments';
 import { useToast } from '../contexts/ToastContext';
+import VoiceBar from '../components/voice/VoiceBar';
+import CardMessage from '../components/chat/messages/CardMessage';
+import type { CardRow } from '../components/chat/types';
 import './ai-page.css';
 import '../components/chat/chat.css';
 
 const SUGGESTIONS = [
   "Analyze today's performance",
-  'Show stylist revenue this month',
+  'What is my salary this month?',
   'Commissions at ₹20 per haircut',
 ];
+
+/**
+ * Voice is off unless the build says otherwise.
+ *
+ * The server refuses without AI_LIVE_ENABLED and returns a clear message, so the mic would
+ * "work" and then apologise — but an affordance that always fails is worse than no affordance,
+ * and Live audio bills per second, so both ends have to be switched on deliberately.
+ */
+const VOICE_ENABLED = (import.meta.env.VITE_AI_LIVE_ENABLED as string | undefined) === 'true';
+
+/** A card built from a voice tool payload. Rendered from the payload, never from speech. */
+interface VoiceCard {
+  id: string;
+  title: string;
+  rows: CardRow[];
+  footer?: string;
+}
 
 export default function AIPage() {
   const navigate = useNavigate();
@@ -35,6 +55,29 @@ export default function AIPage() {
 
   const [input, setInput] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [voiceCards, setVoiceCards] = useState<VoiceCard[]>([]);
+
+  /**
+   * A voice tool returned. Render its `ui_card` verbatim.
+   *
+   * This is the authoritative copy of the numbers: it comes from the tool payload, not from
+   * anything the model said, which is what keeps invariant I1 intact once audio is involved.
+   * Tools that carry no card (a refusal, a "no rule set") are skipped — the spoken reply
+   * already relays those, and an empty card would just add noise.
+   */
+  const handleVoiceToolResult = (_name: string, result: Record<string, unknown>) => {
+    const card = result?.ui_card as { title?: string; rows?: CardRow[]; footer?: string } | undefined;
+    if (!card?.rows?.length) return;
+    setVoiceCards(prev => [
+      ...prev,
+      {
+        id: crypto.randomUUID(),
+        title: card.title ?? 'Result',
+        rows: card.rows ?? [],
+        footer: card.footer,
+      },
+    ]);
+  };
 
   const handleSend = (text: string) => {
     const trimmed = text.trim();
@@ -87,16 +130,36 @@ export default function AIPage() {
           onNew={handleNew}
           onDelete={(id) => void removeThread(id)}
         />
-        <ChatWindow
-          messages={messages}
-          isTyping={isTyping}
-          loading={messagesLoading}
-          input={input}
-          onInputChange={setInput}
-          onSend={handleSend}
-          suggestions={SUGGESTIONS}
-          attachments={attachments}
-        />
+        <div className="ai-main-column">
+          <ChatWindow
+            messages={messages}
+            isTyping={isTyping}
+            loading={messagesLoading}
+            input={input}
+            onInputChange={setInput}
+            onSend={handleSend}
+            suggestions={SUGGESTIONS}
+            attachments={attachments}
+          />
+
+          {VOICE_ENABLED && (
+            <>
+              {/* On screen while it is being spoken — the two happen together, and where they
+                  disagree this is the one to believe. */}
+              {voiceCards.length > 0 && (
+                <div className="ai-voice-cards">
+                  {voiceCards.map(card => (
+                    <div key={card.id}>
+                      <CardMessage title={card.title} rows={card.rows} />
+                      {card.footer && <div className="ai-voice-card-footer">{card.footer}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <VoiceBar onToolResult={handleVoiceToolResult} />
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

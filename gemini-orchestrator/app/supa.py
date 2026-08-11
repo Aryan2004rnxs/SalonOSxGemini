@@ -8,7 +8,7 @@ user is allowed to see — the AI inherits the user's permissions, never more.
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, Optional
 
 import httpx
 from supabase import Client, create_client
@@ -31,6 +31,19 @@ USER_ORG_STATE_KEY = "temp:user_org_id"
 # can gate on role (image generation is Owner/Manager only) and edit an attached image.
 USER_ID_STATE_KEY = "temp:user_id"
 USER_ROLE_STATE_KEY = "temp:user_role"
+# The caller's branch_id (may be None for an org-wide OWNER session). Needed by
+# anything building a db.context.TenantContext (the analyst's gateway-backed
+# query_data, A5) — RLS's invoices policy branches on whether branch_id is
+# present at all (salonos_rls.sql: NULL branch_id + OWNER/MANAGER = org-wide;
+# otherwise scoped to that one branch), so omitting it is not "no filter", it
+# is the WRONG filter for a MANAGER whose token actually carries one.
+USER_BRANCH_STATE_KEY = "temp:user_branch_id"
+# The caller's billing entitlement ('FULL' | 'BILLING_ONLY', migration 027). Tools that belong
+# to features the Counter plan does not include refuse on this — in the tool body, returning
+# NOT_PERMITTED, never by being hidden from the prompt (doc 05 §8). Note this is the JWT CLAIM
+# and is therefore only a fast path: the tables themselves are gated by a RESTRICTIVE policy
+# reading branches.plan_code, so a stale claim cannot actually leak a row.
+USER_PLAN_STATE_KEY = "temp:user_plan_code"
 TURN_ATTACHMENTS_STATE_KEY = "temp:turn_attachments"
 
 
@@ -54,6 +67,33 @@ def role_from_state(state: Any) -> str:
     """Read the caller's role ('OWNER'/'MANAGER'/'STAFF'/'APPRENTICE'), upper-cased."""
     role = state.get(USER_ROLE_STATE_KEY) if state is not None else None
     return str(role or "").strip().upper()
+
+
+def plan_from_state(state: Any) -> str:
+    """Read the caller's plan_code, upper-cased. Absent ⇒ 'FULL'.
+
+    Fails OPEN, matching public.current_plan_code(): a session whose claim predates migration
+    027 belongs to a salon that has always had the whole product, and hiding paid features from
+    them would be the worse error. The tables are gated in Postgres regardless.
+    """
+    plan = state.get(USER_PLAN_STATE_KEY) if state is not None else None
+    return str(plan or "FULL").strip().upper()
+
+
+def is_counter_plan(state: Any) -> bool:
+    """True when this session is on the billing-only Counter plan."""
+    return plan_from_state(state) == "BILLING_ONLY"
+
+
+def branch_from_state(state: Any) -> Optional[str]:
+    """Read the caller's branch_id, or None for an org-wide session.
+
+    Unlike org_from_state/uid_from_state, absence is not a permission error
+    here — a JWT with no branch_id claim (an org-wide OWNER dashboard) is a
+    legitimate identity, not a broken one (doc 02 §3 Mode A).
+    """
+    branch_id = state.get(USER_BRANCH_STATE_KEY) if state is not None else None
+    return str(branch_id) if branch_id else None
 
 
 def token_from_state(state: Any) -> str:
