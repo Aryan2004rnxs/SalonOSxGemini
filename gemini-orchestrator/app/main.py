@@ -6,12 +6,13 @@ publish the token to the run (ContextVar → before_agent_callback → temp: sta
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from google.genai import types
 
@@ -27,7 +28,7 @@ from .agent import (
 )
 from . import ratelimit
 from .auth import AuthContext, AuthError, verify_supabase_jwt
-from .live import LiveError, live_enabled, mint_live_token, release_session, run_live_tool
+from .live import LiveError, live_enabled, release_session, run_live_session
 from .observability import (
     new_request_id,
     request_branch_id as obs_branch_id,
@@ -169,51 +170,189 @@ def _claim_or_429(auth: AuthContext, kind: str) -> None:
         )
 
 
-# ── Live voice (Gemini Live API) ────────────────────────────────────────────────────────────
+# ── Live voice (Gemini Live API, proxied) ───────────────────────────────────────────────────
 #
-# Three endpoints, and none of them carries audio. The browser opens its own WebSocket straight
-# to Gemini with the short-lived token minted below, so Cloud Run — min-instances 0, concurrency
-# 20 — never sits in the audio path. What it does do is supply every number: the model's
-# function calls come back to the browser, which posts them to /api/ai/tool, which runs the
-# tool under this caller's own JWT and RLS. See app/live.py.
+# ONE socket now carries the whole conversation, and this service is in the middle of it:
 #
-# The third endpoint exists BECAUSE of that split. Since the audio path is not ours, the browser
-# is the only party that knows whether a session it was admitted for actually began — so a
-# session that Gemini refuses, or that dies at the microphone prompt, can only be handed back by
-# the client saying so.
+#     browser  ◀──── /api/ai/live-ws ────▶  THIS SERVICE  ◀──── Vertex Live ────▶  Gemini
+#
+# It used to be three HTTP endpoints and no audio at all: the browser held a short-lived
+# ephemeral token, opened its own socket to Gemini, and posted each function call back here to be
+# run. Cloud Run stayed out of the audio path, which was cheaper in instance-seconds and worse in
+# every other way. app/live.py's module docstring has the four reasons the answer changed; the one
+# that settled it is that ephemeral tokens exist ONLY on the Gemini Developer API, and the
+# Developer API is the account that had no credit on it.
+#
+# WHAT THIS COSTS, since it is not free: a voice session now occupies one of this instance's 20
+# concurrency slots for as long as it runs (bounded by live.MAX_SESSION_SECONDS), and with
+# --min-instances 0 a cold start lands inside the microphone handshake rather than before it.
+# Both are acceptable for a feature capped at 6 sessions/user/day; neither was true before.
+#
+# /api/ai/tool is gone with it. Tools now run in-process inside the session, so there is no longer
+# a round trip from the phone to ask this service to do something it is already holding the socket
+# for — and no publicly reachable tool-runner endpoint at all.
 
 
-@app.post("/api/ai/live-token")
-async def live_token(authorization: Optional[str] = Header(default=None)) -> dict:
-    """Mint a single-use ephemeral token with the model, instruction and tools locked in."""
-    auth = _authenticate(authorization)
-    # mint_live_token checks the role again itself, because it is what hands out the credential
-    # and a check that only lived at the route would be one refactor away from being bypassed.
-    _require_ai_role(auth)
+# Subprotocol prefix carrying the Supabase JWT. A browser's WebSocket constructor cannot set
+# headers — no Authorization, no cookies worth using cross-site — and putting a bearer token in the
+# query string writes it into every access log along the way. Sec-WebSocket-Protocol is the one
+# client-controlled header there is, and it is not logged by default.
+_WS_JWT_PREFIX = "jwt."
+
+# The protocol the client and server agree on. The server MUST echo exactly one of the offered
+# values; a browser fails the connection if the accepted subprotocol is not one it asked for, and
+# ALSO if the server names none at all while the client offered some.
+_WS_PROTOCOL = "hivance.v1"
+
+
+def _ws_token(websocket: WebSocket) -> Optional[str]:
+    """Pull the JWT out of the offered subprotocols."""
+    for offered in websocket.scope.get("subprotocols") or []:
+        if offered.startswith(_WS_JWT_PREFIX):
+            return offered[len(_WS_JWT_PREFIX):] or None
+    return None
+
+
+def _ws_origin_allowed(websocket: WebSocket) -> bool:
+    """Origin check, by hand, because CORSMiddleware does not run for WebSockets.
+
+    This is not a formality. The same-origin policy does not apply to WebSocket handshakes: any
+    page on any domain can open a socket to this path, and the browser will attach whatever the
+    client-side script tells it to. The token still has to be valid, so this is defence in depth
+    rather than the gate — but it is the difference between a stolen token being usable from
+    anywhere and being usable only from our own origin.
+
+    A missing Origin is allowed: non-browser callers (curl, tests, a native shell later) do not
+    send one, and they are not the threat model this check addresses.
+    """
+    origin = websocket.headers.get("origin")
+    return not origin or origin in ALLOWED_ORIGINS
+
+
+class _WsTransport:
+    """Adapts Starlette's WebSocket to the three methods app/live.py wants.
+
+    See live.LiveTransport for the contract and the wire format. The only judgement here is what
+    counts as "the client has gone": a disconnect frame, and any receive error, both become None,
+    because a phone that locked its screen mid-answer is the ordinary end of a voice session and
+    must not be logged as a fault.
+    """
+
+    def __init__(self, websocket: WebSocket):
+        self._ws = websocket
+
+    async def send_json(self, payload: dict) -> None:
+        await self._ws.send_json(payload)
+
+    async def send_audio(self, pcm: bytes) -> None:
+        await self._ws.send_bytes(pcm)
+
+    async def receive(self):
+        try:
+            message = await self._ws.receive()
+        except (WebSocketDisconnect, RuntimeError):
+            return None
+        if message.get("type") != "websocket.receive":
+            return None  # websocket.disconnect
+        if (data := message.get("bytes")) is not None:
+            return ("audio", data)
+        text = message.get("text")
+        if text is None:
+            return None
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            # Unparseable control frame. Dropped as an empty object rather than closing the
+            # session — live._pump_up ignores unknown verbs anyway, so one bad frame from a
+            # mid-rollout client should not end a conversation.
+            logger.debug("discarding unparseable live control frame")
+            return ("control", {})
+        return ("control", parsed if isinstance(parsed, dict) else {})
+
+
+@app.websocket("/api/ai/live-ws")
+async def live_ws(websocket: WebSocket) -> None:
+    """One voice conversation, proxied to Vertex Live under this service's credentials.
+
+    Refusals are delivered as an `error` frame on an accepted socket and then a normal close,
+    rather than as a pre-accept rejection. Deliberate: a handshake rejection reaches the browser as
+    an opaque connection failure with no body, so "your session expired, sign in again" and "voice
+    is switched off for now" would be indistinguishable at the microphone — which is precisely the
+    ambiguity that made the original fault so hard to place. Accepting costs nothing; nothing
+    privileged crosses the socket before the token is verified.
+    """
+    if not _ws_origin_allowed(websocket):
+        # This one IS a pre-accept rejection. A cross-origin caller gets no protocol surface at
+        # all, and there is no user on the other end to write a sentence for.
+        logger.warning("live-ws refused: origin %r", websocket.headers.get("origin"))
+        await websocket.close(code=1008)
+        return
+
+    token = _ws_token(websocket)
+    await websocket.accept(subprotocol=_WS_PROTOCOL)
+
     try:
-        return mint_live_token(auth)
-    except LiveError as exc:
-        # The message is already written for a salon employee; pass it through rather than
-        # replacing it with a status code the client would have to translate back.
-        raise HTTPException(status_code=exc.status, detail={"reason": exc.reason, "message": str(exc)})
+        auth = verify_supabase_jwt(f"Bearer {token}" if token else None)
+    except AuthError as exc:
+        await websocket.send_json(
+            {"type": "error", "reason": "not_authenticated", "message": str(exc)}
+        )
+        await websocket.close(code=1000)
+        return
+
+    obs_request_id.set(new_request_id())
+    obs_org_id.set(auth.org_id)
+    obs_branch_id.set(auth.branch_id)
+    obs_user_id.set(auth.user_id)
+
+    try:
+        _require_ai_role(auth)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        await websocket.send_json(
+            {
+                "type": "error",
+                "reason": detail.get("reason", "not_permitted"),
+                "message": detail.get("message", "You don't have access to the assistant."),
+            }
+        )
+        await websocket.close(code=1000)
+        return
+
+    # run_live_session never raises: admission refusals, Google's close reasons and the session
+    # deadline all leave as frames. So there is nothing to translate here — only the close.
+    try:
+        await run_live_session(auth, _WsTransport(websocket))
+    finally:
+        try:
+            await websocket.close(code=1000)
+        except RuntimeError:
+            pass  # already closed by the client, or by the error paths above
 
 
 @app.post("/api/ai/live-session/release")
 async def live_session_release(
     body: dict, authorization: Optional[str] = Header(default=None)
 ) -> dict:
-    """Hand back a voice session that was admitted but never started.
+    """Hand back a voice session that was admitted but never started. KEPT FOR ROLLOUT ONLY.
 
-    A session is metered before its token is minted, so that a user over their limit never holds a
-    working Live credential. The consequence is that everything which fails after that point —
-    Gemini refusing the locked setup, a declined microphone prompt, a dropped handshake — still
-    spends one of six daily sessions on FULL, or one of three on Counter. Nothing was billed by
-    Google for any of them.
+    A session is metered before Gemini is contacted, so that a user over their limit never gets as
+    far as an open socket. The consequence is that everything failing after that point — Gemini
+    refusing the setup, a declined microphone prompt, a dropped handshake — still spends one of six
+    daily sessions on FULL, or one of three on Counter, none of which Google billed a paisa for. A
+    broken voice feature therefore reported itself as "you've reached today's voice limit" after
+    about five taps, which points the owner at entirely the wrong problem. This is the undo.
 
-    So a broken voice feature used to report itself as "you've reached today's voice limit" after
-    about five taps, which points the owner at the wrong problem entirely. This is the undo.
+    NOTHING WE SHIP CALLS THIS ANY MORE. The refund now happens inside run_live_session, which is
+    the party that actually observes whether setup completed — that is migration 038's stated "ONE
+    RISK" (a client could lie about a session it claimed failed) removed rather than mitigated.
+    The browser is no longer told its ledger id at all, so it has nothing to send.
 
-    DELIBERATELY NOT GATED ON live_enabled(). Voice being switched off between the mint and the
+    It stays because this is a PWA: a service-worker-cached bundle from before the proxy can still
+    be running on a phone for a while after deploy, and a 404 on its teardown path would turn a
+    clean failure into a console error. Delete it once the old bundle cannot be in the wild.
+
+    DELIBERATELY NOT GATED ON live_enabled(). Voice being switched off between the claim and the
     release is one of the reasons a session would fail; refusing to refund it in that exact case
     would be backwards.
 
@@ -224,28 +363,25 @@ async def live_session_release(
     auth = _authenticate(authorization)
     _require_ai_role(auth)
     session_id = str(body.get("session_id") or "").strip()
+
+    # This log line was written to close a gap that no longer exists, and it is worth keeping the
+    # reason on the record. Audio used to go browser <-> Google directly, so when Gemini refused a
+    # session it said why exactly once, in a close frame, to a phone. Cloud Run showed a clean run
+    # of `POST /api/ai/live-token 200` and nothing else, because the mint genuinely did succeed
+    # every time — the refusal was one hop further on. The first line this produced was
+    # `close 1011: Your prepayment credits are depleted`, a billing fact about the Gemini Developer
+    # key that was invisible from every other angle, and the whole reason voice moved to Vertex.
+    #
+    # live._close_detail now logs that from inside our own except block, first-hand, on the session
+    # that failed. This remains only for old bundles still reporting the old way.
+    #
+    # Untrusted free text from a remote client, so it is truncated and logged as a value rather
+    # than interpolated into the format string.
+    failure = str(body.get("failure") or "").strip()[:300]
+    if failure:
+        logger.warning("voice session never started (ledger=%s): %s", session_id or "-", failure)
+
     return {"released": release_session(auth, session_id)}
-
-
-@app.post("/api/ai/tool")
-async def live_tool(body: dict, authorization: Optional[str] = Header(default=None)) -> dict:
-    """Run one allow-listed read-only tool for an in-flight voice session.
-
-    Authenticated on its own — the ephemeral Live token grants access to Gemini, never to this
-    service, so a tool call arrives with the user's Supabase JWT exactly like any other request
-    and is scoped by RLS identically.
-    """
-    auth = _authenticate(authorization)
-    _require_ai_role(auth)
-    if not live_enabled():
-        raise HTTPException(status_code=503, detail={"reason": "disabled", "message": "Voice is not enabled."})
-
-    name = str(body.get("name") or "")
-    args = body.get("args") or {}
-    try:
-        return {"ok": True, "name": name, "result": run_live_tool(name, args, auth)}
-    except LiveError as exc:
-        raise HTTPException(status_code=exc.status, detail={"reason": exc.reason, "message": str(exc)})
 
 
 @app.post("/api/ai/chat", response_model=ChatResponse)

@@ -84,11 +84,16 @@ def test_org_monthly_ceilings_stay_inside_plan_revenue():
     salon is sold at a loss. If a future edit raises a ceiling past this, that is a pricing
     decision and should fail here first.
 
+    This is the TYPICAL-case bar. The full-duration case is graded separately below, against a
+    looser threshold, because it no longer fits inside 60% — see that test.
+
     Prices are READ FROM the module rather than restated here. They used to be a hardcoded copy,
     and that copy went stale the moment the Live model changed: it still charged 37 paise a voice
     session while ratelimit.py had been re-derived to 13 for gemini-3.1-flash-live-preview. A test
     grading the ceilings against prices the product no longer pays is worse than no test, because
     it still passes. Deriving them means a future price change can only make this more accurate.
+    (The model has since moved again, back to 37 — the 3.1 preview is allowlist-only on Vertex. The
+    point stands in both directions, which is why nothing here is written down twice.)
     """
     prices = {kind: paise / 100 for kind, paise in ratelimit._EST_COST_PAISE.items()}
     revenue = {"BILLING_ONLY": 199.0, "FULL": 800.0}
@@ -102,6 +107,41 @@ def test_org_monthly_ceilings_stay_inside_plan_revenue():
             ratelimit.limits_for(plan, kind)[1] * rupees for kind, rupees in prices.items()
         )
         assert worst < monthly_revenue * 0.6, f"{plan}: ₹{worst:.0f} of ₹{monthly_revenue:.0f}"
+
+
+def test_the_full_duration_worst_case_is_still_profitable():
+    """The scenario the 60% bar above does NOT cover, and which stopped being comfortable.
+
+    Voice had to move from the Gemini Developer API to Vertex — the Developer account had no
+    prepayment credit, so every session was refused outright and the feature had never worked. The
+    only Live model GA on Vertex costs four times the allowlist-only preview it replaced, so a
+    session went from 13 paise to 37 and a FULL-duration one from ~₹0.42 to ~₹1.20.
+
+    At the typical figure the ceilings still clear 60% with room. At the full 45 seconds every time
+    they do not: Counter lands near 48% and FULL near 65%, where the same scenario used to be 33%
+    and 51%. That is a real loss of headroom, not a rounding change.
+
+    So this test grades the harsh scenario against a harsher-but-honest bar: it must stay
+    PROFITABLE. 65% of revenue for a salon that maxes out every session at full length every month
+    is a thin margin somebody chose; 100% is selling at a loss, and no future edit should be able to
+    reach it without failing here first. Dropping AI_LIMIT_FULL_VOICE_MONTH to 100 returns FULL to
+    ~58% and is the lever if the bill bites — a pricing decision, deliberately not made in code.
+    """
+    voice_worst = ratelimit._EST_MAX_SESSION_PAISE / 100
+    others = {
+        kind: paise / 100
+        for kind, paise in ratelimit._EST_COST_PAISE.items()
+        if kind != "voice_session"
+    }
+    assert voice_worst > ratelimit._EST_COST_PAISE["voice_session"] / 100, (
+        "the full-duration estimate must exceed the typical one, or this test is vacuous"
+    )
+
+    for plan, monthly_revenue in {"BILLING_ONLY": 199.0, "FULL": 800.0}.items():
+        worst = ratelimit.limits_for(plan, "voice_session")[1] * voice_worst
+        worst += sum(ratelimit.limits_for(plan, k)[1] * r for k, r in others.items())
+        share = worst / monthly_revenue
+        assert share < 1.0, f"{plan}: ₹{worst:.0f} of ₹{monthly_revenue:.0f} ({share:.0%})"
 
 
 # ── Claiming ────────────────────────────────────────────────────────────────────────────────
@@ -184,9 +224,10 @@ def test_chat_fails_OPEN_when_the_ledger_is_unreachable(monkeypatch):
 
 
 def test_voice_fails_CLOSED_when_the_ledger_is_unreachable(monkeypatch):
-    """A voice session runs to ~₹0.90 with no ceiling on how many, so an unaccountable session is
-    worse than an unavailable one. The missing ceiling is the reason, not the unit price — this must
-    keep failing closed however cheap the Live model gets."""
+    """A voice session runs to ~₹1.20 with no ceiling on how many, so an unaccountable session is
+    worse than an unavailable one. The missing ceiling is the reason, not the unit price — this
+    stayed right through the spell on a model a third the price, and must keep failing closed
+    however cheap Live gets."""
     from app import live
 
     monkeypatch.setattr(
@@ -201,11 +242,16 @@ def test_voice_fails_CLOSED_when_the_ledger_is_unreachable(monkeypatch):
 
 # ── Releasing ───────────────────────────────────────────────────────────────────────────────
 #
-# The other half of an up-front claim. Voice is metered before its token is minted — a user over
-# their limit must never hold a working Live credential — so everything that fails afterwards
-# (Gemini refusing the setup, a declined microphone prompt, a dead socket) spends a session that
-# Google was never asked to bill. At three a day on Counter, that turns any voice fault into a
-# "you've reached your limit" message, which is what was reported.
+# The other half of an up-front claim. Voice is metered before Google is contacted — a user over
+# their limit must not be able to open a session at all — so everything that fails afterwards
+# (Gemini refusing the setup, a depleted billing account, a handshake that times out) spends a
+# session Google was never asked to bill. At three a day on Counter, that turns any voice fault into
+# a "you've reached your limit" message, which is what was reported.
+#
+# app/live.py's run_live_session is now the only caller that matters, and it keys the refund on
+# whether connect() returned — something this process observes directly and a browser could only
+# assert. Migration 038's four guarding predicates stay anyway; the endpoint is still reachable by
+# a service-worker-cached bundle mid-rollout.
 
 
 def test_release_asks_for_exactly_one_row_of_one_kind(monkeypatch):

@@ -82,9 +82,17 @@ def _build_master(specialist_llm_script, master_script, *, seed_identity: bool =
     D-051 attachment mechanism, not a standalone call to the analyst."""
     # Swap the analyst's model for a stub without mutating the shared singleton
     # permanently: model_copy(update=...) gives every test its own instance.
+    #
+    # parent_agent is reset for a subtler reason. model_copy carries it across, and ADK refuses to
+    # adopt an agent that already has a parent — so the moment ANY test in the suite imports
+    # app.main (which builds hivance_copilot and claims `analyst` as its child), every test in this
+    # file fails on `sub_agents=[test_analyst]` with "already has a parent agent". Collection
+    # imports every module before the first test runs, so this happens regardless of file order and
+    # regardless of which test does the importing. This copy is a throwaway that belongs to
+    # `master`; whether the original has been adopted elsewhere is none of its business.
     stub_specialist = _StubLlm(model="stub-analyst")
     stub_specialist.script = specialist_llm_script
-    test_analyst = analyst.model_copy(update={"model": stub_specialist})
+    test_analyst = analyst.model_copy(update={"model": stub_specialist, "parent_agent": None})
 
     master_llm = _StubLlm(model="stub-master")
     master_llm.script = master_script

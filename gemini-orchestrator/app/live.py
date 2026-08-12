@@ -1,4 +1,4 @@
-"""Gemini Live voice — ephemeral tokens, the tool bridge, and the digit linter's payload side.
+"""Gemini Live voice — the Vertex session, the tool bridge, and the digit linter's payload side.
 
 Reference: docs/architecture/00-principles.md I1, I7; 05-master-agent.md §8; 07-analyst-agent.md §6.
 
@@ -13,18 +13,34 @@ number somebody is going to be paid.
 
 THE SHAPE, AND WHY IT IS THIS SHAPE
 --------------------------------------------------------------------------------------------
-    browser  ──audio──▶  Gemini Live      (direct WebSocket, ephemeral token)
-    browser  ◀─audio──   Gemini Live
-    browser  ──tool ──▶  THIS SERVICE     (normal authenticated REST, under RLS)
+    browser  ──audio──▶  THIS SERVICE  ──audio──▶  Gemini Live   (Vertex AI, this service's own
+    browser  ◀─audio──   THIS SERVICE  ◀─audio──   Gemini Live    service-account credentials)
+                              │
+                              └── tools run IN-PROCESS, under the caller's own JWT and RLS
 
-The audio never touches Cloud Run. That is deliberate: deploy.sh runs min-instances 0, so a
-proxied WebSocket would pay a cold start before the first word and would hold one of only 20
-concurrency slots for the length of a conversation.
+Cloud Run sits in the audio path, and that is a reversal of how this module was first built. It
+used to hand the browser a short-lived credential and let it talk to Google directly, which was
+cheaper in cold starts and concurrency slots and worse at everything else. What changed the
+answer was not the cost model, it was discovering what "the browser holds the credential" costs:
 
-But every NUMBER comes from here. The model orchestrates the conversation and does not source
-a single digit: it calls a tool, that tool runs against Postgres under the caller's own JWT,
-and the deterministic figure comes back. Invariant I1 ("the model never produces a number")
-survives voice because of that split.
+  - The config was only as locked as the credential. Ephemeral tokens can freeze the model,
+    instruction and tool list into the token, which is genuinely good — but it is a mechanism
+    that exists ONLY on the Gemini Developer API. Vertex has no equivalent, so the moment voice
+    had to bill against GCP the choice was "proxy the socket" or "put a project-scoped OAuth
+    token in a phone and let the browser compose the setup message". Here, the browser never
+    sees the instruction, the tool list or the model name at all.
+  - MAX_SESSION_SECONDS was a setTimeout in the client. Now it is a deadline in this process.
+  - The refund for a session that never started had to be requested BY the client, because the
+    client was the only party that knew (migration 038's "THE ONE RISK"). Now this process knows.
+  - When Google refused a session it said why exactly once, in a close frame, to a phone. That
+    is how a depleted-credits billing fault stayed invisible through a week of clean-looking
+    Cloud Run logs: every `POST /api/ai/live-token 200` was honest, and the refusal was one hop
+    further on than anything we could see. Now the refusal lands in an `except` block here.
+
+Every NUMBER still comes from here, which was always the point. The model orchestrates the
+conversation and does not source a single digit: it calls a tool, that tool runs against Postgres
+under the caller's own JWT, and the deterministic figure comes back. Invariant I1 ("the model
+never produces a number") survives voice because of that split.
 
 THREE THINGS THAT KEEP A SPOKEN RUPEE FIGURE HONEST
 --------------------------------------------------------------------------------------------
@@ -37,27 +53,46 @@ THREE THINGS THAT KEEP A SPOKEN RUPEE FIGURE HONEST
    This is the piece that makes Live defensible for a pay screen at all — see
    salon-erp-base/src/lib/digitLint.ts.
 
-WHY A DEVELOPER-API KEY AND NOT VERTEX
+WHY VERTEX AND NOT A DEVELOPER-API KEY, WHICH IS THE OPPOSITE OF WHAT THIS FILE ONCE SAID
 --------------------------------------------------------------------------------------------
-Ephemeral tokens are Gemini Developer API only. `client.auth_tokens.create()` raises
-`ValueError('This method is only supported in the Gemini Developer client.')` when the client
-was built with vertexai=True — and this service runs GOOGLE_GENAI_USE_VERTEXAI=TRUE everywhere
-else (deploy.sh:31).
+Chat has always run on Vertex (GOOGLE_GENAI_USE_VERTEXAI=TRUE, billed to the GCP project). Voice
+ran on the Developer API because ephemeral tokens only exist there. Two Google products, two
+separate bills, and only one of them was funded — so chat worked perfectly while every single
+voice session was refused with
 
-So the ONE client in this module is built explicitly non-Vertex from GEMINI_API_KEY. The
-alternative was proxying the WebSocket through Cloud Run with Vertex service-account creds,
-which reintroduces the cold-start and concurrency problems above. The key stays server-side;
-the browser only ever receives a single-use token that expires in minutes.
+    close 1011 "Your prepayment credits are depleted. Please go to AI Studio at
+                https://ai.studio/projects to manage your project and billing"
 
-Live traffic therefore bills against the Developer API rather than Vertex. Worth knowing when
-reading the bill.
+Nothing about that was diagnosable from this service, because this service was not in the audio
+path. Moving voice onto Vertex puts it on the same credential, the same project and the same bill
+as chat, which is the thing that demonstrably works.
+
+MODEL AVAILABILITY IS NOT THE SAME ON THE TWO SURFACES — CHECK BEFORE CHANGING IT
+--------------------------------------------------------------------------------------------
+`gemini-3.1-flash-live-preview` exists on the Developer API and is NOT usable on Vertex: the
+publisher registry lists it as launchStage EXPERIMENTAL (i.e. allowlist-only) and a real connect
+is refused in every location with
+
+    1008 "Publisher model `projects/.../locations/.../gemini-3.1-flash-live-preview` was not
+          found or your project does not have access to it"
+
+`gemini-live-2.5-flash` is GA and works. Note that "was not found or your project does not have
+access to it" is Vertex's message for BOTH causes, so it cannot be read as "this model does not
+exist" — it is equally what an ungranted allowlist looks like.
+
+LOCATION: Live is served from `global` for this project and NOT from any regional endpoint —
+us-central1, us-east4 and asia-south1 all refuse the same model that `global` accepts, even
+though the regional registries happily return 200 for it. `global` is already what deploy.sh
+sets for chat, so there is one location for the whole service. If you are tempted to pin a
+region for latency, verify with a real connect first; the registry will lie to you.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Optional
+from contextlib import AsyncExitStack
+from typing import Any, Callable, Optional, Tuple
 
 from . import ratelimit
 from .auth import AuthContext
@@ -89,11 +124,24 @@ def live_enabled() -> bool:
     return os.environ.get("AI_LIVE_ENABLED", "").strip().lower() in ("1", "true", "yes")
 
 
-# Default Live model configured to gemini-3.1-flash-live-preview ($0.75/1M in, $4.50/1M out).
-# Those rates are where app/ratelimit.py's voice cost estimate is derived from — change one and
-# re-derive the other. Still a PREVIEW model, which Google retires on short notice, so it is worth
-# checking against ai.google.dev/gemini-api/docs/models before a deploy that turns voice on.
-_LIVE_MODEL = os.environ.get("GEMINI_LIVE_MODEL", "gemini-3.1-flash-live-preview")
+# Default Live model. GA on Vertex, unlike the 3.1 preview this replaced — see the model note in
+# the module docstring, which has the verbatim refusal and why the registry cannot be trusted to
+# tell you which is which.
+#
+# $3.00/1M audio in, $12.00/1M audio out. That is FOUR TIMES the 3.1 preview's blended rate, and
+# app/ratelimit.py's voice cost estimate is derived from these numbers — change one and re-derive
+# the other. It is the same price point the original native-audio model had, so the voice estimate
+# goes back to where it was before that swap: 13 paise -> 37.
+_LIVE_MODEL = os.environ.get("GEMINI_LIVE_MODEL", "gemini-live-2.5-flash")
+
+# Where Vertex serves Live from. `global`, matching deploy.sh's VERTEX_LOCATION for chat — and
+# unlike chat, this one is not a free choice: regional endpoints refuse the model outright. Kept as
+# its own variable rather than reusing GOOGLE_CLOUD_LOCATION so that a future region pin for chat
+# cannot silently take voice down with it.
+#
+# Deliberately does NOT fall back to GOOGLE_CLOUD_LOCATION. That fallback is what would make the
+# "cannot silently take voice down" sentence above false.
+_LIVE_LOCATION = os.environ.get("GEMINI_LIVE_LOCATION", "").strip() or "global"
 
 # Output speech language. UNSET by default and that default is load-bearing — see the long note
 # above LIVE_SYSTEM_INSTRUCTION before setting it, because pinning one language breaks the users
@@ -133,13 +181,19 @@ def _int_env(name: str, default: int) -> int:
 #
 # 45 seconds, down from the 180 this started as. That was a guess made before I had the rates;
 # these are the rates. Live re-bills the entire session context on EVERY turn, so cost grows with
-# roughly the square of length. On the current model that puts a 180s session near ₹0.90, and at
-# the old cap of 12/day up to ~₹320 per user per month against a ₹199 plan — still upside down.
+# roughly the square of length. At $3.00/$12.00 per 1M audio tokens, and counting turn by turn
+# (the arithmetic is written out in app/ratelimit.py's header):
 #
-# Those figures are ~a third of what they were on the native-audio model, so 45s is now more
-# headroom than it was rather than a tight squeeze. Raising it is a deliberate pricing decision,
-# not a consequence of the model getting cheaper: the square-law is unchanged, so 90s costs
-# roughly four times 45s, not twice.
+#     45s  ≈ ₹1.13        90s  ≈ ₹3.15  (2.8× the cost for 2× the time)
+#    180s  ≈ ₹9.86  — nearly 9× the cost of 45s for 4× the time
+#
+# At the old 180s cap and the old 12-sessions-a-day cap that is ~₹3,600 per user per month against
+# a ₹199 plan. Eighteen times the revenue, from one setting.
+#
+# DO NOT RAISE THIS. There was briefly a case for it — the 3.1 preview cost a third as much and
+# turned 45s into headroom rather than a squeeze — and that model is not usable on Vertex, so the
+# headroom went with it. app/ratelimit.py now records that the all-45s worst case sits at 65% of
+# FULL's revenue rather than 51%.
 #
 # 45s is enough for "what did I earn this month, and how?" plus a follow-up, which is the
 # question this feature exists to answer.
@@ -150,22 +204,31 @@ MAX_SESSION_SECONDS = _int_env("AI_LIVE_MAX_SESSION_SECONDS", 45)
 # ceiling — the daily-only cap this module used to own bounded nothing on its own, because it
 # multiplied by headcount. Keeping a second copy of the number here is how the two drift apart.
 
-# Ephemeral token lifetime. Minutes, not hours: it only has to survive the gap between the
-# button tap and the WebSocket handshake.
-_TOKEN_TTL_MINUTES = 2
-# How long after minting a session may still be STARTED with this token.
+# How long to wait for Gemini to accept the setup before giving up on a session.
 #
-# Was 1 minute, which quietly assumed the handshake follows the tap immediately. It does not on a
-# first run: getUserMedia() opens the browser's microphone permission prompt BETWEEN the mint and
-# the connect, and that prompt waits on a human. Someone reading it, or hunting for the mic in a
-# site-settings panel, spends the whole window and then connects with a token that is no longer
-# valid for starting a session — a failure that only ever hits new users, only on their first
-# attempt, and looks identical to voice being broken.
+# There used to be a pair of constants here for the ephemeral token's lifetime and start window,
+# both of which existed to survive the gap between the button tap and the handshake — the
+# microphone permission prompt sits in that gap and waits on a human. Proxying removes the gap
+# entirely: this process connects to Google after the browser is already talking to it, so there is
+# no credential ageing in a phone and nothing to expire.
 #
-# 2 minutes matches the token TTL, so the constraint is now "the token is alive", one rule instead
-# of two. It does not widen the blast radius: `uses=1` still means one session, and 45 seconds
-# still caps its length.
-_SESSION_START_WINDOW_MINUTES = 2
+# What remains is the plain question of how long Google may take to answer. Ten seconds is far more
+# than a handshake needs and far less than a user will tolerate staring at a dead mic.
+_SETUP_TIMEOUT_SECONDS = _int_env("AI_LIVE_SETUP_TIMEOUT_SECONDS", 10)
+
+# The audio wire contract, in one place because it is now shared by three parties: the browser's
+# capture AudioContext, this proxy, and Gemini. Both are 16-bit signed little-endian mono PCM.
+#
+# These are Gemini Live's rates, not ours to choose — 16 kHz up, 24 kHz down. The asymmetry is the
+# usual cause of chipmunk or slowed-down playback, so the browser pins its output context to 24 kHz
+# explicitly rather than accepting the device default.
+INPUT_SAMPLE_RATE = 16_000
+OUTPUT_SAMPLE_RATE = 24_000
+
+# Biggest single audio frame we will forward. The browser sends 1024-sample chunks (2 KiB), so 64
+# KiB is 32x headroom for a slow phone batching up — and still small enough that a client cannot
+# make this process allocate meaningfully by lying about frame size.
+_MAX_AUDIO_FRAME_BYTES = 64 * 1024
 
 
 class LiveError(Exception):
@@ -179,22 +242,26 @@ class LiveError(Exception):
 
 # ── The locked instruction ──────────────────────────────────────────────────────────────────
 #
-# Baked into the ephemeral token's LiveConnectConstraints, so the browser holds a credential it
-# cannot re-point or re-instruct. A client-supplied system instruction would make every rule
-# below a suggestion.
+# Sent by THIS PROCESS in live_connect_config(), so it never enters the browser at all — which is
+# a stronger guarantee than the one it replaced. It used to be baked into an ephemeral token's
+# LiveConnectConstraints, which the browser held and could not alter; now the browser has no Google
+# credential and no session config to alter. A client-supplied system instruction would make every
+# rule below a suggestion, and there is no longer a wire on which one could arrive.
 #
 # NO language_code is pinned by default, and that default is deliberate — but READ THIS before
-# changing the model, because the reasoning shifted when the model did.
+# changing the model, because the reasoning depends on which kind of model it is.
 #
-# `gemini-3.1-flash-live-preview` is a half-cascade stack: audio in → text → TTS out. The
-# native-audio model this file was first written against detected the input language and answered
-# in kind, so leaving language unset was unambiguously right. On a cascade the reply language is
-# decided by the TTS stage instead, and if that stage falls back to en-US then a Marathi question
-# gets an English-voiced answer — this feature failing at precisely the thing it exists for,
-# quietly, and only in production.
+# `gemini-live-2.5-flash` is a half-cascade stack: audio in → text → TTS out. The native-audio model
+# this file was first written against detected the input language and answered in kind, so leaving
+# language unset was unambiguously right. On a cascade the reply language is decided by the TTS stage
+# instead, and if that stage falls back to en-US then a Marathi question gets an English-voiced
+# answer — this feature failing at precisely the thing it exists for, quietly, and only in
+# production.
 #
-# That cannot be settled from here: it needs a real session, and there is no GEMINI_API_KEY in this
-# project yet. So it is a lever rather than a guess. GEMINI_LIVE_LANGUAGE stays UNSET, because unset
+# STILL UNVERIFIED, and now for a duller reason than before: a real session on this model has been
+# opened and it does speak and transcribe correctly, but the probe asked in English, so it tested
+# nothing about language selection. deploy.sh's preflight does not test it either — it opens a
+# session and closes it. So it is a lever rather than a guess. GEMINI_LIVE_LANGUAGE stays UNSET, because unset
 # is the only setting under which Hinglish and Marathi-English code-switching — how people actually
 # talk at a counter — can work at all, and it is the only one compatible with the "reply in the
 # language they spoke to you in" rule below. If a live session comes back in the wrong language,
@@ -446,6 +513,14 @@ def run_live_tool(name: str, args: dict, auth: AuthContext) -> dict:
 
     The allowlist is checked by exact name against LIVE_TOOLS — never by getattr on a module,
     which would turn a model-supplied string into an arbitrary call into this package.
+
+    EVERY LiveError RAISED HERE IS SPOKEN ALOUD. That is new and it is easy to miss: this used to
+    be reached over HTTP from the browser, so a failure surfaced as a 502 body in devtools. Now
+    _dispatch_tool_call hands the message back to Gemini as the tool's answer, and Gemini reads its
+    answers out. So a raw exception string in one of these messages is a database error being read
+    to a salon owner in their own language — `relation "transactions" does not exist` is not a
+    sentence anybody should hear at a counter, and it describes our schema to whoever is listening.
+    The detail goes to the log; the message stays a sentence.
     """
     fn = LIVE_TOOLS.get((name or "").strip())
     if fn is None:
@@ -461,13 +536,28 @@ def run_live_tool(name: str, args: dict, auth: AuthContext) -> dict:
         allowed = {d["name"]: set(d["parameters"]["properties"]) for d in LIVE_TOOL_DECLARATIONS}
         clean = {k: v for k, v in args.items() if k in allowed.get(name, set())}
         return fn(**clean, tool_context=ctx)
+    except LiveError:
+        # A tool that raises LiveError has already written a sentence for the salon — that is the
+        # type's whole contract. It must pass through untouched, or the generic arm below replaces
+        # "only the owner can see that" with "that didn't work", which is both less useful and
+        # actively misleading: it reports a permission decision as a fault.
+        raise
     except PermissionError as exc:
         raise LiveError(str(exc), reason="not_authenticated", status=401) from exc
     except TypeError as exc:
-        raise LiveError(f"Bad arguments for {name}: {exc}", reason="bad_args", status=400) from exc
+        # Reachable despite the filtering above when a REQUIRED parameter is missing — the model
+        # asking for a salary without naming a month. The reason code carries the diagnosis.
+        logger.warning("Live tool %s got bad arguments: %s", name, exc)
+        raise LiveError(
+            f"I couldn't run {name} — something was missing from the request.",
+            reason="bad_args",
+            status=400,
+        ) from exc
     except Exception as exc:
         logger.exception("Live tool %s failed", name)
-        raise LiveError(f"{name} failed: {exc}", reason="tool_failed", status=502) from exc
+        raise LiveError(
+            "That didn't work. Please try again.", reason="tool_failed", status=502
+        ) from exc
 
 
 # ── Session admission ───────────────────────────────────────────────────────────────────────
@@ -481,7 +571,7 @@ def claim_session(auth: AuthContext) -> dict:
     three independent counters that each look reassuring alone.
 
     Fails CLOSED, unlike ratelimit.claim() which fails open for chat. Deliberate: an unmetered
-    chat turn costs ~₹0.12, an unmetered voice session ~₹0.90, and there is no ceiling on how many.
+    chat turn costs ~₹0.12, an unmetered voice session ₹0.37 to ₹1.20, and nothing caps how many.
     A voice session nobody can account for is worse than a voice session nobody gets.
     """
     try:
@@ -500,20 +590,24 @@ def claim_session(auth: AuthContext) -> dict:
 def release_session(auth: AuthContext, session_id: Optional[str]) -> bool:
     """Hand back a session that was admitted but never actually started.
 
-    claim_session() runs before the token is minted, on purpose — see its docstring. The cost of
-    that ordering is that everything which can go wrong AFTER admission still spends a slot:
-    Gemini refusing the setup, the microphone prompt being declined, the start window lapsing, the
-    browser going offline mid-handshake. None of those bill Google a paisa.
+    claim_session() runs before Google is contacted, on purpose — see its docstring. The cost of
+    that ordering is that everything which can go wrong AFTER admission still spends a slot: Gemini
+    refusing the setup, a depleted billing account, the handshake timing out, the browser going away
+    mid-connect. None of those bill Google a paisa.
 
     Left unreleased, that turns any voice fault into a quota complaint. Six taps is the whole day
     on FULL and three on Counter, so a broken connection announces itself as "you've reached
     today's voice limit" — which sends the owner looking for a billing problem instead of the
     actual one, and is what was reported.
 
-    Only the browser knows whether the session started, so only the browser can ask for this. What
-    stops that being a quota reset is that a release is keyed to one specific ledger row: see
-    migration 038 for the four other predicates guarding it. Never raises — every caller is already
-    handling a failure.
+    THIS PROCESS now knows whether the session started, which it did not when the browser held the
+    credential and talked to Google directly. That is the whole of migration 038's "THE ONE RISK"
+    ("nothing here can verify that a session really failed") closed: the caller is no longer a
+    client that could be lying, it is run_live_session's own error path. The id-keyed release and
+    its four guarding predicates stay exactly as they are — defence in depth costs nothing here,
+    and an older client can still call the endpoint during a rollout.
+
+    Never raises — every caller is already handling a failure.
     """
     try:
         return ratelimit.release(auth, "voice_session", session_id)
@@ -522,33 +616,97 @@ def release_session(auth: AuthContext, session_id: Optional[str]) -> bool:
         return False
 
 
-# ── Ephemeral token ─────────────────────────────────────────────────────────────────────────
+# ── The Vertex Live session ─────────────────────────────────────────────────────────────────
 
 
-def _developer_client():
-    """A NON-Vertex genai client, purely for minting ephemeral tokens.
+def _live_client():
+    """A Vertex genai client for Live, on this service's own credentials.
 
-    Explicitly `vertexai=False` rather than relying on env: GOOGLE_GENAI_USE_VERTEXAI=TRUE is
-    set service-wide, and auth_tokens.create() raises under Vertex. Being explicit means this
-    keeps working if that env var ever changes.
+    No API key. On Cloud Run this resolves through ADC to the gemini-orchestrator-run service
+    account, which already holds roles/aiplatform.user because chat needs it — so voice moving here
+    added no IAM surface whatsoever. (Verified: that account's only project roles are
+    aiplatform.user and secretmanager.secretAccessor.)
+
+    `vertexai=True` is explicit rather than inherited from GOOGLE_GENAI_USE_VERTEXAI, and that is
+    load-bearing in a way it was not before: the other surface is the Developer API, and the
+    Developer API is the one with no credit on it. If that env var were ever unset, inheriting it
+    would silently move voice back onto the billing account that caused this bug.
     """
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
+    from google.genai import Client
+
+    return Client(vertexai=True, project=_require_configured(), location=_LIVE_LOCATION)
+
+
+def _require_configured() -> str:
+    """The GCP project Live will bill to, or a refusal.
+
+    Split out of _live_client so admit_session can check it BEFORE spending a slot. The old code
+    checked configuration after the claim and then released, and the comment there explained the
+    consequence: on a service where voice was switched on but never given a credential, every tap
+    burned a ledger row to reach a "voice isn't set up" message. Releasing it back afterwards works,
+    but not claiming it in the first place is strictly better — a release can fail, an unmade claim
+    cannot.
+    """
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+    if not project:
         raise LiveError(
             "Voice isn't set up on this salon yet. You can still type your question.",
             reason="not_configured",
             status=503,
         )
-    from google.genai import Client
-
-    return Client(api_key=api_key, vertexai=False)
+    return project
 
 
-def mint_live_token(auth: AuthContext) -> dict:
-    """Create a single-use, minutes-long token the browser can open a Live session with.
+def live_connect_config():
+    """The locked config — and it is now locked by construction rather than by a credential.
 
-    Everything that matters is frozen into the token's constraints — model, system instruction,
-    tool declarations, and both transcription streams. The browser chooses nothing.
+    This used to be the `live_connect_constraints` baked into an ephemeral token, which was a good
+    mechanism: the browser held a credential it could not re-point or re-instruct. But it was a
+    Developer-API-only mechanism, and it still required the browser to send a setup message that
+    Google then validated against the constraints.
+
+    Here the browser sends no setup message at all. It never learns the model name, never sees the
+    system instruction, and never sees the tool declarations — they are not in the bundle and not on
+    the wire. There is nothing to validate because there is nothing a client could contradict.
+
+    Both transcriptions stay forced on. Output transcription in particular is load-bearing rather
+    than a nicety: it is the only record of what the model ACTUALLY SPOKE, and digitLint.ts compares
+    those digits against the tool payloads. Without it a spoken rupee figure is unverifiable.
+    """
+    from google.genai import types as gt
+
+    return gt.LiveConnectConfig(
+        response_modalities=["AUDIO"],
+        # Content rather than a bare string because that is the form verified against Vertex Live;
+        # the SDK accepts both, but only one of them has been through a real session.
+        system_instruction=gt.Content(role="user", parts=[gt.Part(text=LIVE_SYSTEM_INSTRUCTION)]),
+        input_audio_transcription=gt.AudioTranscriptionConfig(),
+        output_audio_transcription=gt.AudioTranscriptionConfig(),
+        tools=[gt.Tool(function_declarations=LIVE_TOOL_DECLARATIONS)],
+        # None unless GEMINI_LIVE_LANGUAGE is set, which leaves the model to pick. See the long
+        # note above LIVE_SYSTEM_INSTRUCTION for why unset is the only safe default for a
+        # trilingual counter.
+        speech_config=(
+            gt.SpeechConfig(language_code=_LIVE_LANGUAGE) if _LIVE_LANGUAGE else None
+        ),
+    )
+
+
+def admit_session(auth: AuthContext) -> dict:
+    """Decide whether this tap may happen at all, and spend the slot if it may.
+
+    The ORDER of the four checks is the whole content of this function:
+
+    1. Feature flag  — free, and a service with voice off should not touch Postgres to say so.
+    2. Role          — free, and a staff member who is never allowed voice must not spend their
+                       salon's monthly allowance to discover that.
+    3. Configuration — free, and this is the check that moved. It used to run after the claim and
+                       release afterwards; see _require_configured.
+    4. Admission     — the only one that writes anything, so it goes last.
+
+    Returns the numbers the browser is told in its `ready` frame. The ledger id is NOT among them:
+    it stays server-side now, because this process is the one that knows whether the session
+    started, so there is nothing for a client to send back.
     """
     if not live_enabled():
         raise LiveError(
@@ -557,8 +715,6 @@ def mint_live_token(auth: AuthContext) -> dict:
             status=503,
         )
 
-    # Role BEFORE cost: a staff member who is not allowed voice at all should not consume a
-    # slot from their salon's monthly allowance to find that out.
     role = (auth.role or "").strip().upper()
     if role not in _ALLOWED_ROLES:
         raise LiveError(
@@ -568,79 +724,388 @@ def mint_live_token(auth: AuthContext) -> dict:
             status=403,
         )
 
-    # Then admission, BEFORE minting, so a refused user never ends up holding a usable credential.
+    _require_configured()
+
     quota = claim_session(auth)
-    # None until migration 038 is applied, which release_session tolerates.
-    session_id = quota.get("ledger_id")
-
-    from google.genai import types as gt
-
-    now = datetime.now(timezone.utc)
-
-    # _developer_client() is INSIDE the try on purpose. It raises LiveError when GEMINI_API_KEY is
-    # absent, and it used to raise it after the claim had already been recorded — so on a service
-    # where voice was switched on but never given a key, every tap burned a session against a
-    # ceiling to reach a "voice isn't set up" message. Nothing was minted, so nothing was spent.
-    try:
-        client = _developer_client()
-        token = client.auth_tokens.create(
-            config=gt.CreateAuthTokenConfig(
-                uses=1,
-                expire_time=now + timedelta(minutes=_TOKEN_TTL_MINUTES),
-                new_session_expire_time=now + timedelta(minutes=_SESSION_START_WINDOW_MINUTES),
-                # LOCKED CONFIG. With this set, the browser's LiveConnect config is validated
-                # against it — a client that tries to swap the model, drop the system
-                # instruction, or turn output transcription off is refused rather than obeyed.
-                # Output transcription in particular is load-bearing: without it the digit
-                # linter has nothing to inspect and a spoken figure becomes unverifiable.
-                live_connect_constraints=gt.LiveConnectConstraints(
-                    model=_LIVE_MODEL,
-                    config=gt.LiveConnectConfig(
-                        response_modalities=["AUDIO"],
-                        system_instruction=LIVE_SYSTEM_INSTRUCTION,
-                        input_audio_transcription=gt.AudioTranscriptionConfig(),
-                        output_audio_transcription=gt.AudioTranscriptionConfig(),
-                        tools=[gt.Tool(function_declarations=LIVE_TOOL_DECLARATIONS)],
-                        # None unless GEMINI_LIVE_LANGUAGE is set, which leaves the model to pick.
-                        # Safe to send either way: the browser only supplies responseModalities
-                        # (liveVoiceService.ts) and inherits the rest from these constraints, the
-                        # same way it already inherits the tools and both transcriptions.
-                        speech_config=(
-                            gt.SpeechConfig(language_code=_LIVE_LANGUAGE)
-                            if _LIVE_LANGUAGE
-                            else None
-                        ),
-                    ),
-                ),
-                http_options=gt.HttpOptions(api_version="v1alpha"),
-            )
-        )
-    except LiveError:
-        release_session(auth, session_id)
-        raise
-    except Exception as exc:
-        logger.exception("Ephemeral token mint failed")
-        release_session(auth, session_id)
-        raise LiveError(
-            "Voice couldn't start. You can still type your question.",
-            reason="mint_failed",
-            status=502,
-        ) from exc
-
     return {
-        "token": token.name,
-        "model": _LIVE_MODEL,
-        "expires_at": (now + timedelta(minutes=_TOKEN_TTL_MINUTES)).isoformat(),
-        "max_session_seconds": MAX_SESSION_SECONDS,
-        # The ledger row this session was admitted against. The browser sends it back to
-        # /api/ai/live-session/release if the session never reaches setupComplete — which is the
-        # only place that fact is known. Null before migration 038; the release is best-effort.
-        "session_id": session_id,
+        # None until migration 038 is applied, which release_session tolerates.
+        "session_id": quota.get("ledger_id"),
         # These read `user_used`/`user_limit`, which is what migration 031's claim_ai_usage
-        # actually returns. They were `used`/`limit`, so both fields were silently None on every
-        # response since voice shipped — the daily cap was invisible in the UI right up to the
-        # moment it refused someone, which is most of why running out felt like it came from
-        # nowhere.
+        # actually returns. They were `used`/`limit` when this shipped, so both were silently None
+        # on every response — the daily cap was invisible in the UI right up to the moment it
+        # refused someone, which is most of why running out felt like it came from nowhere.
         "sessions_used_today": quota.get("user_used"),
         "sessions_per_day": quota.get("user_limit"),
     }
+
+
+# ── The browser side of the socket ──────────────────────────────────────────────────────────
+#
+# run_live_session talks to the browser through this three-method surface rather than a Starlette
+# WebSocket, for one reason: it makes the session logic testable without a server. A test transport
+# is a list of frames in and a list of frames out, so the deadline, the release-on-failure path and
+# the tool dispatch can all be exercised in-process. app/main.py supplies the real adapter.
+#
+# THE WIRE FORMAT
+#   binary frame  →  raw 16-bit LE mono PCM. Audio only, in both directions, never base64. Base64
+#                    would cost a third more bytes and a decode pass per 64 ms chunk on a phone,
+#                    which is exactly the budget a voice UI does not have. Up at 16 kHz, down at
+#                    24 kHz (INPUT_SAMPLE_RATE / OUTPUT_SAMPLE_RATE).
+#   text frame    →  one JSON object with a "type". Control and transcripts only.
+#
+# Server → client types: ready, in_tx, out_tx, tool, tool_result, tool_error, interrupted,
+#                        turn_end, error, ended.
+# Client → server types: end, audio_end. NOTHING ELSE IS ACTED ON — see _pump_up.
+
+
+class LiveTransport:
+    """Documentation of the contract, not a base class to inherit.
+
+    Implementations need these three methods and nothing else:
+
+        async def send_json(payload: dict) -> None
+        async def send_audio(pcm: bytes) -> None
+        async def receive() -> Optional[Tuple[str, Any]]
+
+    `receive` returns ("audio", bytes) for a binary frame, ("control", dict) for a text frame, and
+    None when the client has gone away — a return, not an exception, because the client hanging up
+    is the normal way a voice session ends and should not read as a failure anywhere.
+    """
+
+
+async def _try_send_json(transport: Any, payload: dict) -> None:
+    """Best-effort final word to a socket that may already be gone.
+
+    Used for the terminal `error`/`ended` frames. By the time those are sent the client has often
+    already closed — a phone locking its screen mid-answer is the common case — and raising there
+    would replace a clean teardown with a spurious traceback in the logs.
+    """
+    try:
+        await transport.send_json(payload)
+    except Exception:
+        logger.debug("could not deliver terminal frame %s", payload.get("type"))
+
+
+def _close_detail(exc: BaseException) -> str:
+    """Everything we know about why Google hung up, for OUR logs only.
+
+    This is the text that was invisible for a week. The SDK turns a WebSocket close into an
+    APIError carrying the code and Google's own reason string, and that string is the difference
+    between "the model is not allowlisted to this project" and "this account has no money on it" —
+    two faults with identical symptoms at the microphone.
+
+    It must never reach the browser. Google writes for the developer holding the billing account,
+    so its reasons say things like "go to AI Studio to manage your project and billing", which on a
+    salon owner's phone reads as though their Hivance subscription has lapsed.
+    """
+    code = getattr(exc, "code", None)
+    message = getattr(exc, "message", None) or str(exc)
+    return f"{type(exc).__name__} code={code} {message}"[:1200]
+
+
+def _user_message_for(exc: BaseException) -> Tuple[str, str]:
+    """A sentence for the salon, and a reason code for us. Never Google's own words."""
+    code = getattr(exc, "code", None)
+    if code == 1008 or "was not found or your project does not have access" in str(exc):
+        # The model is gone or was never granted. Nothing the user did, nothing they can fix.
+        return (
+            "Voice is temporarily unavailable. You can still type your question.",
+            "model_unavailable",
+        )
+    return ("Voice couldn't start. You can still type your question.", "connect_failed")
+
+
+# ── The session ─────────────────────────────────────────────────────────────────────────────
+
+
+async def run_live_session(auth: AuthContext, transport: Any) -> None:
+    """Run one voice conversation end to end. Never raises.
+
+    Every outcome — refused, failed, timed out, hung up — leaves as a frame on the transport, so
+    the caller in app/main.py is a handful of lines and the browser always learns why it stopped
+    instead of inferring it from a close code.
+
+    THE RELEASE RULE, which is the reason `started` exists: a session that never reached
+    setupComplete cost Google nothing, so it must not cost the salon a slot. Once setup HAS
+    completed, Google is billing and the slot is spent — including if the user says nothing at all,
+    because the session is open either way. So the refund is keyed strictly on whether
+    `connect()` returned, which this process observes directly.
+    """
+    try:
+        admitted = admit_session(auth)
+    except LiveError as exc:
+        await _try_send_json(
+            transport, {"type": "error", "reason": exc.reason, "message": str(exc)}
+        )
+        return
+
+    session_id = admitted.get("session_id")
+    started = False
+
+    try:
+        client = _live_client()
+        async with AsyncExitStack() as stack:
+            # wait_for wraps ONLY the handshake. connect() sends the setup message and waits for
+            # setupComplete before it yields, so this timeout covers exactly the part where Google
+            # can leave us hanging, and not the conversation.
+            session = await asyncio.wait_for(
+                stack.enter_async_context(
+                    client.aio.live.connect(model=_LIVE_MODEL, config=live_connect_config())
+                ),
+                timeout=_SETUP_TIMEOUT_SECONDS,
+            )
+            started = True
+
+            await transport.send_json(
+                {
+                    "type": "ready",
+                    "max_session_seconds": MAX_SESSION_SECONDS,
+                    "input_sample_rate": INPUT_SAMPLE_RATE,
+                    "output_sample_rate": OUTPUT_SAMPLE_RATE,
+                    "sessions_used_today": admitted.get("sessions_used_today"),
+                    "sessions_per_day": admitted.get("sessions_per_day"),
+                }
+            )
+
+            # THE session cap, and it is a real one now. It used to be a setTimeout in
+            # liveVoiceService.ts, which bounded a well-behaved client and nothing else. Live
+            # re-bills the whole conversation context on every turn, so length costs roughly its
+            # square — this is the single most important number in the file for the bill.
+            try:
+                await asyncio.wait_for(
+                    _pump_both(session, transport, auth), timeout=MAX_SESSION_SECONDS
+                )
+            except asyncio.TimeoutError:
+                await _try_send_json(transport, {"type": "ended", "reason": "time_limit"})
+                return
+
+        await _try_send_json(transport, {"type": "ended", "reason": "complete"})
+
+    except asyncio.CancelledError:
+        # The server is shutting down or the request was aborted. Not our failure to report, and
+        # re-raising is required — swallowing CancelledError breaks task teardown.
+        if not started:
+            release_session(auth, session_id)
+        raise
+    except asyncio.TimeoutError as exc:
+        # Only reachable from the handshake wait_for; the conversation's own timeout is caught
+        # above. Nothing was billed, so the slot goes back.
+        logger.error("Live setup timed out after %ds", _SETUP_TIMEOUT_SECONDS)
+        release_session(auth, session_id)
+        await _try_send_json(
+            transport,
+            {
+                "type": "error",
+                "reason": "setup_timeout",
+                "message": "Voice didn't answer in time. You can still type your question.",
+            },
+        )
+        _ = exc
+    except LiveError as exc:
+        if not started:
+            release_session(auth, session_id)
+        await _try_send_json(
+            transport, {"type": "error", "reason": exc.reason, "message": str(exc)}
+        )
+    except Exception as exc:
+        # The one place a refusal from Google is now legible. started=False here is the depleted
+        # credits / ungranted model / wrong project class of fault, and it is the class that spent
+        # a week looking like a working endpoint.
+        logger.error("Live session failed (started=%s): %s", started, _close_detail(exc))
+        message, reason = _user_message_for(exc)
+        if not started:
+            release_session(auth, session_id)
+            await _try_send_json(
+                transport, {"type": "error", "reason": reason, "message": message}
+            )
+        else:
+            # Mid-conversation drop. The slot stays spent because Google was billing, and the
+            # browser has already had audio, so this is an interruption rather than a failure to
+            # start — say so differently.
+            await _try_send_json(transport, {"type": "ended", "reason": "interrupted"})
+
+
+async def _pump_both(session: Any, transport: Any, auth: AuthContext) -> None:
+    """Run both directions until either one finishes, then tear the other down.
+
+    Two tasks rather than one loop because the directions are genuinely independent: the model
+    starts speaking while the user is still talking, and barge-in only works if the upstream pump
+    is never blocked waiting on a downstream write.
+
+    FIRST_COMPLETED is the correct wait: the user hanging up (upstream returns) and Google closing
+    the conversation (downstream returns) are both complete endings, and neither should wait on the
+    other to notice.
+    """
+    up = asyncio.ensure_future(_pump_up(session, transport))
+    down = asyncio.ensure_future(_pump_down(session, transport, auth))
+    try:
+        done, _pending = await asyncio.wait(
+            {up, down}, return_when=asyncio.FIRST_COMPLETED
+        )
+    finally:
+        for task in (up, down):
+            if not task.done():
+                task.cancel()
+        # gather with return_exceptions so a cancelled sibling cannot mask the real failure that
+        # ended the session.
+        await asyncio.gather(up, down, return_exceptions=True)
+
+    for task in done:
+        exc = task.exception()
+        if exc is not None:
+            raise exc
+
+
+async def _pump_up(session: Any, transport: Any) -> None:
+    """Browser → Gemini.
+
+    The allowlist here is the security property that replaces the ephemeral token's locked config.
+    Audio frames are forwarded. Of the text frames, exactly two verbs are acted on, and neither
+    carries content. In particular there is NO path by which a client can put text into the model's
+    context — no `text=`, no client content, no setup. The browser cannot rename the model, edit the
+    system instruction, add a tool, or say anything the microphone did not.
+    """
+    from google.genai import types as gt
+
+    mime = f"audio/pcm;rate={INPUT_SAMPLE_RATE}"
+    while True:
+        frame = await transport.receive()
+        if frame is None:
+            return
+
+        kind, payload = frame
+        if kind == "audio":
+            if not payload:
+                continue
+            if len(payload) > _MAX_AUDIO_FRAME_BYTES:
+                raise LiveError(
+                    "Voice stopped unexpectedly. You can still type your question.",
+                    reason="frame_too_large",
+                    status=413,
+                )
+            await session.send_realtime_input(audio=gt.Blob(data=payload, mime_type=mime))
+            continue
+
+        verb = (payload or {}).get("type")
+        if verb == "end":
+            # The user tapped stop. Return rather than close, so the model's last audio can still
+            # drain through the downstream pump.
+            return
+        if verb == "audio_end":
+            # Microphone released but the turn continues; tells VAD not to wait for more speech.
+            await session.send_realtime_input(audio_stream_end=True)
+        # Anything else is ignored on purpose. Silently, because a client sending an unknown verb
+        # is either an old bundle mid-rollout or someone poking at the socket, and neither should
+        # get a reply that tells them what the other verbs are.
+
+
+async def _pump_down(session: Any, transport: Any, auth: AuthContext) -> None:
+    """Gemini → browser, plus tool dispatch.
+
+    The outer loop is not decoration: the SDK's receive() deliberately STOPS at turn_complete, so
+    without re-entering it a session would answer exactly one question and then go quiet — which is
+    indistinguishable at the microphone from the model refusing to reply.
+    """
+    while True:
+        async for message in session.receive():
+            content = getattr(message, "server_content", None)
+            if content is not None:
+                await _relay_server_content(content, transport)
+
+            tool_call = getattr(message, "tool_call", None)
+            if tool_call is not None:
+                await _dispatch_tool_call(session, transport, auth, tool_call)
+
+
+async def _relay_server_content(content: Any, transport: Any) -> None:
+    """One server_content message, unpacked in the order the browser needs it."""
+    # Interruption first. It means the user started talking over the answer, and the browser has to
+    # drop its queued audio BEFORE any further chunk arrives or it will play a sentence the user
+    # already talked over.
+    if getattr(content, "interrupted", None):
+        await transport.send_json({"type": "interrupted"})
+
+    transcription = getattr(content, "input_transcription", None)
+    if transcription is not None and getattr(transcription, "text", None):
+        await transport.send_json({"type": "in_tx", "text": transcription.text})
+
+    transcription = getattr(content, "output_transcription", None)
+    if transcription is not None and getattr(transcription, "text", None):
+        # What the model ACTUALLY SPOKE. digitLint.ts compares these digits against the tool
+        # payloads relayed below, which is the only reason a spoken rupee figure is checkable at
+        # all. Forced on in live_connect_config() so it cannot be turned off by accident.
+        await transport.send_json({"type": "out_tx", "text": transcription.text})
+
+    turn = getattr(content, "model_turn", None)
+    if turn is not None:
+        # Parts are walked here rather than using message.data, which concatenates them and logs a
+        # module-level warning the first time a turn mixes audio with anything else.
+        for part in getattr(turn, "parts", None) or []:
+            blob = getattr(part, "inline_data", None)
+            data = getattr(blob, "data", None) if blob is not None else None
+            if isinstance(data, bytes) and data:
+                await transport.send_audio(data)
+
+    if getattr(content, "turn_complete", None):
+        await transport.send_json({"type": "turn_end"})
+
+
+async def _dispatch_tool_call(
+    session: Any, transport: Any, auth: AuthContext, tool_call: Any
+) -> None:
+    """Run the tools the model asked for and answer it, without stalling the audio.
+
+    asyncio.to_thread is mandatory, not tidiness: run_live_tool does blocking HTTP to Supabase, and
+    on this event loop a synchronous call would freeze the audio in both directions for the whole
+    query. The user would hear the answer stop mid-word.
+
+    The payload is also relayed to the browser. That is what makes the on-screen card and the digit
+    linter possible now that the tool runs here instead of in the client — and it discloses nothing,
+    because the tool ran under the caller's own JWT against their own RLS policies. The browser is
+    that same user and could call the same RPC itself.
+    """
+    from google.genai import types as gt
+
+    responses = []
+    for call in getattr(tool_call, "function_calls", None) or []:
+        name = (getattr(call, "name", None) or "").strip()
+        args = dict(getattr(call, "args", None) or {})
+
+        await transport.send_json({"type": "tool", "name": name})
+
+        try:
+            result = await asyncio.to_thread(run_live_tool, name, args, auth)
+        except LiveError as exc:
+            # A refusal the model can relay — "that's owner-only", "I need the commission rate".
+            # It goes back as the tool's answer rather than killing the session, because the useful
+            # thing for the user is to hear why.
+            logger.info("Live tool %s refused: %s", name, exc.reason)
+            result = {"error": str(exc)}
+            await transport.send_json(
+                {"type": "tool_error", "name": name, "message": str(exc)}
+            )
+        except Exception:
+            logger.exception("Live tool %s failed", name)
+            result = {"error": "That didn't work. Please try again."}
+            await transport.send_json(
+                {
+                    "type": "tool_error",
+                    "name": name,
+                    "message": "That didn't work. Please try again.",
+                }
+            )
+        else:
+            await transport.send_json({"type": "tool_result", "name": name, "result": result})
+
+        responses.append(
+            gt.FunctionResponse(
+                # Vertex Live does not always send an id; None is correct there and the SDK omits
+                # it rather than sending a null.
+                id=getattr(call, "id", None),
+                name=name,
+                response=result if isinstance(result, dict) else {"result": result},
+            )
+        )
+
+    if responses:
+        await session.send_tool_response(function_responses=responses)
