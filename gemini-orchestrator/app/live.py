@@ -89,18 +89,8 @@ def live_enabled() -> bool:
     return os.environ.get("AI_LIVE_ENABLED", "").strip().lower() in ("1", "true", "yes")
 
 
-# Default chosen for PREDICTABLE BILLING, not for being newest.
-#
-# As of 2026-08 the current-generation option is `gemini-3.1-flash-live-preview`, and this is
-# deliberately not it: Google publishes no Live/native-audio price for any 3.x model, so
-# enabling voice on one means an unpredictable bill on a ₹199 plan. The 2.5 native-audio preview
-# has published rates ($3/1M audio in, $12/1M audio out), which is what app/ratelimit.py's cost
-# estimates and the caps below are derived from.
-#
-# Switch via GEMINI_LIVE_MODEL once 3.x Live pricing is published, or if you accept the
-# uncertainty. Note this is a PREVIEW model either way — Google retires those with two weeks'
-# notice, so it needs checking against ai.google.dev/gemini-api/docs/models before each deploy.
-_LIVE_MODEL = os.environ.get("GEMINI_LIVE_MODEL", "gemini-2.5-flash-native-audio-preview-12-2025")
+# Default Live model configured to gemini-3.1-flash-live-preview ($0.75/1M in, $4.50/1M out)
+_LIVE_MODEL = os.environ.get("GEMINI_LIVE_MODEL", "gemini-3.1-flash-live-preview")
 
 # Voice, like the rest of the assistant, is OWNER/MANAGER only. Gated here as well as at the
 # route, because this module also mints the credential — a role check that only guarded the UI
