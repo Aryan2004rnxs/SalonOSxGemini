@@ -45,7 +45,13 @@ interface MembershipRow {
  * this component. That is correct and is why the sheet closes itself before awaiting: unmounting
  * mid-await would otherwise set state on a dead component.
  */
-export default function WorkspaceSwitcher({ onClose }: { onClose: () => void }) {
+interface Props {
+  onClose: () => void;
+  /** Where to send someone who has nowhere to switch — the hub holding "Join another salon". */
+  onGoToSettings?: () => void;
+}
+
+export default function WorkspaceSwitcher({ onClose, onGoToSettings }: Props) {
   const { workspace, user, selectWorkspace } = useAuth();
   const [branches, setBranches] = useState<BranchOption[]>([]);
   const [orgs, setOrgs] = useState<OrgOption[]>([]);
@@ -150,9 +156,15 @@ export default function WorkspaceSwitcher({ onClose }: { onClose: () => void }) 
           </div>
         ) : (
           <>
-            {branches.length > 1 && (
+            {/* Shown even when there is only ONE branch, which is the common case and used to
+                render nothing at all. A list of one, ticked, answers "which till am I on?" —
+                a question people ask at a shared counter — and makes the single-branch state
+                legible instead of blank. */}
+            {branches.length > 0 && (
               <div className="ws-switcher-group">
-                <span className="ws-switcher-label">Branch of {workspace?.orgName}</span>
+                <span className="ws-switcher-label">
+                  {branches.length > 1 ? `Branch of ${workspace?.orgName}` : workspace?.orgName}
+                </span>
                 {branches.map((b) => {
                   const current = b.id === workspace?.branchId;
                   return (
@@ -198,10 +210,21 @@ export default function WorkspaceSwitcher({ onClose }: { onClose: () => void }) 
               </div>
             )}
 
+            {/* The dead end, made honest AND useful. Saying "nothing to switch to" and stopping
+                is what made this look broken; the one real next step is an invite to another
+                salon, and that screen already exists in the hub. */}
             {branches.length <= 1 && otherOrgs.length === 0 && (
               <div className="ws-switcher-empty">
                 <Building2 size={28} />
-                <p>You work at one branch of one salon, so there is nothing to switch to.</p>
+                <p>
+                  This is your only branch, and you are not a member of another salon — so there
+                  is nowhere else to switch to yet.
+                </p>
+                {onGoToSettings && (
+                  <button type="button" className="btn btn-secondary" onClick={onGoToSettings}>
+                    Join another salon
+                  </button>
+                )}
               </div>
             )}
           </>

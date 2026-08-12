@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Hexagon, Building2, ChevronsUpDown, Plus, IndianRupee, Sparkles, Users, Scissors, Settings } from 'lucide-react';
-import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { capabilitiesFor } from '../../lib/capabilities';
 import FinancePage from '../FinancePage';
@@ -41,50 +40,32 @@ type CounterTab = 'today' | 'staff' | 'services' | 'settings';
  */
 export default function PureBillingShell() {
   const navigate = useNavigate();
-  const { workspace, user } = useAuth();
+  const { workspace } = useAuth();
   const [tab, setTab] = useState<CounterTab>('today');
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [hasSomewhereToSwitch, setHasSomewhereToSwitch] = useState(false);
 
   const caps = capabilitiesFor(workspace?.planCode, workspace?.role);
 
   /*
-   * Is there anywhere to switch TO?
+   * The workspace bar is ALWAYS a control. This is a reversal, and the reason is worth keeping.
    *
-   * The workspace bar only becomes a control when the answer is yes — BranchesScreen holds the
-   * same line twice ("a single-salon owner never sees a switcher for something they can't
-   * switch"), and a button whose only outcome is "nothing here" is worse than no button.
+   * It first shipped self-hiding: two HEAD counts on mount, and the bar only became a button when
+   * there was more than one branch or more than one membership. That followed BranchesScreen's
+   * line ("a single-salon owner never sees a switcher for something they can't switch") and it
+   * was wrong here, for two reasons:
    *
-   * Two HEAD counts, no rows fetched. An owner may stand at any active branch of their org;
-   * everyone else only at their assignments, which is the same rule WorkspaceSwitcher applies
-   * when it lists them.
+   *   1. It is undiscoverable at exactly the moment it matters. The day you accept an invite to a
+   *      second salon is the day you need this control, and until that day you have never seen
+   *      it, so you do not know the app can do it. A switcher nobody has ever seen is a switcher
+   *      nobody looks for.
+   *   2. Silence is indistinguishable from a missing feature. A single-branch owner tapping the
+   *      bar and getting nothing reads as broken; the honest answer — "you work at one branch of
+   *      one salon" — can only be given by a sheet that opens.
+   *
+   * So the sheet always opens and always answers, and the "nothing to switch to" case is a real
+   * explanatory state inside it (WorkspaceSwitcher's ws-switcher-empty) with a way onward, not an
+   * absent affordance. That also removes two Postgres round trips from every Counter mount.
    */
-  useEffect(() => {
-    let cancelled = false;
-    const orgId = workspace?.orgId;
-    const userId = user?.id;
-    if (!orgId || !userId) return;
-
-    async function count() {
-      const branchCount = workspace?.role === 'OWNER'
-        ? supabase.from('branches').select('id', { count: 'exact', head: true })
-            .eq('org_id', orgId!).eq('is_active', true)
-        : supabase.from('staff_branch_assignments').select('branch_id', { count: 'exact', head: true })
-            .eq('user_id', userId!);
-
-      const [branches, orgs] = await Promise.all([
-        branchCount,
-        supabase.from('memberships').select('org_id', { count: 'exact', head: true })
-          .eq('user_id', userId!).eq('is_active', true),
-      ]);
-
-      if (cancelled) return;
-      setHasSomewhereToSwitch((branches.count ?? 0) > 1 || (orgs.count ?? 0) > 1);
-    }
-
-    count();
-    return () => { cancelled = true; };
-  }, [workspace?.orgId, workspace?.role, user?.id]);
 
   return (
     <div className="app-container">
@@ -98,11 +79,11 @@ export default function PureBillingShell() {
         </div>
       </header>
 
-      {/* The bar was a static div, which is why there was no way to change branch on this plan
-          at all. It becomes a button only when there is somewhere to go — see the count effect
-          above. The label is unchanged either way, because it is also how someone confirms which
-          shop's till they are about to bill into. */}
-      {workspace && (hasSomewhereToSwitch ? (
+      {/* The bar was a static div, which is why there was no way to change branch on this plan at
+          all. It is now always a button. The label is unchanged — it is also how someone confirms
+          which shop's till they are about to bill into — and the chevron is what says "tappable"
+          on a bar people have been reading as a caption for months. */}
+      {workspace && (
         <button
           type="button"
           className="workspace-bar workspace-bar-button"
@@ -117,18 +98,17 @@ export default function PureBillingShell() {
           <ChevronsUpDown size={12} className="workspace-bar-switch-icon" />
           <span className="workspace-bar-role">{workspace.role}</span>
         </button>
-      ) : (
-        <div className="workspace-bar">
-          <Building2 size={12} />
-          <span className="workspace-bar-name">
-            {workspace.orgName}
-            {workspace.branchName ? ` [${workspace.branchName}]` : ''}
-          </span>
-          <span className="workspace-bar-role">{workspace.role}</span>
-        </div>
-      ))}
+      )}
 
-      {switcherOpen && <WorkspaceSwitcher onClose={() => setSwitcherOpen(false)} />}
+      {switcherOpen && (
+        <WorkspaceSwitcher
+          onClose={() => setSwitcherOpen(false)}
+          // The one useful thing to offer someone with nowhere to switch: the hub that holds
+          // "Join another salon". Closing first, then moving, so the sheet is not animating out
+          // over a screen change.
+          onGoToSettings={() => { setSwitcherOpen(false); setTab('settings'); }}
+        />
+      )}
 
       <main className="main-content animate-slide-up">
         {/* Finance IS the home screen here. There is no separate dashboard to build: on a

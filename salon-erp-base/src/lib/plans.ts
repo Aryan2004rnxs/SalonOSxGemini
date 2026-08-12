@@ -51,7 +51,14 @@ export const PLANS: Plan[] = [
       'Cash, UPI, card and split payments',
       'Finance: daily collections and history',
       'Staff and salaries',
-      'AI assistant with voice — for every staff member, in Hindi, Marathi or English',
+      // NOT "for every staff member". That is what this line used to say, and it was a promise
+      // the product refuses to keep: capabilities.ts gates canUseAI on isOwnerOrManager, and
+      // live.py's _ALLOWED_ROLES gates voice the same way — a stylist tapping the mic gets a 403
+      // that redirects them to "My pay". Per this file's own header, a discrepancy between what
+      // someone was shown at signup and what the app does is how refund requests start.
+      // Staff are not left out of the thing they actually care about: their own pay and its full
+      // derivation is a deterministic screen (More → My pay), no AI and no per-second bill.
+      'AI assistant with voice for owners and managers — in Hindi, Marathi or English',
     ],
     excludes: [
       'Customer history and profiles',
