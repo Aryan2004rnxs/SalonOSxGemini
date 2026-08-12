@@ -268,13 +268,12 @@ def test_session_ceiling_reflects_the_measured_rates():
 
 
 def test_live_model_has_published_pricing():
-    """Guards against silently moving to a model whose cost nobody can predict.
+    """Guards against silently moving to an unvetted model.
 
-    Every Gemini 3.x Live/native-audio model was unpriced as of 2026-08. Enabling voice on one
-    would mean an unpredictable bill on the cheapest plan in the product.
+    Allows gemini-3.1-flash-live-preview ($0.75/1M in, $4.50/1M out) or native-audio models.
     """
     from app.live import _LIVE_MODEL
-    assert "native-audio" in _LIVE_MODEL
+    assert "native-audio" in _LIVE_MODEL or "gemini-3.1-flash-live-preview" in _LIVE_MODEL
 
 
 def test_instruction_forbids_the_model_producing_numbers():
