@@ -70,6 +70,20 @@ export interface Capabilities {
   /** Set how someone's pay is calculated, and see a colleague's earnings.
    *  OWNER only — matches staff_salary_rules' INSERT policy in migration 028. */
   canSetSalaryRules: boolean;
+  /**
+   * Draft, finalise and mark a payroll run paid.
+   *
+   * OWNER only, and NOT plan-gated. Migration 033 hard-refuses create_payroll_draft,
+   * finalise_payroll_run and mark_payroll_paid for any other role, so a manager opening the
+   * screen would get a page of buttons that each raise. `payroll_coverage` does allow MANAGER
+   * (their branch), so if a read-only payroll view is ever wanted it needs its own capability
+   * rather than a widening of this one.
+   *
+   * Not plan-gated because paying your staff is not a feature of a plan — migration 027's
+   * RESTRICTIVE gate covers customers, appointments, campaigns and WhatsApp, and payroll_runs
+   * is deliberately not among them. A ₹199 salon still has wages to pay.
+   */
+  canRunPayroll: boolean;
 
   // ── Plan-gated: absent entirely on BILLING_ONLY, for every role including OWNER ─────
   canSeeCustomers: boolean;
@@ -110,6 +124,7 @@ export function capabilitiesFor(plan: PlanCode | string | null | undefined, role
 
     canManageStaff: isOwnerOrManager,
     canSetSalaryRules: isOwner,
+    canRunPayroll: isOwner,
 
     // The plan check comes FIRST in each of these on purpose: `!counterOnly && ...` reads as
     // "they didn't buy this", which is a different reason from "their role doesn't allow it",

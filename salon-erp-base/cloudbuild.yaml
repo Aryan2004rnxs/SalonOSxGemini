@@ -1,3 +1,20 @@
+substitutions:
+  # Voice mode in the AI Copilot. A feature flag, not a secret, so it rides in `env` below rather
+  # than availableSecrets — there is nothing to protect about the string "true".
+  #
+  # It is BUILD-time by necessity: Vite inlines import.meta.env.VITE_* into the bundle
+  # (src/pages/AIPage.tsx compares === 'true'), so flipping voice on means rebuilding and
+  # redeploying the PWA. There is no runtime switch on this side.
+  #
+  # This is HALF the switch. The orchestrator has its own _AI_LIVE_ENABLED substitution on its own
+  # trigger, plus a GEMINI_API_KEY secret. Flip only this one and users get a mic button whose
+  # /api/ai/live-token returns 503; flip only that one and the button never renders. Both, or
+  # neither. See gemini-orchestrator/cloudbuild.yaml.
+  #
+  # Because this is a service-worker-cached PWA, expect the flag to reach a given phone on its
+  # next update cycle, not instantly.
+  _AI_LIVE_ENABLED: "false"
+
 steps:
   # Step 0: Install frontend dependencies
   - name: 'node:22'
@@ -10,6 +27,8 @@ steps:
     dir: 'salon-erp-base'
     entrypoint: npm
     args: ['run', 'build']
+    env:
+      - 'VITE_AI_LIVE_ENABLED=${_AI_LIVE_ENABLED}'
     secretEnv:
       - VITE_SUPABASE_URL
       - VITE_SUPABASE_ANON_KEY

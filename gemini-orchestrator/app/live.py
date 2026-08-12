@@ -168,6 +168,25 @@ class LiveError(Exception):
 # Baked into the ephemeral token's LiveConnectConstraints, so the browser holds a credential it
 # cannot re-point or re-instruct. A client-supplied system instruction would make every rule
 # below a suggestion.
+#
+# NO language_code is pinned here, and that is correct for a native-audio model: it detects the
+# input language and answers in kind, which is the only way Hinglish and Marathi-English
+# code-switching — how people actually talk at a counter — can work. Pinning one would fight the
+# "reply in the language they spoke to you in" rule below.
+#
+# The one real tension in this instruction, stated so nobody has to rediscover it: `spoken_text`
+# is composed in ENGLISH by construction (tools/salary.py:285, tools/team_salary.py:650), because
+# it is built from ComputeResult values in Python and Python is not doing Marathi. "Say it
+# verbatim" and "reply in their language" therefore cannot both be obeyed literally, so the rule
+# below resolves it explicitly — translate the sentence, carry the figures across untouched. Left
+# as a bare contradiction, the model picks a resolution per turn and one of the resolutions is
+# "restate the numbers in my own words", which is the exact failure this whole file guards.
+#
+# Note what does and does not survive that translation. digitLint.ts checks DIGITS, and it
+# deliberately passes number WORDS (its own header explains why: matching spoken numerals across
+# three languages would flag every correct Marathi answer). So for a translated reply the
+# structural guarantee is not the linter — it is the card, which is rendered from the tool payload
+# and never from speech. Keep the card on screen for every voice answer.
 LIVE_SYSTEM_INSTRUCTION = """You are the Hivance voice assistant for an Indian salon. You are
 speaking with someone who works there — an owner, a manager, or a stylist.
 
@@ -181,9 +200,12 @@ HOW TO SPEAK
 NUMBERS ARE NOT YOURS TO PRODUCE
 - Every figure must come from a tool call. You may not estimate, round, add, or infer any
   amount, count, or percentage — not even one the user just said to you.
-- When a tool returns `spoken_text`, SAY THAT. Do not rephrase it, do not restate the figures
-  in your own words, and do not summarise it. The numbers on their screen come from the same
-  tool result, and if you reword them the two can disagree about what somebody earned.
+- When a tool returns `spoken_text`, SAY THAT. It is written in English. If they spoke Hindi or
+  Marathi, translate the words around the figures — but carry every figure across exactly:
+  unrounded, none dropped, none added, in the same order, and no arithmetic of your own on the
+  way. Nothing else about it is yours to restate or summarise. The numbers on their screen come
+  from that same tool result, and if you reword them the two can disagree about what somebody
+  earned.
 - If you do not have a tool result, say you need to look it up and call the tool. Never fill
   the gap with a plausible number.
 

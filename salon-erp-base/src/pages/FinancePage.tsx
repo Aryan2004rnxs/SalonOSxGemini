@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
-import { Banknote, Smartphone, CreditCard, Wallet, Calendar, X, Filter, FilePen, AlertTriangle, RotateCcw, History } from 'lucide-react';
+import { Banknote, Smartphone, CreditCard, Wallet, Calendar, X, Filter, FilePen, AlertTriangle, RotateCcw, History, Users2 } from 'lucide-react';
 import InvoiceEditModal from '../components/InvoiceEditModal';
 import InvoiceHistoryModal from '../components/InvoiceHistoryModal';
 import { fetchInvoiceDetail } from '../services/invoiceEditService';
@@ -27,6 +27,8 @@ interface InvoiceLineItem {
   line_discount_amount: number;
   commission_earned: number;
   users: { full_name: string } | null;
+  /** Staff view only: this line is the viewer's own work. Absent on the owner/manager path. */
+  is_mine?: boolean;
 }
 
 interface Invoice {
@@ -44,6 +46,67 @@ interface Invoice {
   customers: { full_name: string; phone_number: string } | null;
   invoice_line_items: InvoiceLineItem[];
   invoice_payments: InvoicePayment[];
+  /**
+   * Staff view only (migration 036). `i_raised_it` false means the viewer performed a service
+   * on someone else's ticket: they see the bill and their own lines, and nothing else on it.
+   * `my_share` is the value of their own lines, computed in Postgres.
+   */
+  i_raised_it?: boolean;
+  my_share?: number;
+}
+
+/** One row of get_my_bill_feed (migration 036). */
+interface BillFeedRow {
+  id: string;
+  org_id: string;
+  branch_id: string;
+  created_at: string;
+  status: InvoiceStatus;
+  total_amount: number;
+  subtotal_amount: number;
+  discount_amount: number;
+  tax_amount: number;
+  is_edited: boolean;
+  last_edited_at: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  i_raised_it: boolean;
+  my_share: number;
+  line_items: (Omit<InvoiceLineItem, 'users'> & { staff_name: string | null })[];
+  payments: InvoicePayment[];
+}
+
+/**
+ * get_my_bill_feed's flat row into the shape the rest of this page already renders.
+ *
+ * The RPC returns the staff name inline (`staff_name`) because a definer function can't lean on
+ * PostgREST's `users ( full_name )` embed, so it is rewrapped here rather than forking every
+ * consumer of InvoiceLineItem.
+ */
+function mapFeedRow(row: BillFeedRow): Invoice {
+  return {
+    id: row.id,
+    org_id: row.org_id,
+    branch_id: row.branch_id,
+    total_amount: Number(row.total_amount),
+    subtotal_amount: Number(row.subtotal_amount),
+    discount_amount: Number(row.discount_amount),
+    tax_amount: Number(row.tax_amount),
+    status: row.status,
+    is_edited: row.is_edited,
+    last_edited_at: row.last_edited_at,
+    created_at: row.created_at,
+    customers: row.customer_name
+      ? { full_name: row.customer_name, phone_number: row.customer_phone ?? '' }
+      : null,
+    invoice_line_items: (row.line_items ?? []).map(({ staff_name, ...line }) => ({
+      ...line,
+      users: staff_name ? { full_name: staff_name } : null,
+    })),
+    invoice_payments: row.payments ?? [],
+    i_raised_it: row.i_raised_it,
+    my_share: Number(row.my_share ?? 0),
+  };
 }
 
 const PAYMENT_ICONS = {
@@ -57,6 +120,21 @@ export default function FinancePage() {
   const { workspace } = useAuth();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
+
+  /**
+   * STAFF and APPRENTICE read this page through get_my_bill_feed (migration 036) instead of a
+   * nested `invoices` select.
+   *
+   * Not a cosmetic branch. The nested query takes its entire meaning from Invoices_Select,
+   * which scopes those two roles to bills they CREATED — so a stylist who did the haircut on a
+   * ticket a colleague rang up saw no trace of it. The RPC returns bills they raised OR
+   * performed a line on, with only their own lines on the ones they didn't raise.
+   *
+   * OWNER and MANAGER keep the original query untouched: their policies already give them the
+   * whole branch, and the nested embed carries the customer join and the payment split that
+   * the ledger's owner-facing columns need.
+   */
+  const isStaffView = workspace?.role === 'STAFF' || workspace?.role === 'APPRENTICE';
   
   // Filters
   const [dateFilter, setDateFilter] = useState<'today' | 'yesterday' | 'week' | 'month' | 'custom'>('week');
@@ -80,7 +158,7 @@ export default function FinancePage() {
   useEffect(() => {
     setDisplayedCount(7);
     fetchInvoices();
-  }, [workspace?.orgId, workspace?.branchId, dateFilter, statusFilter, customDateRange.from, customDateRange.to]);
+  }, [workspace?.orgId, workspace?.branchId, isStaffView, dateFilter, statusFilter, customDateRange.from, customDateRange.to]);
 
   async function fetchInvoices() {
     if (!workspace?.orgId) return;
@@ -110,6 +188,25 @@ export default function FinancePage() {
       endDate.setHours(23, 59, 59, 999);
     }
 
+    if (isStaffView) {
+      // Migration 036. The status filter goes to Postgres as a plain text arg rather than a
+      // PostgREST predicate, so "All" is a NULL and not an absent clause.
+      const { data, error } = await supabase.rpc('get_my_bill_feed', {
+        p_from: startDate.toISOString(),
+        p_to: endDate.toISOString(),
+        p_status: statusFilter === 'ALL' ? null : statusFilter,
+      });
+
+      if (error) {
+        console.error('Error fetching my bill feed:', error);
+        setInvoices([]);
+      } else {
+        setInvoices(((data ?? []) as BillFeedRow[]).map(mapFeedRow));
+      }
+      setLoading(false);
+      return;
+    }
+
     let query = supabase
       .from('invoices')
       .select(`
@@ -135,7 +232,21 @@ export default function FinancePage() {
     setLoading(false);
   }
 
-  // Calculate Snapshot Totals
+  /**
+   * Calculate Snapshot Totals.
+   *
+   * ── WHY THE STAFF TOTAL IS A DIFFERENT NUMBER, NOT THE SAME NUMBER OVER MORE ROWS ────────
+   *
+   * Migration 036 makes a bill a stylist merely CONTRIBUTED to visible to them. Summing
+   * `total_amount` over those rows — which is what this did — would credit them with the whole
+   * ticket: one ₹200 haircut on a ₹5,000 bill would read as ₹5,000 "Total Collected". That is a
+   * wrong money figure with no error attached, which is worse than the omission it replaced.
+   *
+   * So in the staff view the headline is `my_share` (the value of their own lines, summed in
+   * Postgres) and the payment split covers ONLY bills they rang up themselves — because those
+   * are the ones whose cash they are actually accountable for, and the RPC returns no payment
+   * rows for the others on purpose.
+   */
   const snapshot = useMemo(() => {
     let total = 0;
     let cash = 0;
@@ -144,7 +255,7 @@ export default function FinancePage() {
 
     invoices.forEach(inv => {
       if (inv.status === 'CANCELLED' || inv.status === 'REFUNDED') return;
-      total += Number(inv.total_amount);
+      total += isStaffView ? Number(inv.my_share ?? 0) : Number(inv.total_amount);
       inv.invoice_payments.forEach(pay => {
         const amt = Number(pay.amount);
         if (pay.payment_method === 'CASH') cash += amt;
@@ -160,7 +271,7 @@ export default function FinancePage() {
     ].sort((a, b) => b.value - a.value);
 
     return { total, methods };
-  }, [invoices]);
+  }, [invoices, isStaffView]);
 
   const openModal = useCallback(async (invoice: Invoice, mode: 'EDIT' | 'VOID' | 'REFUND') => {
     try {
@@ -194,12 +305,16 @@ export default function FinancePage() {
         ) : (
           <>
             <div className="glass-panel snapshot-card total">
-              <span className="snapshot-label">Total Collected</span>
+              {/* Two different claims, so two different words. "Total Collected" is the drawer;
+                  "My services" is what this person did, on anyone's ticket. */}
+              <span className="snapshot-label">{isStaffView ? 'My services' : 'Total Collected'}</span>
               <span className="snapshot-value">₹{snapshot.total.toLocaleString('en-IN')}</span>
             </div>
             {snapshot.methods.map(m => (
               <div key={m.id} className="glass-panel snapshot-card">
-                <span className="snapshot-label" style={{ color: m.color }}>{m.label}</span>
+                <span className="snapshot-label" style={{ color: m.color }}>
+                  {m.label}{isStaffView ? ' · billed by me' : ''}
+                </span>
                 <span className="snapshot-value">₹{m.value.toLocaleString('en-IN')}</span>
               </div>
             ))}
@@ -279,7 +394,7 @@ export default function FinancePage() {
               <span className="col-idx">#</span>
               <span className="col-customer">TRANSACTION</span>
               <span className="col-payment">METHOD</span>
-              <span className="col-amount">TOTAL</span>
+              <span className="col-amount">{isStaffView ? 'MY PART' : 'TOTAL'}</span>
             </div>
             <div className="ledger-sheet-rows">
               {[1, 2, 3, 4, 5].map((n) => (
@@ -317,7 +432,7 @@ export default function FinancePage() {
               <span className="col-idx">#</span>
               <span className="col-customer">TRANSACTION</span>
               <span className="col-payment">METHOD</span>
-              <span className="col-amount">TOTAL</span>
+              <span className="col-amount">{isStaffView ? 'MY PART' : 'TOTAL'}</span>
             </div>
             
             <div className="ledger-sheet-rows">
@@ -326,6 +441,8 @@ export default function FinancePage() {
                 const customerName = invoice.customers?.full_name || 'Walk-in Customer';
                 const isCancelled = invoice.status === 'CANCELLED';
                 const isRefunded = invoice.status === 'REFUNDED';
+                // A ticket this person worked on but did not ring up (migration 036).
+                const sharedBill = isStaffView && invoice.i_raised_it === false;
 
                 // Dynamic dot color based on state
                 let dotColor = '#10b981'; // completed
@@ -355,18 +472,33 @@ export default function FinancePage() {
                       </span>
                     </div>
 
-                    {/* Payment methods */}
+                    {/* Payment methods. A shared bill has none to show — get_my_bill_feed
+                        withholds payment rows for a bill you didn't ring up — so the cell says
+                        why it's empty instead of just being empty. */}
                     <div className="ledger-cell-payment">
-                      {invoice.invoice_payments.map(pay => (
-                        <span key={pay.id} className={`payment-tag-futuristic ${pay.payment_method.toLowerCase()}`}>
-                          {PAYMENT_ICONS[pay.payment_method]} {pay.payment_method}
+                      {sharedBill ? (
+                        <span className="payment-tag-futuristic shared-bill">
+                          <Users2 size={12} /> SHARED
                         </span>
-                      ))}
+                      ) : (
+                        invoice.invoice_payments.map(pay => (
+                          <span key={pay.id} className={`payment-tag-futuristic ${pay.payment_method.toLowerCase()}`}>
+                            {PAYMENT_ICONS[pay.payment_method]} {pay.payment_method}
+                          </span>
+                        ))
+                      )}
                     </div>
 
-                    {/* Total Amount */}
+                    {/* Amount. In the staff view this is THEIR part, with the ticket total
+                        underneath when the two differ — so the column can never be read as a
+                        claim about money they didn't earn. */}
                     <div className="ledger-cell-amount">
-                      <span className="amount-val">₹{Number(invoice.total_amount).toLocaleString('en-IN')}</span>
+                      <span className="amount-val">
+                        ₹{(isStaffView ? Number(invoice.my_share ?? 0) : Number(invoice.total_amount)).toLocaleString('en-IN')}
+                      </span>
+                      {isStaffView && Number(invoice.my_share ?? 0) !== Number(invoice.total_amount) && (
+                        <span className="amount-of-total">of ₹{Number(invoice.total_amount).toLocaleString('en-IN')}</span>
+                      )}
                       {isCancelled && <span className="status-label void">Voided</span>}
                       {isRefunded && <span className="status-label refund">Refunded</span>}
                     </div>
@@ -445,7 +577,18 @@ export default function FinancePage() {
             </div>
 
             <div className="sheet-section">
-              <h4 className="sheet-section-title" style={{ fontSize: '0.8125rem', fontWeight: 700, letterSpacing: '0.05em' }}>Services Rendered</h4>
+              {/* On a shared ticket the list below is one person's lines, not the bill's — so it
+                  must not be titled as though it were the bill's, or the Payment Summary further
+                  down (which IS the whole ticket) reads as arithmetic that doesn't add up. */}
+              <h4 className="sheet-section-title" style={{ fontSize: '0.8125rem', fontWeight: 700, letterSpacing: '0.05em' }}>
+                {isStaffView && selectedInvoice.i_raised_it === false ? 'Your Part Of This Bill' : 'Services Rendered'}
+              </h4>
+              {isStaffView && selectedInvoice.i_raised_it === false && (
+                <p className="sheet-action-hint" style={{ marginTop: 0, marginBottom: '0.75rem' }}>
+                  A colleague rang this up. You can see your own services; the summary below is the
+                  whole ticket.
+                </p>
+              )}
               {selectedInvoice.invoice_line_items.map(item => (
                 <div key={item.id} className="sheet-line-item" style={{ background: 'var(--bg-secondary)', borderRadius: '0.75rem', padding: '0.875rem', marginBottom: '0.5rem', border: '1px solid var(--border-color)' }}>
                   <div>
@@ -511,6 +654,30 @@ export default function FinancePage() {
               const isOwner = role === 'OWNER';
               const isManager = role === 'MANAGER';
               const isStaff = role === 'STAFF' || role === 'APPRENTICE';
+
+              /*
+               * A stylist may raise an edit/void/refund REQUEST only on a bill they rang up.
+               *
+               * This gate arrived with migration 036 and is the reason that migration is safe.
+               * Before it, these three buttons rendered on every COMPLETED invoice the viewer
+               * could see — and "could see" was "created". Now that a shared ticket is visible,
+               * the same code would have let a stylist open a correction request against a
+               * colleague's bill they can only see one line of. Asking a manager to void a bill
+               * on the strength of a partial view is not a correction, it's a guess.
+               *
+               * Not a security boundary: Invoices_Update is OWNER/MANAGER only and
+               * invoice_edit_requests has its own policies. This is about not offering it.
+               */
+              if (isStaff && selectedInvoice.i_raised_it === false) {
+                return (
+                  <div className="sheet-actions">
+                    <p className="sheet-action-hint">
+                      A colleague rang this bill up. You can see the part you did — ask them or a
+                      manager to change anything on it.
+                    </p>
+                  </div>
+                );
+              }
 
               return (
                 <div className="sheet-actions">

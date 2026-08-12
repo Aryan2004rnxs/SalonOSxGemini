@@ -56,7 +56,9 @@ const CATEGORY_LABEL: Record<ServiceCategory, string> = {
 };
 
 interface Props {
-  onBack: () => void;
+  /** Omitted when this screen IS the destination — the Counter shell's "Services" tab enters it
+   *  directly, and a back arrow there would point at a hub the user never came from. */
+  onBack?: () => void;
   /** Lets the hub keep its "12 services" row value fresh without refetching. */
   onCountChange?: (activeCount: number) => void;
 }

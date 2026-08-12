@@ -232,9 +232,18 @@ export class LiveVoiceSession {
     // A hard ceiling that does not depend on the user, the model, or a callback firing. Live
     // audio bills per second and this is a ₹199/month plan — a phone left face-up on the
     // counter must not be able to hold a session open.
+    //
+    // The fallback is 45 to match live.py's MAX_SESSION_SECONDS. It used to be 180, which is the
+    // value that cap was LOWERED FROM: Live re-bills the whole session context on every turn, so
+    // 180s is ~₹2.50 a session against ~₹1.20 at 45s — not 4× the seconds, worse. A response that
+    // arrives without the field (an older revision, a proxy that strips it, a 0) would have
+    // silently quadrupled the ceiling on the one path whose whole job is to bound it.
+    const ceilingSeconds = creds.max_session_seconds || 45;
     this.hardStopTimer = window.setTimeout(
-      () => this.stop('Voice sessions end after a few minutes. Tap the mic to carry on.'),
-      (creds.max_session_seconds || 180) * 1000
+      // Says "seconds" because it is seconds. "A few minutes" was written when the cap was 180
+      // and now reads as a bug to anyone whose mic cuts out at 45.
+      () => this.stop(`Voice stops after ${ceilingSeconds} seconds. Tap the mic to carry on.`),
+      ceilingSeconds * 1000
     );
   }
 

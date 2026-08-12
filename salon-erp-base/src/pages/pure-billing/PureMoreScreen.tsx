@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   Scissors, Users, Ticket, Store, Moon, Sun, LogOut, ChevronRight,
-  LifeBuoy, MapPin, Wallet, ArrowUpCircle,
+  LifeBuoy, MapPin, Wallet, ArrowUpCircle, CalendarCheck,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -13,12 +13,13 @@ import ProfileScreen from '../settings/ProfileScreen';
 import SalonScreen from '../settings/SalonScreen';
 import InvitesScreen from '../settings/InvitesScreen';
 import JoinSalonScreen from '../settings/JoinSalonScreen';
+import PayrollScreen from '../settings/PayrollScreen';
 import { SUPPORT_URL } from '../settings/support';
 import SalaryRulesScreen from './SalaryRulesScreen';
 import UpgradeScreen from './UpgradeScreen';
 import '../settings.css';
 
-type Screen = 'hub' | 'profile' | 'services' | 'salary' | 'invites' | 'join' | 'salon' | 'upgrade';
+type Screen = 'hub' | 'profile' | 'services' | 'salary' | 'payroll' | 'invites' | 'join' | 'salon' | 'upgrade';
 
 interface Props {
   /** Lets the shell deep-link straight to a screen — the Staff tab sends a stylist to 'salary'. */
@@ -40,7 +41,10 @@ interface Props {
  * Notably absent from the full settings hub, and why:
  *   • "How billing works" — workflow_mode has no effect under this plan (plan_code overrides
  *     it), so offering the choice would be a control that does nothing.
- *   • "Branches" — a second shop is a plan decision, and plan_code is not client-writable.
+ *   • "Branches" — CREATING a second shop is a plan decision, and plan_code is not
+ *     client-writable. MOVING to a branch you already belong to is not the same decision, and
+ *     conflating the two is why this plan shipped with no way to change branch at all; that
+ *     half now lives in the workspace bar (WorkspaceSwitcher), not here.
  *   • Online booking page, WhatsApp — not in the plan.
  */
 export default function PureMoreScreen({ initialScreen = 'hub' }: Props) {
@@ -66,11 +70,20 @@ export default function PureMoreScreen({ initialScreen = 'hub' }: Props) {
     case 'profile':
       return <ProfileScreen onBack={back} />;
     case 'services':
-      return <ServicesScreen onBack={back} onCountChange={handleServiceCount} />;
+      // Same rule as 'salary' below: entered straight from its own bottom-nav tab, there is no
+      // hub behind it to go back to.
+      return (
+        <ServicesScreen
+          onBack={initialScreen === 'services' ? undefined : back}
+          onCountChange={handleServiceCount}
+        />
+      );
     case 'salary':
       // A staff member arriving from the "My pay" tab has nowhere to go back to, so the back
       // affordance is suppressed rather than pointing at a hub they didn't come from.
       return <SalaryRulesScreen onBack={initialScreen === 'salary' ? undefined : back} />;
+    case 'payroll':
+      return <PayrollScreen onBack={back} />;
     case 'invites':
       return <InvitesScreen onBack={back} />;
     case 'join':
@@ -130,6 +143,24 @@ export default function PureMoreScreen({ initialScreen = 'hub' }: Props) {
           }
           onClick={() => setScreen('salary')}
         />
+        {/* Payroll was written once (migration 033 + settings/PayrollScreen.tsx) and then wired
+            only into SettingsPage — the FULL shell — so a Counter salon had no way to reach it.
+            That was an oversight, not a plan boundary: migration 027's RESTRICTIVE gate covers
+            customers, appointments, campaigns and WhatsApp, and payroll_runs is deliberately not
+            among them, so every RPC this screen calls already answers a Counter owner. Paying
+            wages is not a feature of a plan.
+
+            OWNER only, matching SettingsPage and migration 033: create_payroll_draft,
+            finalise_payroll_run and mark_payroll_paid each RAISE for any other role, so a
+            manager would get a screen of buttons that all fail. */}
+        {caps.canRunPayroll && (
+          <Row
+            icon={<CalendarCheck size={19} />}
+            label="Payroll"
+            hint="Pay for any date range and see who is still owed"
+            onClick={() => setScreen('payroll')}
+          />
+        )}
         {caps.canManageStaff && (
           <Row
             icon={<Ticket size={19} />}

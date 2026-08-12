@@ -84,6 +84,39 @@ preflight_model "${ANALYST_MODEL}" "analyst"
 preflight_model "${IMAGE_MODEL}"   "image"
 echo
 
+# ── Live voice: opt-in, and it takes TWO things ──────────────────────────────────────────────
+#
+# app/live.py refuses unless AI_LIVE_ENABLED is truthy AND GEMINI_API_KEY is present. Neither
+# was ever wired into this script or cloudbuild.yaml, so the whole feature — backend, frontend,
+# tool surface, cost caps, tests — has been unreachable in production since it was written.
+#
+# GEMINI_API_KEY cannot be replaced by the Vertex credentials this service otherwise uses:
+# ephemeral tokens are a Gemini Developer API feature and auth_tokens.create() raises under
+# vertexai=True. Hence a separate secret, and hence voice billing lands on the Developer API.
+#
+# Turn it on for one deploy with:   AI_LIVE_ENABLED=true ./deploy.sh
+# Leave it unset and nothing changes: no secret is mounted and no flag is set.
+LIVE_ENABLED="${AI_LIVE_ENABLED:-}"
+EXTRA_SECRETS=""
+EXTRA_ENV=""
+
+if [[ "${LIVE_ENABLED,,}" =~ ^(1|true|yes)$ ]]; then
+  if ! gcloud secrets describe GEMINI_API_KEY --project "${PROJECT}" >/dev/null 2>&1; then
+    echo "REFUSING: AI_LIVE_ENABLED is set but the GEMINI_API_KEY secret does not exist." >&2
+    echo "  Create it first (a Developer API key from https://aistudio.google.com/apikey):" >&2
+    echo "    printf %s 'AIza...' | gcloud secrets create GEMINI_API_KEY --data-file=- --project ${PROJECT}" >&2
+    echo "  Deploying with the flag on and the key missing would ship a mic button that 503s." >&2
+    exit 1
+  fi
+  EXTRA_SECRETS=",GEMINI_API_KEY=GEMINI_API_KEY:latest"
+  EXTRA_ENV=",AI_LIVE_ENABLED=true"
+  echo "Live voice: ENABLED (session ceiling ${AI_LIVE_MAX_SESSION_SECONDS:-45}s, owner/manager only)."
+  echo "  Remember the other half: the PWA needs VITE_AI_LIVE_ENABLED=true at BUILD time,"
+  echo "  or the mic button will not render at all."
+else
+  echo "Live voice: off (set AI_LIVE_ENABLED=true to enable)."
+fi
+
 echo "Deploying ${SERVICE} to Cloud Run (${PROJECT}/${REGION})…"
 
 gcloud run deploy "${SERVICE}" \
@@ -97,8 +130,8 @@ gcloud run deploy "${SERVICE}" \
   --timeout 120 \
   --concurrency 20 \
   --min-instances 0 \
-  --set-secrets "SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_ANON_KEY=SUPABASE_ANON_KEY:latest,DATABASE_URL=DATABASE_URL:latest" \
-  --set-env-vars "GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${PROJECT},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION},GEMINI_MODEL=${GEMINI_MODEL},ANALYST_MODEL=${ANALYST_MODEL},GEMINI_IMAGE_MODEL=${IMAGE_MODEL}"
+  --set-secrets "SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_ANON_KEY=SUPABASE_ANON_KEY:latest,DATABASE_URL=DATABASE_URL:latest${EXTRA_SECRETS}" \
+  --set-env-vars "GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${PROJECT},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION},GEMINI_MODEL=${GEMINI_MODEL},ANALYST_MODEL=${ANALYST_MODEL},GEMINI_IMAGE_MODEL=${IMAGE_MODEL}${EXTRA_ENV}"
 
 echo
 echo "Done. Service URL:"

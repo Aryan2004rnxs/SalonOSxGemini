@@ -294,6 +294,15 @@
 .payment-tag-futuristic.card { color: #2563eb; background: rgba(37, 99, 235, 0.08); border: 1px solid rgba(37, 99, 235, 0.15); }
 .payment-tag-futuristic.wallet { color: #9333ea; background: rgba(147, 51, 234, 0.08); border: 1px solid rgba(147, 51, 234, 0.15); }
 
+/* A ticket the viewer worked on but did not ring up (migration 036). Deliberately neutral
+   rather than one of the payment colours — it is not a payment method, it is the absence of
+   one, because the payment rows belong to whoever held the drawer. */
+.payment-tag-futuristic.shared-bill {
+  color: var(--text-tertiary);
+  background: var(--bg-secondary);
+  border: 1px dashed var(--border-color);
+}
+
 .payment-tag-futuristic svg {
   width: 10px;
   height: 10px;
@@ -315,6 +324,16 @@
   color: var(--text-primary);
   font-family: 'Outfit', sans-serif;
   letter-spacing: -0.01em;
+}
+
+/* "of ₹5,000" under a stylist's own share. Small and quiet on purpose: the emphasised figure
+   has to be the one that is theirs, with the ticket total available but subordinate. */
+.amount-of-total {
+  font-size: 0.625rem;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .status-label {

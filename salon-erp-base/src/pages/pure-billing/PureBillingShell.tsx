@@ -1,14 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Hexagon, Building2, Plus, IndianRupee, Sparkles, Users, MoreHorizontal } from 'lucide-react';
+import { Hexagon, Building2, ChevronsUpDown, Plus, IndianRupee, Sparkles, Users, Scissors, Settings } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { capabilitiesFor } from '../../lib/capabilities';
 import FinancePage from '../FinancePage';
 import StaffPage from '../StaffPage';
 import PureMoreScreen from './PureMoreScreen';
+import WorkspaceSwitcher from './WorkspaceSwitcher';
 import './pure-billing.css';
 
-type CounterTab = 'today' | 'staff' | 'more';
+type CounterTab = 'today' | 'staff' | 'services' | 'settings';
 
 /**
  * The whole app, for a branch on the Counter plan.
@@ -39,10 +41,50 @@ type CounterTab = 'today' | 'staff' | 'more';
  */
 export default function PureBillingShell() {
   const navigate = useNavigate();
-  const { workspace } = useAuth();
+  const { workspace, user } = useAuth();
   const [tab, setTab] = useState<CounterTab>('today');
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [hasSomewhereToSwitch, setHasSomewhereToSwitch] = useState(false);
 
   const caps = capabilitiesFor(workspace?.planCode, workspace?.role);
+
+  /*
+   * Is there anywhere to switch TO?
+   *
+   * The workspace bar only becomes a control when the answer is yes — BranchesScreen holds the
+   * same line twice ("a single-salon owner never sees a switcher for something they can't
+   * switch"), and a button whose only outcome is "nothing here" is worse than no button.
+   *
+   * Two HEAD counts, no rows fetched. An owner may stand at any active branch of their org;
+   * everyone else only at their assignments, which is the same rule WorkspaceSwitcher applies
+   * when it lists them.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    const orgId = workspace?.orgId;
+    const userId = user?.id;
+    if (!orgId || !userId) return;
+
+    async function count() {
+      const branchCount = workspace?.role === 'OWNER'
+        ? supabase.from('branches').select('id', { count: 'exact', head: true })
+            .eq('org_id', orgId!).eq('is_active', true)
+        : supabase.from('staff_branch_assignments').select('branch_id', { count: 'exact', head: true })
+            .eq('user_id', userId!);
+
+      const [branches, orgs] = await Promise.all([
+        branchCount,
+        supabase.from('memberships').select('org_id', { count: 'exact', head: true })
+          .eq('user_id', userId!).eq('is_active', true),
+      ]);
+
+      if (cancelled) return;
+      setHasSomewhereToSwitch((branches.count ?? 0) > 1 || (orgs.count ?? 0) > 1);
+    }
+
+    count();
+    return () => { cancelled = true; };
+  }, [workspace?.orgId, workspace?.role, user?.id]);
 
   return (
     <div className="app-container">
@@ -56,7 +98,26 @@ export default function PureBillingShell() {
         </div>
       </header>
 
-      {workspace && (
+      {/* The bar was a static div, which is why there was no way to change branch on this plan
+          at all. It becomes a button only when there is somewhere to go — see the count effect
+          above. The label is unchanged either way, because it is also how someone confirms which
+          shop's till they are about to bill into. */}
+      {workspace && (hasSomewhereToSwitch ? (
+        <button
+          type="button"
+          className="workspace-bar workspace-bar-button"
+          onClick={() => setSwitcherOpen(true)}
+          aria-label="Switch branch or salon"
+        >
+          <Building2 size={12} />
+          <span className="workspace-bar-name">
+            {workspace.orgName}
+            {workspace.branchName ? ` [${workspace.branchName}]` : ''}
+          </span>
+          <ChevronsUpDown size={12} className="workspace-bar-switch-icon" />
+          <span className="workspace-bar-role">{workspace.role}</span>
+        </button>
+      ) : (
         <div className="workspace-bar">
           <Building2 size={12} />
           <span className="workspace-bar-name">
@@ -65,7 +126,9 @@ export default function PureBillingShell() {
           </span>
           <span className="workspace-bar-role">{workspace.role}</span>
         </div>
-      )}
+      ))}
+
+      {switcherOpen && <WorkspaceSwitcher onClose={() => setSwitcherOpen(false)} />}
 
       <main className="main-content animate-slide-up">
         {/* Finance IS the home screen here. There is no separate dashboard to build: on a
@@ -77,7 +140,11 @@ export default function PureBillingShell() {
             Sending them to the roster and disabling everything on it would answer a question
             nobody asked; "what am I owed" is the question they actually have. */}
         {tab === 'staff' && !caps.canManageStaff && <PureMoreScreen initialScreen="salary" />}
-        {tab === 'more' && <PureMoreScreen />}
+        {/* Its own tab rather than a deep link into 'settings', so the highlighted tab and the
+            screen on show never disagree. PureMoreScreen suppresses the back arrow when it is
+            entered directly, the same way the "My pay" tab does. */}
+        {tab === 'services' && <PureMoreScreen initialScreen="services" />}
+        {tab === 'settings' && <PureMoreScreen />}
       </main>
 
       <nav className="bottom-nav">
@@ -110,25 +177,48 @@ export default function PureBillingShell() {
           </div>
         </div>
 
-        <div className="bottom-nav-group">
-          {/* Full-screen, like every other chat surface in the app — hence a route rather than a
-              tab. Owner/manager only: see capabilities.canUseAI for why that changed.
+        {/*
+          ── WHY THIS SIDE HAS TWO SLOTS AND NOT ONE ────────────────────────────────────────
 
-              Omitted rather than disabled for a stylist. A greyed-out tab invites a tap and
-              then explains itself; the thing they actually want is "My pay", which is already
-              its own tab to the left. */}
-          {caps.canUseAI && (
+          It used to render "Ask AI" then "More", and Ask AI is owner/manager only. So for a
+          stylist the whole right half of the bar collapsed to a single item: two tabs left of
+          the + and one to the right of it, with `.bottom-nav-group { flex: 1 }` stretching that
+          one item across the entire half so it sat visually adrift of everything else.
+
+          The fix is a real second destination, not a spacer and not a disabled tab. Services &
+          prices is the right one: `canEditServices` is true for every role (catalog_items RLS
+          has no role predicate, and a stylist correcting a price mid-bill is normal), and on a
+          plan whose only configuration IS what you charge for, it is the most-used row in the
+          hub. An owner keeps Ask AI in that slot and reaches Services through Settings.
+
+          "More" is also gone. It named the mechanism ("there is additional content") instead of
+          the destination, which is what made it uninformative — and the full shell already calls
+          this exact screen "Settings" for a stylist (Dashboard.tsx:693), so the two shells now
+          agree.
+        */}
+        <div className="bottom-nav-group">
+          {caps.canUseAI ? (
+            /* Full-screen, like every other chat surface in the app — hence a route rather than
+               a tab. See capabilities.canUseAI for why it is owner/manager only. */
             <div className="nav-item" onClick={() => navigate('/ai')}>
               <Sparkles size={22} />
               <span>Ask AI</span>
             </div>
+          ) : (
+            <div
+              className={`nav-item ${tab === 'services' ? 'active' : ''}`}
+              onClick={() => setTab('services')}
+            >
+              <Scissors size={22} />
+              <span>Services</span>
+            </div>
           )}
           <div
-            className={`nav-item ${tab === 'more' ? 'active' : ''}`}
-            onClick={() => setTab('more')}
+            className={`nav-item ${tab === 'settings' ? 'active' : ''}`}
+            onClick={() => setTab('settings')}
           >
-            <MoreHorizontal size={22} />
-            <span>More</span>
+            <Settings size={22} />
+            <span>Settings</span>
           </div>
         </div>
       </nav>

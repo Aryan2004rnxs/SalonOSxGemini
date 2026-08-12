@@ -1262,3 +1262,162 @@
   margin-top: 0.15rem;
   color: var(--text-tertiary);
 }
+
+/* ============================================================================
+   BRANCH / SALON SWITCHER
+   ============================================================================
+   The workspace bar was a static div on this plan, which is the whole of why
+   there was no way to change branch here. It becomes a <button> only when there
+   is somewhere to go, so both forms have to look identical — hence
+   .workspace-bar-button resets the button chrome and inherits everything else
+   from dashboard.css's .workspace-bar.
+
+   The sheet reuses .bottom-sheet-overlay / .bottom-sheet-content / .sheet-handle
+   from finance.css. That file is loaded whenever this shell is, because
+   PureBillingShell imports FinancePage at module scope regardless of which tab
+   is on show.
+   ============================================================================ */
+
+.workspace-bar-button {
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  border: none;
+  border-bottom: 1px solid var(--border-color);
+  transition: background 0.15s;
+}
+
+.workspace-bar-button:active {
+  background: var(--bg-tertiary, var(--bg-secondary));
+}
+
+.workspace-bar-switch-icon {
+  flex: 0 0 auto;
+  opacity: 0.6;
+}
+
+.ws-switcher {
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+}
+
+.ws-switcher-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.ws-switcher-title {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.ws-switcher-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  border-radius: var(--radius-full);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ws-switcher-group {
+  margin-bottom: 1.25rem;
+}
+
+.ws-switcher-label {
+  display: block;
+  margin-bottom: 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+}
+
+.ws-switcher-note {
+  margin: 0 0 0.625rem;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+
+.ws-switcher-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  width: 100%;
+  margin-bottom: 0.5rem;
+  padding: 0.875rem 1rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ws-switcher-row:disabled {
+  cursor: default;
+}
+
+/* The branch you are already standing at. Not hidden — seeing it on the list is
+   how you confirm you are where you thought you were. */
+.ws-switcher-row.current {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+.ws-switcher-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-switcher-tick {
+  flex: 0 0 auto;
+  color: var(--accent-primary);
+}
+
+.ws-switcher-loading,
+.ws-switcher-empty {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1.5rem 0.25rem;
+  color: var(--text-tertiary);
+  font-size: 0.875rem;
+}
+
+.ws-switcher-empty {
+  flex-direction: column;
+  text-align: center;
+  gap: 0.75rem;
+}
+
+.ws-switcher-empty p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.ws-spin {
+  animation: ws-spin 0.9s linear infinite;
+}
+
+@keyframes ws-spin {
+  to { transform: rotate(360deg); }
+}

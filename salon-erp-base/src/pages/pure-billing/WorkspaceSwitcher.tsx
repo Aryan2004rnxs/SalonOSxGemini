@@ -1,0 +1,213 @@
+import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Building2, Check, MapPin, Store, X, Loader2 } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
+
+interface BranchOption {
+  id: string;
+  name: string;
+}
+
+interface OrgOption {
+  org_id: string;
+  org_name: string;
+  role: string;
+}
+
+/** PostgREST widens a many-to-one embed to object-or-array; narrowed explicitly. */
+interface MembershipRow {
+  org_id: string;
+  role: string;
+  organizations: { name: string } | null;
+}
+
+/**
+ * Branch and salon switching, for the Counter shell.
+ *
+ * ── WHY THE COUNTER SHELL HAD NEITHER ─────────────────────────────────────────────────────
+ *
+ * Switching has always existed — AuthContext.selectWorkspace(orgId, branchId) — but the only
+ * door to it is BranchesScreen, which lives under Settings in the FULL shell. PureMoreScreen
+ * deliberately omits a "Branches" row ("a second shop is a plan decision"), and that reasoning
+ * conflated two things: CREATING a branch, which really is a plan decision, and MOVING to one
+ * you already belong to, which is not. So a stylist assigned to two branches, or an owner with
+ * a Counter shop and a Full shop, could sign in and then had no way to reach the other one
+ * without signing out. That is the bug.
+ *
+ * This is therefore a switcher and not a manager: no create, no rename, no deactivate. Those
+ * stay in BranchesScreen where the plan conversation belongs.
+ *
+ * ── WHY IT CAN CHANGE THE WHOLE SHELL ─────────────────────────────────────────────────────
+ *
+ * plan_code is per-BRANCH (migration 027), so one org can hold a Counter branch and a Full
+ * branch. selectWorkspace re-reads it, which means switching can swap the shell out from under
+ * this component. That is correct and is why the sheet closes itself before awaiting: unmounting
+ * mid-await would otherwise set state on a dead component.
+ */
+export default function WorkspaceSwitcher({ onClose }: { onClose: () => void }) {
+  const { workspace, user, selectWorkspace } = useAuth();
+  const [branches, setBranches] = useState<BranchOption[]>([]);
+  const [orgs, setOrgs] = useState<OrgOption[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const orgId = workspace?.orgId;
+  const role = workspace?.role;
+  const userId = user?.id;
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      if (!orgId || !userId) { setLoading(false); return; }
+
+      // Same shape as BranchesScreen: an owner may stand at any active branch of their org;
+      // everyone else only at the ones they are assigned to (migration 023 opened that read).
+      const branchQuery = async (): Promise<BranchOption[]> => {
+        if (role === 'OWNER') {
+          const { data } = await supabase
+            .from('branches')
+            .select('id, name')
+            .eq('org_id', orgId)
+            .eq('is_active', true)
+            .order('created_at');
+          return data ?? [];
+        }
+        const { data: assignments } = await supabase
+          .from('staff_branch_assignments')
+          .select('branch_id')
+          .eq('user_id', userId);
+        const ids = (assignments ?? []).map((a) => a.branch_id);
+        if (ids.length === 0) return [];
+        const { data } = await supabase
+          .from('branches')
+          .select('id, name')
+          .eq('org_id', orgId)
+          .eq('is_active', true)
+          .in('id', ids)
+          .order('created_at');
+        return data ?? [];
+      };
+
+      const orgQuery = async (): Promise<OrgOption[]> => {
+        const { data } = await supabase
+          .from('memberships')
+          .select('org_id, role, organizations(name)')
+          .eq('user_id', userId)
+          .eq('is_active', true);
+        return ((data ?? []) as unknown as MembershipRow[]).map((m) => ({
+          org_id: m.org_id,
+          org_name: m.organizations?.name ?? 'Unknown salon',
+          role: m.role,
+        }));
+      };
+
+      const [b, o] = await Promise.all([branchQuery(), orgQuery()]);
+      if (cancelled) return;
+      setBranches(b);
+      setOrgs(o);
+      setLoading(false);
+    }
+
+    load();
+    return () => { cancelled = true; };
+  }, [orgId, role, userId]);
+
+  const switchTo = useCallback(
+    async (nextOrgId: string, nextBranchId?: string) => {
+      if (busy) return;
+      setBusy(nextBranchId ?? nextOrgId);
+      // Close first: switching a branch can flip plan_code, which swaps this whole shell out.
+      onClose();
+      await selectWorkspace(nextOrgId, nextBranchId);
+    },
+    [busy, onClose, selectWorkspace]
+  );
+
+  const otherOrgs = orgs.filter((o) => o.org_id !== orgId);
+
+  return createPortal(
+    <div className="bottom-sheet-overlay" style={{ zIndex: 9999 }} onClick={onClose}>
+      <div
+        className="bottom-sheet-content ws-switcher"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="Switch branch or salon"
+      >
+        <div className="sheet-handle" />
+
+        <div className="ws-switcher-head">
+          <h3 className="ws-switcher-title">Switch</h3>
+          <button type="button" className="ws-switcher-close" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="ws-switcher-loading">
+            <Loader2 size={18} className="ws-spin" /> Loading…
+          </div>
+        ) : (
+          <>
+            {branches.length > 1 && (
+              <div className="ws-switcher-group">
+                <span className="ws-switcher-label">Branch of {workspace?.orgName}</span>
+                {branches.map((b) => {
+                  const current = b.id === workspace?.branchId;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className={`ws-switcher-row ${current ? 'current' : ''}`}
+                      onClick={() => !current && switchTo(orgId!, b.id)}
+                      disabled={current || busy !== null}
+                    >
+                      <MapPin size={17} />
+                      <span className="ws-switcher-name">{b.name || 'Main branch'}</span>
+                      {current ? <Check size={16} className="ws-switcher-tick" /> : null}
+                      {busy === b.id ? <Loader2 size={15} className="ws-spin" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {otherOrgs.length > 0 && (
+              <div className="ws-switcher-group">
+                <span className="ws-switcher-label">Another salon</span>
+                {/* Leaving the business, not moving within it — hence its own section and its
+                    own notice, rather than one flat list of interchangeable rows. */}
+                <p className="ws-switcher-note">
+                  This closes {workspace?.orgName} and opens the other salon's books.
+                </p>
+                {otherOrgs.map((o) => (
+                  <button
+                    key={o.org_id}
+                    type="button"
+                    className="ws-switcher-row"
+                    onClick={() => switchTo(o.org_id)}
+                    disabled={busy !== null}
+                  >
+                    <Store size={17} />
+                    <span className="ws-switcher-name">{o.org_name}</span>
+                    <span className="set-pill set-pill-role">{o.role}</span>
+                    {busy === o.org_id ? <Loader2 size={15} className="ws-spin" /> : null}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {branches.length <= 1 && otherOrgs.length === 0 && (
+              <div className="ws-switcher-empty">
+                <Building2 size={28} />
+                <p>You work at one branch of one salon, so there is nothing to switch to.</p>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>,
+    document.body
+  );
+}

@@ -25,6 +25,10 @@ substitutions:
   # that test. See deploy.sh for the full arithmetic.
   _GEMINI_MODEL: gemini-3.5-flash-lite
   _ANALYST_MODEL: gemini-3.5-flash-lite
+  # Live voice (app/live.py), OFF by default. Set _AI_LIVE_ENABLED=true on the trigger — and
+  # put a Gemini DEVELOPER API key in Secret Manager as GEMINI_API_KEY first, because the deploy
+  # step below refuses rather than shipping a mic button that 503s. See the step's comment.
+  _AI_LIVE_ENABLED: "false"
 
 steps:
   - name: gcr.io/cloud-builders/docker
@@ -45,24 +49,71 @@ steps:
     id: push
     args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}']
 
+  # bash, not gcloud, because one flag list is conditional: the GEMINI_API_KEY secret must only
+  # be mounted when live voice is actually wanted. Mounting a secret that does not exist fails
+  # the deploy, so an unconditional `--set-secrets=...,GEMINI_API_KEY=...` would break every
+  # push to main in any project that hasn't created that key — including this one today.
+  #
+  # $$VAR is a shell variable (Cloud Build eats a single $); ${_FOO} and $PROJECT_ID are
+  # substitutions resolved before bash ever sees them.
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk
     id: deploy
-    entrypoint: gcloud
+    entrypoint: bash
     args:
-      - run
-      - deploy
-      - ${_SERVICE}
-      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA
-      - --region=${_REGION}
-      - --service-account=${_RUNTIME_SA}
-      - --allow-unauthenticated
-      - --memory=1Gi
-      - --timeout=120
-      - --concurrency=20
-      # Scale to zero when idle — no requests, no bill.
-      - --min-instances=0
-      - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_ANON_KEY=SUPABASE_ANON_KEY:latest,DATABASE_URL=DATABASE_URL:latest
-      - --set-env-vars=GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=${_VERTEX_LOCATION},GEMINI_MODEL=${_GEMINI_MODEL},ANALYST_MODEL=${_ANALYST_MODEL},GEMINI_IMAGE_MODEL=${_IMAGE_MODEL}
+      - -c
+      - |
+        set -euo pipefail
+
+        SECRETS="SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_ANON_KEY=SUPABASE_ANON_KEY:latest,DATABASE_URL=DATABASE_URL:latest"
+        ENVS="GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=${_VERTEX_LOCATION},GEMINI_MODEL=${_GEMINI_MODEL},ANALYST_MODEL=${_ANALYST_MODEL},GEMINI_IMAGE_MODEL=${_IMAGE_MODEL}"
+
+        # ── Live voice ────────────────────────────────────────────────────────────────────────
+        # app/live.py mints ephemeral tokens through the Gemini DEVELOPER API, which is why this
+        # needs its own key and cannot reuse the Vertex service account: auth_tokens.create()
+        # raises under vertexai=TRUE. It refuses to serve unless AI_LIVE_ENABLED is truthy AND
+        # GEMINI_API_KEY is set, so both halves ship together or neither does.
+        #
+        # This is a REFUSAL, not a warning, on purpose. Asking for voice and getting a green
+        # build with voice silently off is the same drift that put a 404'ing model into
+        # production on 2026-08-12 — see the region table in deploy.sh. One command fixes it:
+        #   printf %s 'AIza...' | gcloud secrets create GEMINI_API_KEY --data-file=-
+        # and the runtime SA needs roles/secretmanager.secretAccessor on it.
+        #
+        # Leaving _AI_LIVE_ENABLED at its "false" default can never trip this branch.
+        #
+        # The truthy set is lowercased to exactly match live_enabled() in app/live.py
+        # ("1", "true", "yes") and the same branch in deploy.sh. Three places decide whether
+        # voice is on; if they disagree on what "True" means, one of them is a silent no-op.
+        WANT_VOICE="${_AI_LIVE_ENABLED}"
+        case "$${WANT_VOICE,,}" in
+          1|true|yes)
+            if ! gcloud secrets describe GEMINI_API_KEY --project "$PROJECT_ID" >/dev/null 2>&1; then
+              echo "REFUSING: _AI_LIVE_ENABLED=true but Secret Manager has no GEMINI_API_KEY." >&2
+              echo "  Voice would 503 on every attempt. Create the secret, then re-run this build." >&2
+              exit 1
+            fi
+            SECRETS="$${SECRETS},GEMINI_API_KEY=GEMINI_API_KEY:latest"
+            ENVS="$${ENVS},AI_LIVE_ENABLED=true"
+            echo "Live voice: ENABLED (owner/manager only; session ceiling from AI_LIVE_MAX_SESSION_SECONDS, default 45s)."
+            echo "  The PWA also needs VITE_AI_LIVE_ENABLED=true at BUILD time or no mic button renders."
+            ;;
+          *)
+            echo "Live voice: off (_AI_LIVE_ENABLED=${_AI_LIVE_ENABLED})."
+            ;;
+        esac
+
+        # --min-instances=0: scale to zero when idle — no requests, no bill.
+        gcloud run deploy ${_SERVICE} \
+          --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA \
+          --region=${_REGION} \
+          --service-account=${_RUNTIME_SA} \
+          --allow-unauthenticated \
+          --memory=1Gi \
+          --timeout=120 \
+          --concurrency=20 \
+          --min-instances=0 \
+          --set-secrets="$${SECRETS}" \
+          --set-env-vars="$${ENVS}"
 
 images:
   - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA

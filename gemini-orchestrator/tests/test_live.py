@@ -295,5 +295,25 @@ def test_instruction_routes_own_pay_to_the_self_scoped_tool():
     assert "named colleague" in LIVE_SYSTEM_INSTRUCTION
 
 
+def test_instruction_resolves_the_translate_versus_verbatim_conflict():
+    """Two rules in this instruction pull opposite ways and the resolution must stay explicit.
+
+    "Reply in the language they spoke to you in" and "say `spoken_text`, do not rephrase it"
+    cannot both be obeyed literally, because `spoken_text` is composed in English in Python
+    (tools/salary.py, tools/team_salary.py). A model left to resolve that on its own will
+    sometimes resolve it as "restate the numbers in my own words", which is precisely what
+    invariant I1 forbids — and for a Hindi or Marathi reply digitLint.ts cannot catch it, because
+    it deliberately passes spoken number WORDS.
+
+    So the instruction has to say which half gives way: translate the sentence, carry the figures
+    across untouched. If this assertion fails, someone shortened that rule out.
+    """
+    text = LIVE_SYSTEM_INSTRUCTION
+    assert "translate" in text.lower()
+    # The figures are the part that must not move.
+    assert "unrounded" in text
+    assert "none dropped" in text
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
