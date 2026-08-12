@@ -260,7 +260,8 @@ def test_voice_refuses_staff_before_spending_anything(role, monkeypatch):
 def test_session_ceiling_reflects_the_measured_rates():
     """45s, not the 180s this started as.
 
-    Live re-bills the whole session context every turn, so a 180s session was ~₹2.50 against a
+    Live re-bills the whole session context every turn, so cost grows with the SQUARE of length —
+    90s is ~4× 45s, not 2×. On gemini-3.1-flash-live-preview a 180s session is ~₹0.90 against a
     ₹199/month plan. If someone raises this, they should have new rate measurements in hand.
     """
     from app.live import MAX_SESSION_SECONDS
@@ -274,6 +275,19 @@ def test_live_model_has_published_pricing():
     """
     from app.live import _LIVE_MODEL
     assert "native-audio" in _LIVE_MODEL or "gemini-3.1-flash-live-preview" in _LIVE_MODEL
+
+
+def test_no_output_language_is_pinned_by_default():
+    """Unset means "answer in whatever they asked in", which is the entire point of a trilingual
+    counter and the only setting under which Hinglish/Marathi-English code-switching can work.
+
+    GEMINI_LIVE_LANGUAGE exists as an escape hatch: the current model is half-cascade, so its reply
+    language is decided by a TTS stage that may fall back to en-US rather than by the model hearing
+    Marathi. But it pins ONE language for everybody — hi-IN fixes the Hindi speaker by breaking the
+    Marathi one. So a value committed as the default is a regression, not a configuration change.
+    """
+    from app.live import _LIVE_LANGUAGE
+    assert _LIVE_LANGUAGE == ""
 
 
 def test_instruction_forbids_the_model_producing_numbers():

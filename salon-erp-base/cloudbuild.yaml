@@ -11,6 +11,14 @@ substitutions:
   # /api/ai/live-token returns 503; flip only that one and the button never renders. Both, or
   # neither. See gemini-orchestrator/cloudbuild.yaml.
   #
+  # ORDER MATTERS, and "both or neither" does not say what to do when one half fails. Deploy the
+  # ORCHESTRATOR FIRST and confirm the revision is serving before flipping this. The two triggers
+  # are independent, so a failed backend build does not stop this one: on 2026-08-12 the
+  # orchestrator build refused at 12:44 and this build succeeded at 12:45, which put a live mic
+  # button in front of every owner and manager while the backend had no voice support at all.
+  # Backend-first is safe in a way frontend-first is not — voice enabled server-side with no
+  # button is invisible and costs nothing, because nothing can open a session.
+  #
   # Because this is a service-worker-cached PWA, expect the flag to reach a given phone on its
   # next update cycle, not instantly.
   _AI_LIVE_ENABLED: "false"

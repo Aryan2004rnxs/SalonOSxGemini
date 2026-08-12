@@ -87,10 +87,33 @@ steps:
         WANT_VOICE="${_AI_LIVE_ENABLED}"
         case "$${WANT_VOICE,,}" in
           1|true|yes)
-            if ! gcloud secrets describe GEMINI_API_KEY --project "$PROJECT_ID" >/dev/null 2>&1; then
+            # THREE outcomes, not two. This check used to be `if ! gcloud secrets describe ...`,
+            # and that was wrong in a way that cost a real afternoon: `describe` needs the
+            # permission secretmanager.secrets.get, and roles/secretmanager.secretAccessor does
+            # NOT include it (accessor grants versions.access — the payload, not the metadata).
+            # This project's build SA, cloud-build-function-deployer, holds exactly accessor. So
+            # the probe returned PERMISSION_DENIED, `2>&1` flattened that into "non-zero", and the
+            # build refused with "Secret Manager has no GEMINI_API_KEY" about a secret that had
+            # existed for twelve minutes. A guard that cannot tell "absent" from "not allowed to
+            # look" reports the wrong one with total confidence.
+            #
+            # Only a definite NOT_FOUND justifies failing the build. Anything else is an
+            # UNVERIFIABLE precondition, and refusing on those turns a helpful early error into an
+            # unconditional blocker. Cloud Run is the real backstop either way: --set-secrets
+            # fails the deploy if the secret is genuinely missing or the RUNTIME service account
+            # cannot read it, which is the check that actually matters and is not this one.
+            PROBE="$(gcloud secrets describe GEMINI_API_KEY --project "$PROJECT_ID" 2>&1 >/dev/null || true)"
+            if echo "$${PROBE}" | grep -qiE "NOT_FOUND|was not found|does not exist"; then
               echo "REFUSING: _AI_LIVE_ENABLED=true but Secret Manager has no GEMINI_API_KEY." >&2
               echo "  Voice would 503 on every attempt. Create the secret, then re-run this build." >&2
               exit 1
+            fi
+            if [ -n "$${PROBE}" ]; then
+              echo "WARNING: could not confirm GEMINI_API_KEY exists. Proceeding anyway." >&2
+              echo "  Probe said: $${PROBE}" >&2
+              echo "  If that is a permissions message, grant roles/secretmanager.viewer to this" >&2
+              echo "  build's service account to get the early check back. The deploy below still" >&2
+              echo "  fails safely if the secret is really absent." >&2
             fi
             SECRETS="$${SECRETS},GEMINI_API_KEY=GEMINI_API_KEY:latest"
             ENVS="$${ENVS},AI_LIVE_ENABLED=true"

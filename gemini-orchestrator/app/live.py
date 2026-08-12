@@ -89,8 +89,16 @@ def live_enabled() -> bool:
     return os.environ.get("AI_LIVE_ENABLED", "").strip().lower() in ("1", "true", "yes")
 
 
-# Default Live model configured to gemini-3.1-flash-live-preview ($0.75/1M in, $4.50/1M out)
+# Default Live model configured to gemini-3.1-flash-live-preview ($0.75/1M in, $4.50/1M out).
+# Those rates are where app/ratelimit.py's voice cost estimate is derived from — change one and
+# re-derive the other. Still a PREVIEW model, which Google retires on short notice, so it is worth
+# checking against ai.google.dev/gemini-api/docs/models before a deploy that turns voice on.
 _LIVE_MODEL = os.environ.get("GEMINI_LIVE_MODEL", "gemini-3.1-flash-live-preview")
+
+# Output speech language. UNSET by default and that default is load-bearing — see the long note
+# above LIVE_SYSTEM_INSTRUCTION before setting it, because pinning one language breaks the users
+# who speak the other two.
+_LIVE_LANGUAGE = os.environ.get("GEMINI_LIVE_LANGUAGE", "").strip()
 
 # Voice, like the rest of the assistant, is OWNER/MANAGER only. Gated here as well as at the
 # route, because this module also mints the credential — a role check that only guarded the UI
@@ -124,9 +132,14 @@ def _int_env(name: str, default: int) -> int:
 # Hard ceiling on one conversation.
 #
 # 45 seconds, down from the 180 this started as. That was a guess made before I had the rates;
-# these are the rates. Live re-bills the entire session context on EVERY turn, so cost grows
-# with roughly the square of length — a 180s session is ~₹2.50 against a ₹199/month plan, and at
-# the old cap of 12/day that was up to ~₹900 per user per month.
+# these are the rates. Live re-bills the entire session context on EVERY turn, so cost grows with
+# roughly the square of length. On the current model that puts a 180s session near ₹0.90, and at
+# the old cap of 12/day up to ~₹320 per user per month against a ₹199 plan — still upside down.
+#
+# Those figures are ~a third of what they were on the native-audio model, so 45s is now more
+# headroom than it was rather than a tight squeeze. Raising it is a deliberate pricing decision,
+# not a consequence of the model getting cheaper: the square-law is unchanged, so 90s costs
+# roughly four times 45s, not twice.
 #
 # 45s is enough for "what did I earn this month, and how?" plus a follow-up, which is the
 # question this feature exists to answer.
@@ -159,10 +172,25 @@ class LiveError(Exception):
 # cannot re-point or re-instruct. A client-supplied system instruction would make every rule
 # below a suggestion.
 #
-# NO language_code is pinned here, and that is correct for a native-audio model: it detects the
-# input language and answers in kind, which is the only way Hinglish and Marathi-English
-# code-switching — how people actually talk at a counter — can work. Pinning one would fight the
-# "reply in the language they spoke to you in" rule below.
+# NO language_code is pinned by default, and that default is deliberate — but READ THIS before
+# changing the model, because the reasoning shifted when the model did.
+#
+# `gemini-3.1-flash-live-preview` is a half-cascade stack: audio in → text → TTS out. The
+# native-audio model this file was first written against detected the input language and answered
+# in kind, so leaving language unset was unambiguously right. On a cascade the reply language is
+# decided by the TTS stage instead, and if that stage falls back to en-US then a Marathi question
+# gets an English-voiced answer — this feature failing at precisely the thing it exists for,
+# quietly, and only in production.
+#
+# That cannot be settled from here: it needs a real session, and there is no GEMINI_API_KEY in this
+# project yet. So it is a lever rather than a guess. GEMINI_LIVE_LANGUAGE stays UNSET, because unset
+# is the only setting under which Hinglish and Marathi-English code-switching — how people actually
+# talk at a counter — can work at all, and it is the only one compatible with the "reply in the
+# language they spoke to you in" rule below. If a live session comes back in the wrong language,
+# set it to hi-IN or mr-IN as a Cloud Run variable instead of shipping a deploy. Note that it pins
+# ONE language for everybody, which is exactly why it is not the default: hi-IN fixes the Hindi
+# speaker by breaking the Marathi one. FIRST VOICE SESSION ON A NEW MODEL SHOULD BE A MARATHI
+# QUESTION — it is the cheapest test that catches this.
 #
 # The one real tension in this instruction, stated so nobody has to rediscover it: `spoken_text`
 # is composed in ENGLISH by construction (tools/salary.py:285, tools/team_salary.py:650), because
@@ -442,8 +470,8 @@ def claim_session(auth: AuthContext) -> dict:
     three independent counters that each look reassuring alone.
 
     Fails CLOSED, unlike ratelimit.claim() which fails open for chat. Deliberate: an unmetered
-    chat turn costs ~₹0.12, an unmetered voice session up to ₹2.50 and there is no ceiling on how
-    many. A voice session nobody can account for is worse than a voice session nobody gets.
+    chat turn costs ~₹0.12, an unmetered voice session ~₹0.90, and there is no ceiling on how many.
+    A voice session nobody can account for is worse than a voice session nobody gets.
     """
     try:
         return ratelimit.claim(auth, "voice_session", fail_open=False)
@@ -531,6 +559,15 @@ def mint_live_token(auth: AuthContext) -> dict:
                         input_audio_transcription=gt.AudioTranscriptionConfig(),
                         output_audio_transcription=gt.AudioTranscriptionConfig(),
                         tools=[gt.Tool(function_declarations=LIVE_TOOL_DECLARATIONS)],
+                        # None unless GEMINI_LIVE_LANGUAGE is set, which leaves the model to pick.
+                        # Safe to send either way: the browser only supplies responseModalities
+                        # (liveVoiceService.ts) and inherits the rest from these constraints, the
+                        # same way it already inherits the tools and both transcriptions.
+                        speech_config=(
+                            gt.SpeechConfig(language_code=_LIVE_LANGUAGE)
+                            if _LIVE_LANGUAGE
+                            else None
+                        ),
                     ),
                 ),
                 http_options=gt.HttpOptions(api_version="v1alpha"),

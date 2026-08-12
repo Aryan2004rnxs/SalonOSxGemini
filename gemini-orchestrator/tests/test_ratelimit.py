@@ -80,12 +80,22 @@ def test_unknown_kind_is_refused_rather_than_unlimited():
 def test_org_monthly_ceilings_stay_inside_plan_revenue():
     """The guard rail on this file's own numbers.
 
-    At ~₹0.12/chat turn, ~₹0.37/voice session and ~₹3.43/image, worst-case saturation must stay
-    meaningfully below what the plan charges — otherwise a heavy salon is sold at a loss. If a
-    future edit raises a ceiling past this, that is a pricing decision and should fail here first.
+    Worst-case saturation must stay meaningfully below what the plan charges — otherwise a heavy
+    salon is sold at a loss. If a future edit raises a ceiling past this, that is a pricing
+    decision and should fail here first.
+
+    Prices are READ FROM the module rather than restated here. They used to be a hardcoded copy,
+    and that copy went stale the moment the Live model changed: it still charged 37 paise a voice
+    session while ratelimit.py had been re-derived to 13 for gemini-3.1-flash-live-preview. A test
+    grading the ceilings against prices the product no longer pays is worse than no test, because
+    it still passes. Deriving them means a future price change can only make this more accurate.
     """
-    prices = {"chat": 0.12, "voice_session": 0.37, "image": 3.43}
+    prices = {kind: paise / 100 for kind, paise in ratelimit._EST_COST_PAISE.items()}
     revenue = {"BILLING_ONLY": 199.0, "FULL": 800.0}
+
+    # Without this the test above is vacuous at zero: a price accidentally set to 0 would make
+    # every ceiling look free and this assertion would pass for the wrong reason.
+    assert prices and all(p > 0 for p in prices.values()), prices
 
     for plan, monthly_revenue in revenue.items():
         worst = sum(
@@ -174,8 +184,9 @@ def test_chat_fails_OPEN_when_the_ledger_is_unreachable(monkeypatch):
 
 
 def test_voice_fails_CLOSED_when_the_ledger_is_unreachable(monkeypatch):
-    """A voice session runs up to ₹2.50 with no ceiling on how many, so an unaccountable session
-    is worse than an unavailable one."""
+    """A voice session runs to ~₹0.90 with no ceiling on how many, so an unaccountable session is
+    worse than an unavailable one. The missing ceiling is the reason, not the unit price — this must
+    keep failing closed however cheap the Live model gets."""
     from app import live
 
     monkeypatch.setattr(

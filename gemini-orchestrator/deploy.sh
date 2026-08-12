@@ -101,12 +101,22 @@ EXTRA_SECRETS=""
 EXTRA_ENV=""
 
 if [[ "${LIVE_ENABLED,,}" =~ ^(1|true|yes)$ ]]; then
-  if ! gcloud secrets describe GEMINI_API_KEY --project "${PROJECT}" >/dev/null 2>&1; then
+  # Distinguishes "absent" from "cannot look" — see the long note on the same check in
+  # cloudbuild.yaml. Short version: `describe` needs secretmanager.secrets.get, and
+  # roles/secretmanager.secretAccessor does not grant it, so a caller who can mount the secret
+  # perfectly well can still fail this probe. Only NOT_FOUND is worth refusing over. You run this
+  # script as yourself, usually with owner, so you will rarely see the warning branch — but the
+  # two checks should not disagree about what they mean.
+  PROBE="$(gcloud secrets describe GEMINI_API_KEY --project "${PROJECT}" 2>&1 >/dev/null || true)"
+  if echo "${PROBE}" | grep -qiE "NOT_FOUND|was not found|does not exist"; then
     echo "REFUSING: AI_LIVE_ENABLED is set but the GEMINI_API_KEY secret does not exist." >&2
     echo "  Create it first (a Developer API key from https://aistudio.google.com/apikey):" >&2
     echo "    printf %s 'AIza...' | gcloud secrets create GEMINI_API_KEY --data-file=- --project ${PROJECT}" >&2
     echo "  Deploying with the flag on and the key missing would ship a mic button that 503s." >&2
     exit 1
+  fi
+  if [[ -n "${PROBE}" ]]; then
+    echo "WARNING: could not confirm GEMINI_API_KEY exists; proceeding. Probe said: ${PROBE}" >&2
   fi
   EXTRA_SECRETS=",GEMINI_API_KEY=GEMINI_API_KEY:latest"
   EXTRA_ENV=",AI_LIVE_ENABLED=true"

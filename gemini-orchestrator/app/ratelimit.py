@@ -38,8 +38,18 @@ stale degrades a report rather than breaking a limit.
                                         FULL ceiling — and would break the 60%-of-revenue
                                         assertion in test_ratelimit.py. Do not swap it in
                                         without re-deriving every limit here.
-    Live API native audio             $3.00 /1M audio in  ·  $12.00 /1M audio out
+    gemini-3.1-flash-live-preview     $0.75 /1M in   ·  $4.50 /1M out
                                       25 audio tokens per second
+                                      ^ replaced the 2.5 native-audio preview ($3.00/$12.00),
+                                        which is where every voice figure below used to come from.
+                                        Roughly a third the price, so the voice estimate moved 37
+                                        paise -> 13 and the worst cases below came down with it.
+                                        CAVEAT worth knowing before trusting 13 paise: these are
+                                        the blended rates as published, and some Live models bill
+                                        AUDIO input above text input. If audio in turns out to be
+                                        priced separately, this one figure needs re-deriving — it
+                                        only feeds the ledger, so a stale value skews a report and
+                                        gates nothing (see below).
     gemini-2.5-flash-image            ~$0.039 per image
 
 THE LIVE BILLING TRAP, WHICH IS WHY VOICE CAPS ARE SO TIGHT
@@ -52,12 +62,13 @@ Every turn re-bills the whole conversation, so cost grows with roughly the SQUAR
 length. A 3× longer chat is not 3× the price. That is why MAX_SESSION_SECONDS matters far more
 than the per-second rate, and why it is 45 rather than the 180 this started as:
 
-    a 20s "what's my salary?" exchange   ≈ ₹0.35
-    a 45s three-turn follow-up           ≈ ₹1.20
-    180 seconds                          ≈ ₹2.50
+    a 20s "what's my salary?" exchange   ≈ ₹0.13
+    a 45s three-turn follow-up           ≈ ₹0.44
+    180 seconds                          ≈ ₹0.90
 
-At the original 12 sessions/user/day that was up to ~₹900 per user per month, against a ₹199
-plan. The numbers below were set from measured rates, not from intuition.
+At the original 12 sessions/user/day that would be up to ~₹320 per user per month against a ₹199
+plan, which is why the daily cap moved even though the model got cheaper. The numbers below were
+set from published rates, not from intuition.
 """
 from __future__ import annotations
 
@@ -95,12 +106,16 @@ def _int_env(name: str, default: int) -> int:
 # Worst-case monthly spend if a salon saturates every ceiling, at the prices above:
 #
 #   Counter (₹199):  400 chat × ₹0.12  = ₹48
-#                     40 voice × ₹0.35 = ₹14
-#                      0 images        = ₹0     →  ~₹62   (31% of revenue)
+#                     40 voice × ₹0.13 = ₹5
+#                      0 images        = ₹0     →  ~₹53   (27% of revenue)
 #
 #   Full (₹800):    2000 chat × ₹0.12  = ₹240
-#                    150 voice × ₹0.35 = ₹53
-#                     30 images × ₹3.40 = ₹102  →  ~₹395  (49% of revenue)
+#                    150 voice × ₹0.13 = ₹20
+#                     30 images × ₹3.40 = ₹102  →  ~₹362  (45% of revenue)
+#
+# Those use the TYPICAL voice session. Every voice session running the full 45s instead puts
+# Counter at ~₹66 (33%) and Full at ~₹409 (51%) — still inside the 60% assertion in
+# test_ratelimit.py, which was not true of the ₹1.20-per-45s the old model charged.
 #
 # The ORG MONTHLY number is the one doing the real work. A per-user daily cap multiplies by
 # headcount, so it bounds nothing on its own — and with AI restricted to OWNER/MANAGER that
@@ -134,11 +149,11 @@ _LIMITS: dict[str, dict[str, tuple[int, int]]] = {
 #   chat:  ~3,000 input tokens (7k-char prompt + tool declarations + history) + ~200 output
 #          3000 × $0.30/1M + 200 × $2.50/1M = $0.0014 ≈ ₹0.12 ≈ 12 paise
 #   voice: a typical short exchange, ~8s in + ~12s out at 25 tok/s
-#          200 × $3/1M + 300 × $12/1M = $0.0042 ≈ ₹0.37 ≈ 37 paise
+#          200 × $0.75/1M + 300 × $4.50/1M = $0.0015 ≈ ₹0.13 ≈ 13 paise
 #   image: $0.039 ≈ ₹3.43 ≈ 343 paise
 _EST_COST_PAISE: dict[str, int] = {
     "chat": 12,
-    "voice_session": 37,
+    "voice_session": 13,
     "image": 343,
 }
 
@@ -178,8 +193,10 @@ def claim(auth: AuthContext, kind: str, *, fail_open: bool = True) -> dict:
 
       True  (chat, images) — allow. An unmetered chat turn costs ~₹0.12, so a counting outage
             costing rupees beats taking the assistant away from every salon at once.
-      False (voice)        — refuse. A voice session runs up to ₹2.50 with no ceiling on how
-            many, so an unaccountable session is worse than an unavailable one.
+      False (voice)        — refuse. A voice session runs to ~₹0.90 with no ceiling on how many,
+            so an unaccountable session is worse than an unavailable one. Note the reason is the
+            MISSING CEILING, not the unit price: the cheaper model narrowed the gap with chat but
+            did not change the fact that nothing else bounds a session once the ledger is blind.
 
     This was originally a docstring claim in live.claim_session while the code did the opposite,
     because the exception never escaped this function. A test caught it; the fix was to make the
