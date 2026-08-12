@@ -30,6 +30,7 @@ from app.live import (  # noqa: E402
     LiveError,
     live_enabled,
     mint_live_token,
+    release_session,
     run_live_tool,
 )
 from app.supa import (  # noqa: E402
@@ -219,17 +220,111 @@ def test_a_user_over_the_daily_cap_never_receives_a_credential(monkeypatch):
     assert minted["called"] is False
 
 
+# The shape migration 031's claim_ai_usage actually returns. Worth having as a constant, because
+# the previous version of these tests invented `used`/`limit` — and mint_live_token read those same
+# invented keys, so the test and the code agreed with each other and neither agreed with Postgres.
+# Both `sessions_used_today` and `sessions_per_day` were therefore None on every real response, and
+# the daily cap was invisible in the UI until the moment it refused somebody.
+def _claim_ok(ledger_id="ledger-1"):
+    return {
+        "allowed": True,
+        "reason": "ok",
+        "user_used": 1,
+        "user_limit": 6,
+        "org_used": 4,
+        "org_limit": 150,
+        "ledger_id": ledger_id,
+    }
+
+
 def test_missing_developer_key_is_a_clear_message_not_a_crash(monkeypatch):
     """Ephemeral tokens need a Gemini Developer API key; Vertex cannot mint them. Until that
     key exists, voice has to degrade to text with a sentence a salon employee can act on."""
     monkeypatch.setenv("AI_LIVE_ENABLED", "true")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setattr("app.live.claim_session", lambda _a: {"allowed": True, "used": 1, "limit": 12})
+    monkeypatch.setattr("app.live.claim_session", lambda _a: _claim_ok())
+    monkeypatch.setattr("app.live.release_session", lambda _a, _s: True)
 
     with pytest.raises(LiveError) as exc:
         mint_live_token(_auth(role="OWNER"))
     assert exc.value.reason == "not_configured"
     assert "type your question" in str(exc.value)
+
+
+def test_a_session_that_was_never_minted_is_given_back(monkeypatch):
+    """The claim happens before the mint, so a mint that fails has spent a slot for nothing.
+
+    This is the deployment that made the reported bug so confusing: voice switched on, no
+    GEMINI_API_KEY set, and every tap consuming one of six daily sessions to reach a "voice isn't
+    set up" message. Google was never even contacted.
+    """
+    monkeypatch.setenv("AI_LIVE_ENABLED", "true")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr("app.live.claim_session", lambda _a: _claim_ok("ledger-42"))
+
+    released = []
+    monkeypatch.setattr(
+        "app.live.release_session", lambda _a, s: released.append(s) or True
+    )
+
+    with pytest.raises(LiveError):
+        mint_live_token(_auth(role="OWNER"))
+
+    assert released == ["ledger-42"]
+
+
+def test_the_response_reports_the_real_daily_count(monkeypatch):
+    """sessions_used_today / sessions_per_day must come from the keys the RPC really returns.
+
+    Guards the reason a hard cap of six was a surprise: the fields existed on the response and
+    were always null, so nothing in the UI could warn anybody they were close.
+    """
+    monkeypatch.setenv("AI_LIVE_ENABLED", "true")
+    monkeypatch.setattr("app.live.claim_session", lambda _a: _claim_ok("ledger-7"))
+
+    class _Token:
+        name = "auth_tokens/abc"
+
+    class _Client:
+        class auth_tokens:  # noqa: N801 — mirrors the SDK's attribute name
+            @staticmethod
+            def create(config):  # noqa: ARG004
+                return _Token()
+
+    monkeypatch.setattr("app.live._developer_client", lambda: _Client())
+
+    out = mint_live_token(_auth(role="OWNER"))
+    assert out["sessions_used_today"] == 1
+    assert out["sessions_per_day"] == 6
+    # Handed to the browser so it can return the slot if the session never starts.
+    assert out["session_id"] == "ledger-7"
+
+
+def test_release_never_raises_even_when_the_ledger_is_unreachable(monkeypatch):
+    """Every caller of release_session is already reporting a failure.
+
+    A release that raised would replace "Google refused the voice session: <reason>" with a 500
+    about Postgres — hiding the fault the user actually needs to see behind the bookkeeping.
+    """
+    def _explode(*_a, **_k):
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr("app.live.ratelimit.release", _explode)
+    assert release_session(_auth(role="OWNER"), "ledger-1") is False
+
+
+def test_a_voice_release_can_only_refund_voice(monkeypatch):
+    """The kind is fixed here, not taken from anywhere a caller could influence.
+
+    Migration 038 checks it too, but this is where it is decided: a voice teardown must never be
+    able to hand back a chat turn or — at 343 paise — an image.
+    """
+    calls = []
+    monkeypatch.setattr(
+        "app.live.ratelimit.release", lambda a, kind, lid: calls.append((kind, lid)) or True
+    )
+    assert release_session(_auth(role="OWNER"), "ledger-9") is True
+    assert calls == [("voice_session", "ledger-9")]
 
 
 # ── The locked instruction ──────────────────────────────────────────────────────────────────

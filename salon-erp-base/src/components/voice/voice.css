@@ -126,6 +126,23 @@
   text-align: center;
 }
 
+/* Voice is a handful of sessions a day, so running out has to be foreseeable rather
+   than an ambush. Quieter than the hint on purpose — it is a fact to notice on the
+   way past, not an instruction. */
+.vb-quota {
+  color: var(--text-tertiary);
+  font-size: 0.68rem;
+  text-align: center;
+  opacity: 0.85;
+}
+
+/* The last one gets said plainly instead. Amber, matching .vb-mismatch: nothing is
+   broken, but the next tap is the last. */
+.vb-quota-low {
+  color: #b45309;
+  opacity: 1;
+}
+
 /* Two offset rings so listening and answering read differently from across a room. */
 .vb-ring {
   position: absolute;

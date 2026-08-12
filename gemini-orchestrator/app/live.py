@@ -154,7 +154,18 @@ MAX_SESSION_SECONDS = _int_env("AI_LIVE_MAX_SESSION_SECONDS", 45)
 # button tap and the WebSocket handshake.
 _TOKEN_TTL_MINUTES = 2
 # How long after minting a session may still be STARTED with this token.
-_SESSION_START_WINDOW_MINUTES = 1
+#
+# Was 1 minute, which quietly assumed the handshake follows the tap immediately. It does not on a
+# first run: getUserMedia() opens the browser's microphone permission prompt BETWEEN the mint and
+# the connect, and that prompt waits on a human. Someone reading it, or hunting for the mic in a
+# site-settings panel, spends the whole window and then connects with a token that is no longer
+# valid for starting a session — a failure that only ever hits new users, only on their first
+# attempt, and looks identical to voice being broken.
+#
+# 2 minutes matches the token TTL, so the constraint is now "the token is alive", one rule instead
+# of two. It does not widen the blast radius: `uses=1` still means one session, and 45 seconds
+# still caps its length.
+_SESSION_START_WINDOW_MINUTES = 2
 
 
 class LiveError(Exception):
@@ -486,6 +497,31 @@ def claim_session(auth: AuthContext) -> dict:
         ) from exc
 
 
+def release_session(auth: AuthContext, session_id: Optional[str]) -> bool:
+    """Hand back a session that was admitted but never actually started.
+
+    claim_session() runs before the token is minted, on purpose — see its docstring. The cost of
+    that ordering is that everything which can go wrong AFTER admission still spends a slot:
+    Gemini refusing the setup, the microphone prompt being declined, the start window lapsing, the
+    browser going offline mid-handshake. None of those bill Google a paisa.
+
+    Left unreleased, that turns any voice fault into a quota complaint. Six taps is the whole day
+    on FULL and three on Counter, so a broken connection announces itself as "you've reached
+    today's voice limit" — which sends the owner looking for a billing problem instead of the
+    actual one, and is what was reported.
+
+    Only the browser knows whether the session started, so only the browser can ask for this. What
+    stops that being a quota reset is that a release is keyed to one specific ledger row: see
+    migration 038 for the four other predicates guarding it. Never raises — every caller is already
+    handling a failure.
+    """
+    try:
+        return ratelimit.release(auth, "voice_session", session_id)
+    except Exception as exc:  # pragma: no cover — ratelimit.release swallows its own
+        logger.warning("voice usage release failed: %s", exc)
+        return False
+
+
 # ── Ephemeral token ─────────────────────────────────────────────────────────────────────────
 
 
@@ -534,13 +570,19 @@ def mint_live_token(auth: AuthContext) -> dict:
 
     # Then admission, BEFORE minting, so a refused user never ends up holding a usable credential.
     quota = claim_session(auth)
+    # None until migration 038 is applied, which release_session tolerates.
+    session_id = quota.get("ledger_id")
 
     from google.genai import types as gt
 
-    client = _developer_client()
     now = datetime.now(timezone.utc)
 
+    # _developer_client() is INSIDE the try on purpose. It raises LiveError when GEMINI_API_KEY is
+    # absent, and it used to raise it after the claim had already been recorded — so on a service
+    # where voice was switched on but never given a key, every tap burned a session against a
+    # ceiling to reach a "voice isn't set up" message. Nothing was minted, so nothing was spent.
     try:
+        client = _developer_client()
         token = client.auth_tokens.create(
             config=gt.CreateAuthTokenConfig(
                 uses=1,
@@ -574,9 +616,11 @@ def mint_live_token(auth: AuthContext) -> dict:
             )
         )
     except LiveError:
+        release_session(auth, session_id)
         raise
     except Exception as exc:
         logger.exception("Ephemeral token mint failed")
+        release_session(auth, session_id)
         raise LiveError(
             "Voice couldn't start. You can still type your question.",
             reason="mint_failed",
@@ -588,6 +632,15 @@ def mint_live_token(auth: AuthContext) -> dict:
         "model": _LIVE_MODEL,
         "expires_at": (now + timedelta(minutes=_TOKEN_TTL_MINUTES)).isoformat(),
         "max_session_seconds": MAX_SESSION_SECONDS,
-        "sessions_used_today": quota.get("used"),
-        "sessions_per_day": quota.get("limit"),
+        # The ledger row this session was admitted against. The browser sends it back to
+        # /api/ai/live-session/release if the session never reaches setupComplete — which is the
+        # only place that fact is known. Null before migration 038; the release is best-effort.
+        "session_id": session_id,
+        # These read `user_used`/`user_limit`, which is what migration 031's claim_ai_usage
+        # actually returns. They were `used`/`limit`, so both fields were silently None on every
+        # response since voice shipped — the daily cap was invisible in the UI right up to the
+        # moment it refused someone, which is most of why running out felt like it came from
+        # nowhere.
+        "sessions_used_today": quota.get("user_used"),
+        "sessions_per_day": quota.get("user_limit"),
     }

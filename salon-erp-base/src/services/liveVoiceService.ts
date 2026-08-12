@@ -39,6 +39,17 @@ const OUTPUT_SAMPLE_RATE = 24_000;
 /** ~64ms of audio per message. Small enough to feel responsive, large enough not to flood. */
 const CAPTURE_CHUNK = 1024;
 
+/**
+ * How long to wait for the server to accept the session before giving up.
+ *
+ * Neither half of the handshake has a timeout of its own — `live.connect()` waits on the socket
+ * upgrade indefinitely, and nothing at all waits for `setupComplete`. So a session Google simply
+ * never answers used to leave the microphone hot and the UI on "Starting…" with no way out but
+ * navigating away. Ten seconds is far longer than a handshake needs on a slow Indian mobile
+ * connection and far shorter than the token's two-minute life.
+ */
+const SETUP_TIMEOUT_MS = 10_000;
+
 export type VoiceState = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'error';
 
 export interface VoiceCallbacks {
@@ -55,6 +66,14 @@ export interface VoiceCallbacks {
    */
   onNumberMismatch: (lint: DigitLintResult) => void;
   onError: (message: string) => void;
+  /**
+   * How many voice sessions this person has used today, out of how many.
+   *
+   * Fired once per session, as soon as the server has admitted it. Voice is six a day on the
+   * Full plan and three on Counter, which is few enough that running out has to be foreseeable
+   * — until this existed the cap was completely invisible right up to the tap it refused.
+   */
+  onQuota?: (usedToday: number, perDay: number) => void;
   onClosed: () => void;
 }
 
@@ -64,6 +83,11 @@ export interface LiveTokenResponse {
   max_session_seconds: number;
   sessions_used_today?: number;
   sessions_per_day?: number;
+  /**
+   * The ledger row this session was metered against, so a session that never starts can be
+   * handed back. Null on a server older than migration 038 — see releaseLiveSession.
+   */
+  session_id?: string | null;
 }
 
 function baseUrl(): string {
@@ -97,6 +121,81 @@ export async function requestLiveToken(): Promise<LiveTokenResponse> {
     throw new Error(body?.detail?.message || 'Voice is not available right now.');
   }
   return res.json();
+}
+
+/**
+ * Tell the server this session never actually began, so it does not count.
+ *
+ * The daily cap is spent when the token is minted, which has to happen before the browser can
+ * connect — otherwise a user over their limit would be handed a working credential. Everything
+ * that fails after that point (Gemini refusing the setup, a declined microphone prompt, a dead
+ * connection) therefore costs a session that Google was never asked to bill.
+ *
+ * At three a day on the Counter plan, that is why a voice feature which fails for ANY reason
+ * announces itself as "you've reached today's voice limit" — a message about billing, for a bug
+ * about audio. This is the correction, and this file is the only place that knows a session did
+ * not start.
+ *
+ * Best-effort by construction: never throws, never awaited for its answer, and a 404 from a
+ * revision deployed before the endpoint existed is indistinguishable from success here. Failing
+ * to get a slot back must not add a second error on top of the one being reported.
+ */
+export async function releaseLiveSession(sessionId: string | null | undefined): Promise<void> {
+  if (!sessionId) return;
+  try {
+    await fetch(`${baseUrl()}/api/ai/live-session/release`, {
+      method: 'POST',
+      headers: await authHeaders(),
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+  } catch {
+    /* Offline, or an older revision. The slot stays spent; the real error is already on screen. */
+  }
+}
+
+/**
+ * Turn a WebSocket close into a sentence, WITHOUT throwing away what the server said.
+ *
+ * This function is the whole reason the reported fault was undiagnosable. `onclose` used to be
+ * `() => this.cleanup()`, so the code and reason on every refusal — the only place Gemini
+ * explains itself when it rejects a session's setup — went straight in the bin. What the user saw
+ * was Listening… and then the mic again, four or five times, with nothing anywhere to read.
+ *
+ * So Google's raw reason is appended verbatim rather than being translated into something
+ * friendlier. It is not for the salon owner; it is for whoever they show the screen to, and it
+ * turns the next single tap into a diagnosis instead of another guess.
+ */
+function describeClose(code: number, reason: string, started: boolean): string {
+  const raw = (reason || '').trim();
+  const detail = raw ? ` Google said: ${raw}` : '';
+
+  // A session that WAS running and then ended is a different event from one that never began.
+  if (started) {
+    return `The voice connection closed before it finished.${detail} Tap the mic to carry on.`;
+  }
+
+  switch (code) {
+    // 1007 invalid payload / 1008 policy violation / 1011 server error. This is the band Live
+    // uses to reject a setup: an unavailable model, constraints the key may not use, a token
+    // past its start window, a project without Live access.
+    case 1007:
+    case 1008:
+    case 1011:
+      return raw
+        ? `Google refused the voice session: ${raw}`
+        : `Google refused the voice session (code ${code}) without saying why.`;
+    // No close frame at all — the socket died at the network layer. A corporate or ISP proxy
+    // blocking WebSockets looks exactly like this, and so does a phone losing signal.
+    case 1006:
+      return `Voice could not reach Google — the connection was cut before it started.${detail}`;
+    case 1002:
+    case 1003:
+      return `Voice could not start: the server rejected the connection (code ${code}).${detail}`;
+    // 1000 here means a clean close before setupComplete, which should not happen and is worth
+    // saying plainly rather than dressing up.
+    default:
+      return `Voice closed before it could start (code ${code}).${detail}`;
+  }
 }
 
 async function runToolOnServer(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -160,7 +259,30 @@ export class LiveVoiceSession {
   private activeSources: AudioBufferSourceNode[] = [];
 
   private hardStopTimer: number | null = null;
+  /** Server-supplied conversation ceiling, in seconds. Armed once the session is accepted. */
+  private ceilingSeconds = 45;
   private closed = false;
+
+  /**
+   * Has the SERVER accepted this session?
+   *
+   * An open socket is not an accepted session. The setup message — model, locked constraints,
+   * tool declarations — is validated after the upgrade, and Live answers with `setupComplete` or
+   * closes. This flag is what separates the two, and everything downstream keys off it: 'listening'
+   * is not shown until it is set, and a close before it is set means nothing was billed and the
+   * quota slot is owed back.
+   */
+  private ready = false;
+  /** The ledger row to hand back if this session never becomes ready. */
+  private sessionId: string | null = null;
+  /** Today's session count as of admission, reported once the session is actually accepted. */
+  private quota: { used: number; perDay: number } | null = null;
+  private setupTimer: number | null = null;
+  /**
+   * Whether a message has already been shown to the user. Keeps cleanup() from resetting the mic
+   * to its neutral 'idle' look over the top of an explanation they have not read yet.
+   */
+  private errored = false;
 
   /** Tool payloads from the current turn — what the digit linter checks the speech against. */
   private turnPayloads: unknown[] = [];
@@ -177,26 +299,67 @@ export class LiveVoiceSession {
   async start(): Promise<void> {
     this.cb.onState('connecting');
 
+    // Built here — synchronously, still inside the tap that called this — rather than lazily on
+    // the first chunk of audio. An AudioContext created without a recent user gesture starts
+    // suspended, and a suspended context does not error: it accepts every buffer, schedules them
+    // against a clock that is not running, and plays nothing. The reply would arrive, be decoded,
+    // be queued, and be silent.
+    this.ensureOutputContext();
+
     let creds: LiveTokenResponse;
     try {
       creds = await requestLiveToken();
     } catch (err) {
-      this.cb.onState('error');
-      this.cb.onError(err instanceof Error ? err.message : 'Voice is not available.');
+      this.fail(err instanceof Error ? err.message : 'Voice is not available.');
+      this.cleanup();
       return;
     }
 
+    this.sessionId = creds.session_id ?? null;
+    // Held rather than reported now. The count the server returns includes THIS session, and this
+    // session is given back if it never starts — so announcing it here would tell someone they
+    // have two left when they still have three.
+    if (typeof creds.sessions_used_today === 'number' && typeof creds.sessions_per_day === 'number') {
+      this.quota = { used: creds.sessions_used_today, perDay: creds.sessions_per_day };
+    }
+
+    // A hard ceiling that does not depend on the user, the model, or a callback firing. Live
+    // audio bills per second and this is a ₹199/month plan — a phone left face-up on the
+    // counter must not be able to hold a session open. Armed in onSetupComplete, because the
+    // ceiling is on the CONVERSATION and a slow handshake should not eat into it.
+    //
+    // The fallback is 45 to match live.py's MAX_SESSION_SECONDS. It used to be 180, which is the
+    // value that cap was LOWERED FROM: Live re-bills the whole session context on every turn, so
+    // 180s is ~₹2.50 a session against ~₹1.20 at 45s — not 4× the seconds, worse. A response that
+    // arrives without the field (an older revision, a proxy that strips it, a 0) would have
+    // silently quadrupled the ceiling on the one path whose whole job is to bound it.
+    this.ceilingSeconds = creds.max_session_seconds || 45;
+
     // Asked for AFTER the token, so a user who is over their daily cap is never prompted for
-    // microphone permission they cannot use.
+    // microphone permission they cannot use. The price of that order is that a human-paced prompt
+    // now sits between being admitted and connecting — which is why the session has to be handed
+    // back when the answer is no, and why live.py's start window is 2 minutes rather than 1.
     try {
       this.micStream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
       });
     } catch {
-      this.cb.onState('error');
-      this.cb.onError('Microphone access is needed for voice. You can still type your question.');
+      this.releaseUnstarted();
+      this.fail('Microphone access is needed for voice. You can still type your question.');
+      this.cleanup();
       return;
     }
+
+    // Armed BEFORE connecting, so it covers the socket upgrade as well as the setup exchange.
+    // connect() only settles once the socket is open, so a stalled upgrade would otherwise be
+    // unbounded — see the note on SETUP_TIMEOUT_MS.
+    this.setupTimer = window.setTimeout(() => {
+      if (this.ready || this.closed) return;
+      console.error('[voice] no setupComplete within %dms', SETUP_TIMEOUT_MS);
+      this.releaseUnstarted();
+      this.fail('Voice didn’t start — Google didn’t answer. Tap the mic to try again.');
+      this.stop();
+    }, SETUP_TIMEOUT_MS);
 
     try {
       // The ephemeral token goes in the apiKey slot — that is how the SDK expects it, and it is
@@ -210,41 +373,124 @@ export class LiveVoiceSession {
         // contradicts the token is refused by the service rather than honoured.
         config: { responseModalities: [Modality.AUDIO] },
         callbacks: {
-          onopen: () => {
-            this.beginCapture();
-            this.cb.onState('listening');
-          },
+          // The socket is open and the setup message has been sent. That is NOT an accepted
+          // session — it means the token was accepted at the transport layer, nothing more. The
+          // model, the locked constraints and the tool declarations are validated afterwards, and
+          // the answer is either a `setupComplete` message or a close.
+          //
+          // This used to start the microphone and show "Listening…" right here, which is why a
+          // refused session was indistinguishable from a working one: the user was told to speak
+          // into a session the server had already declined, and then dropped back to the mic with
+          // nothing explaining it. Both now wait for onSetupComplete.
+          onopen: () => { console.info('[voice] socket open; awaiting setupComplete'); },
           onmessage: (msg: LiveServerMessage) => void this.handleMessage(msg),
           onerror: (e: ErrorEvent) => {
-            this.cb.onState('error');
-            this.cb.onError(e?.message || 'The voice connection dropped. You can still type.');
+            // Logged as well as shown: an ErrorEvent on a WebSocket usually carries no message at
+            // all, and the close frame that follows is where the reason actually lives.
+            console.error('[voice] socket error', e);
+            this.fail(e?.message || 'The voice connection dropped. You can still type.');
           },
-          onclose: () => this.cleanup(),
+          onclose: (e: CloseEvent) => this.handleServerClose(e),
         },
       });
     } catch (err) {
-      this.cb.onState('error');
-      this.cb.onError(err instanceof Error ? err.message : 'Voice could not start.');
+      console.error('[voice] live.connect threw', err);
+      this.releaseUnstarted();
+      this.fail(err instanceof Error ? err.message : 'Voice could not start.');
       this.cleanup();
       return;
     }
 
-    // A hard ceiling that does not depend on the user, the model, or a callback firing. Live
-    // audio bills per second and this is a ₹199/month plan — a phone left face-up on the
-    // counter must not be able to hold a session open.
-    //
-    // The fallback is 45 to match live.py's MAX_SESSION_SECONDS. It used to be 180, which is the
-    // value that cap was LOWERED FROM: Live re-bills the whole session context on every turn, so
-    // 180s is ~₹2.50 a session against ~₹1.20 at 45s — not 4× the seconds, worse. A response that
-    // arrives without the field (an older revision, a proxy that strips it, a 0) would have
-    // silently quadrupled the ceiling on the one path whose whole job is to bound it.
-    const ceilingSeconds = creds.max_session_seconds || 45;
+    // The setup timeout can fire while connect() is still pending, since that promise does not
+    // settle until the socket opens. Close the session we have just been handed rather than
+    // leaving an orphaned socket open with nothing reading from it.
+    if (this.closed) {
+      try { this.session.close(); } catch { /* already gone */ }
+      this.session = null;
+    }
+  }
+
+  /** One place that decides what the user is told AND that they have been told something. */
+  private fail(message: string): void {
+    this.errored = true;
+    this.cb.onState('error');
+    this.cb.onError(message);
+  }
+
+  /**
+   * Hand the metered session back, exactly once.
+   *
+   * Guarded by clearing `sessionId` because a failure rarely arrives alone: a refused setup
+   * produces an error event, a close event, and sometimes a timeout, and each of those paths
+   * legitimately wants to give the slot back. Migration 038 makes a repeat release harmless
+   * anyway; this keeps it from being three HTTP requests.
+   */
+  private releaseUnstarted(): void {
+    if (!this.sessionId) return;
+    const id = this.sessionId;
+    this.sessionId = null;
+    void releaseLiveSession(id);
+  }
+
+  /**
+   * The server has accepted the session. This — not the socket opening — is where a voice
+   * conversation actually begins.
+   */
+  private onSetupComplete(): void {
+    if (this.ready || this.closed) return;
+    this.ready = true;
+
+    if (this.setupTimer !== null) {
+      clearTimeout(this.setupTimer);
+      this.setupTimer = null;
+    }
+
+    // The slot has now been used for what it was claimed for, so it is no longer owed back — and
+    // only now is the count the server gave us true.
+    this.sessionId = null;
+    if (this.quota) this.cb.onQuota?.(this.quota.used, this.quota.perDay);
+
+    this.beginCapture();
+    this.cb.onState('listening');
+
     this.hardStopTimer = window.setTimeout(
       // Says "seconds" because it is seconds. "A few minutes" was written when the cap was 180
       // and now reads as a bug to anyone whose mic cuts out at 45.
-      () => this.stop(`Voice stops after ${ceilingSeconds} seconds. Tap the mic to carry on.`),
-      ceilingSeconds * 1000
+      () => this.stop(`Voice stops after ${this.ceilingSeconds} seconds. Tap the mic to carry on.`),
+      this.ceilingSeconds * 1000
     );
+  }
+
+  /**
+   * The server closed the socket. The reason it gives here is the ONLY explanation Live offers
+   * when it refuses a session, and it used to be discarded — `onclose: () => this.cleanup()`.
+   *
+   * That single line is why the reported fault could not be diagnosed from either the screen or
+   * the console: connecting, listening, back to the mic, five times over, with the one sentence
+   * naming the cause thrown away each time.
+   */
+  private handleServerClose(e: CloseEvent): void {
+    // Our own stop() already tore down and has said whatever needed saying.
+    if (this.closed) return;
+
+    const code = e?.code ?? 0;
+    const reason = e?.reason ?? '';
+    console.error('[voice] Live session closed', {
+      code,
+      reason,
+      wasClean: e?.wasClean,
+      acceptedByServer: this.ready,
+    });
+
+    if (!this.ready) {
+      // Never accepted, so Google billed nothing and the daily slot is owed back.
+      this.releaseUnstarted();
+      this.fail(describeClose(code, reason, false));
+    } else if (code !== 1000) {
+      this.fail(describeClose(code, reason, true));
+    }
+
+    this.cleanup();
   }
 
   /* ── Capture ──────────────────────────────────────────────────────────────────────────── */
@@ -255,6 +501,9 @@ export class LiveVoiceSession {
     // Not pinned to 16 kHz: forcing a rate the hardware does not support fails on some Android
     // devices. Take whatever the device gives and downsample in toPcm16.
     this.inputCtx = new AudioContext();
+    // A suspended input context does not fire onaudioprocess, so the session would look connected
+    // and send no audio at all. Cheap insurance on a path where the failure is silence.
+    void this.inputCtx.resume().catch(() => {});
     this.sourceNode = this.inputCtx.createMediaStreamSource(this.micStream);
 
     // ScriptProcessorNode is deprecated in favour of AudioWorklet, and this is a deliberate
@@ -285,6 +534,22 @@ export class LiveVoiceSession {
   /* ── Messages ─────────────────────────────────────────────────────────────────────────── */
 
   private async handleMessage(msg: LiveServerMessage): Promise<void> {
+    if (this.closed) return;
+
+    // The server's acceptance of the setup — model, locked constraints, tool declarations. This is
+    // the message whose ABSENCE was the whole bug: nothing waited for it, so a session the server
+    // refused was presented as one that was listening.
+    if (msg.setupComplete) {
+      console.info('[voice] setupComplete — session accepted');
+      this.onSetupComplete();
+      return;
+    }
+
+    // "Server will disconnect soon" — the only warning Live gives before ending a session itself.
+    // Logged rather than shown: the close that follows is what the user needs to read, and this
+    // is what tells whoever is debugging that the end was the server's decision.
+    if (msg.goAway) console.warn('[voice] server sent goAway', msg.goAway);
+
     const content = msg.serverContent;
 
     if (content?.inputTranscription?.text) {
@@ -358,6 +623,39 @@ export class LiveVoiceSession {
   /* ── Playback ─────────────────────────────────────────────────────────────────────────── */
 
   /**
+   * The context the assistant's voice comes out of.
+   *
+   * Two things about it are load-bearing, and neither of them errors when wrong:
+   *
+   *   1. WHEN it is created. This ran lazily on the first chunk of audio, which is several seconds
+   *      and several awaits after the tap. Mobile browsers only let an AudioContext start in the
+   *      running state if there has been a recent user gesture, so it was being created suspended
+   *      — and a suspended context accepts buffers, schedules them against a clock that is not
+   *      advancing, and is silent. Called from start() now, in the same turn as the tap.
+   *   2. ITS RATE. Pinned to the model's 24 kHz. Letting the context pick its own default would
+   *      play 24 kHz audio as though it were 48 kHz: recognisable speech, at twice the pitch and
+   *      half the length.
+   *
+   * resume() is called unconditionally because the state can also flip back to suspended later —
+   * the browser tab going to the background is enough — and resuming an already-running context
+   * is a no-op.
+   */
+  private ensureOutputContext(): void {
+    if (this.closed) return;
+    if (!this.outputCtx) {
+      this.outputCtx = new AudioContext({ sampleRate: OUTPUT_SAMPLE_RATE });
+      this.playCursor = this.outputCtx.currentTime;
+    }
+    if (this.outputCtx.state === 'suspended') {
+      void this.outputCtx.resume().catch(() => {
+        // Nothing useful to do here, but it must not be invisible: this is the one failure mode
+        // where everything else works and the salon simply hears nothing.
+        console.warn('[voice] audio output stayed suspended — the reply will be silent');
+      });
+    }
+  }
+
+  /**
    * Queue one chunk of 24 kHz PCM.
    *
    * Scheduled against a running cursor rather than played on arrival: chunks land in bursts
@@ -366,12 +664,11 @@ export class LiveVoiceSession {
    * what recovers cleanly after a network stall.
    */
   private enqueueAudio(b64: string): void {
-    if (!this.outputCtx) {
-      // Pinned to the model's output rate. Letting the context pick its own would play 24 kHz
-      // audio at 48 kHz — recognisable speech, at twice the pitch and half the length.
-      this.outputCtx = new AudioContext({ sampleRate: OUTPUT_SAMPLE_RATE });
-      this.playCursor = this.outputCtx.currentTime;
-    }
+    if (this.closed) return;
+    // Normally already built by start(), inside the tap. Kept as a fallback rather than an
+    // assertion because arriving audio with nowhere to play it is worth recovering from.
+    this.ensureOutputContext();
+    if (!this.outputCtx) return;
 
     const bytes = b64ToBytes(b64);
     const samples = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
@@ -417,6 +714,15 @@ export class LiveVoiceSession {
       clearTimeout(this.hardStopTimer);
       this.hardStopTimer = null;
     }
+    if (this.setupTimer !== null) {
+      clearTimeout(this.setupTimer);
+      this.setupTimer = null;
+    }
+
+    // Covers the teardown paths that are not a server close — the user tapping stop, or the screen
+    // unmounting, before the session was ever accepted. Cheap to call and a no-op once the slot has
+    // been used or already returned.
+    this.releaseUnstarted();
 
     this.stopPlayback();
 
@@ -440,7 +746,11 @@ export class LiveVoiceSession {
     this.processor = null;
     this.sourceNode = null;
 
-    this.cb.onState('idle');
+    // Only reset the mic to its neutral look if nothing has been said to the user. Reporting
+    // "Voice closed before it could start (code 1007)" and then immediately painting the button as
+    // though nothing happened is how the original bug managed to be silent: the state machine
+    // returned to idle and took the explanation with it.
+    if (!this.errored) this.cb.onState('idle');
     this.cb.onClosed();
   }
 }

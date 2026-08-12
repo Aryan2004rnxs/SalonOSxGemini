@@ -199,6 +199,56 @@ def test_voice_fails_CLOSED_when_the_ledger_is_unreachable(monkeypatch):
     assert exc.value.status == 503
 
 
+# ── Releasing ───────────────────────────────────────────────────────────────────────────────
+#
+# The other half of an up-front claim. Voice is metered before its token is minted — a user over
+# their limit must never hold a working Live credential — so everything that fails afterwards
+# (Gemini refusing the setup, a declined microphone prompt, a dead socket) spends a session that
+# Google was never asked to bill. At three a day on Counter, that turns any voice fault into a
+# "you've reached your limit" message, which is what was reported.
+
+
+def test_release_asks_for_exactly_one_row_of_one_kind(monkeypatch):
+    client = _Client({"released": True})
+    monkeypatch.setattr(ratelimit, "tenant_client", lambda _t: client)
+
+    assert ratelimit.release(_auth(), "voice_session", "ledger-3") is True
+
+    name, params = client.calls[0]
+    assert name == "release_ai_usage"
+    # Both parameters matter: keyed by id it can only ever undo the one claim it names, and keyed by
+    # kind a voice teardown cannot quietly refund an image at 343 paise.
+    assert params == {"p_kind": "voice_session", "p_ledger_id": "ledger-3"}
+
+
+def test_release_without_an_id_never_touches_postgres(monkeypatch):
+    """Null until migration 038 is applied by hand — a normal state for a while in this project,
+    where migrations are run separately from the deploy that needs them."""
+    client = _Client({"released": True})
+    monkeypatch.setattr(ratelimit, "tenant_client", lambda _t: client)
+
+    assert ratelimit.release(_auth(), "voice_session", None) is False
+    assert client.calls == []
+
+
+def test_release_reports_failure_instead_of_raising(monkeypatch):
+    """Callers are already handling a failure. An exception here would replace "Google refused the
+    voice session: <reason>" with a traceback about the ledger, hiding the fault that matters.
+
+    Covers the pre-038 deploy too: the RPC does not exist yet, PostgREST answers PGRST202, and
+    voice must keep working with the old (over-strict) accounting rather than erroring."""
+    monkeypatch.setattr(ratelimit, "tenant_client", lambda _t: _Client(raises=True))
+    assert ratelimit.release(_auth(), "voice_session", "ledger-3") is False
+
+
+def test_a_release_that_matched_nothing_is_false_not_an_error(monkeypatch):
+    """Migration 038 answers a duplicate or expired release with released=false. A second call is
+    a normal thing to happen — a refused session produces an error event, a close event and
+    sometimes a timeout, and more than one of those legitimately tries to give the slot back."""
+    monkeypatch.setattr(ratelimit, "tenant_client", lambda _t: _Client({"released": False}))
+    assert ratelimit.release(_auth(), "voice_session", "ledger-3") is False
+
+
 # ── Env overrides ───────────────────────────────────────────────────────────────────────────
 
 

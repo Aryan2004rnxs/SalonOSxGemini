@@ -36,11 +36,28 @@ const HINTS: Record<VoiceState, string> = {
   error: '',
 };
 
+/**
+ * How many voice questions are left today, said in a way that is worth reading.
+ *
+ * The daily allowance is small — six on the Full plan, three on Counter — and it used to be
+ * completely invisible until the tap that got refused, which is why running out felt like an
+ * unrelated fault appearing out of nowhere. Returns null when there is nothing useful to say:
+ * an unlimited plan, or a count the server did not send.
+ */
+function quotaLine(used: number, perDay: number): { text: string; low: boolean } | null {
+  if (perDay < 0) return null;
+  const left = Math.max(perDay - used, 0);
+  if (left === 0) return { text: 'That was your last voice question today', low: true };
+  if (left === 1) return { text: 'One more voice question today', low: true };
+  return { text: `${left} of ${perDay} voice questions left today`, low: false };
+}
+
 export default function VoiceBar({ onToolResult }: Props) {
   const [state, setState] = useState<VoiceState>('idle');
   const [userText, setUserText] = useState('');
   const [replyText, setReplyText] = useState('');
   const [error, setError] = useState('');
+  const [quota, setQuota] = useState<{ text: string; low: boolean } | null>(null);
   const [mismatch, setMismatch] = useState<DigitLintResult | null>(null);
 
   const sessionRef = useRef<LiveVoiceSession | null>(null);
@@ -61,6 +78,7 @@ export default function VoiceBar({ onToolResult }: Props) {
       onToolResult: (name, result) => onToolResult?.(name, result),
       onNumberMismatch: setMismatch,
       onError: setError,
+      onQuota: (used, perDay) => setQuota(quotaLine(used, perDay)),
       onClosed: () => { sessionRef.current = null; },
     });
 
@@ -125,6 +143,12 @@ export default function VoiceBar({ onToolResult }: Props) {
         </button>
 
         {HINTS[state] && <div className="vb-hint">{HINTS[state]}</div>}
+
+        {/* Only ever shown once a session has been admitted, which is the first moment the count
+            is known — and the moment it starts mattering. */}
+        {quota && (
+          <div className={`vb-quota ${quota.low ? 'vb-quota-low' : ''}`}>{quota.text}</div>
+        )}
       </div>
     </div>
   );

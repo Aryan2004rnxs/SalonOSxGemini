@@ -250,6 +250,61 @@ def _interpret(payload: dict, kind: str) -> dict:
     )
 
 
+def release(auth: AuthContext, kind: str, ledger_id: Optional[str]) -> bool:
+    """Give back one claimed action that then never happened.
+
+    WHY THIS IS NEEDED AT ALL, GIVEN claim() IS DELIBERATELY UP-FRONT
+    ----------------------------------------------------------------------------------------
+    A voice session has to be metered BEFORE the token is minted — a refused user must never
+    end up holding a working Live credential. But minting a token is not starting a session.
+    Between the two sits the microphone permission prompt, a WebSocket handshake, and Gemini's
+    own validation of the locked constraints, and any of them can fail.
+
+    Without this, every one of those failures costs a slot. Voice is 6/day on FULL and 3 on
+    Counter, so a voice feature that is broken for ANY reason reads to the owner as "you have
+    reached your limit" within five taps — on a feature they have never heard speak. That was
+    reported as the limit message appearing out of nowhere, and it was the more visible half of
+    the bug.
+
+    The rule this restores: a session that never reached `setupComplete` billed Google nothing,
+    so it must not cost the salon anything either.
+
+    WHY IT RETURNS A BOOL AND NEVER RAISES
+    ----------------------------------------------------------------------------------------
+    Every caller is already on a failure path. A release that raises would replace "voice could
+    not start, here is why" with a 500 about the ledger, which hides the fault the user actually
+    needs to see. False means "nothing was given back" — including the legitimate case of a
+    second release for the same session, which migration 038 answers with released=false rather
+    than an error.
+
+    Deploy order tolerance: the RPC is missing until 038 is applied by hand, which raises
+    PGRST202 here. That is caught with everything else and logged, so a deploy that lands
+    before the migration merely keeps the old (wrong) accounting instead of breaking voice.
+    """
+    if not ledger_id:
+        return False
+
+    try:
+        # Client construction is inside the try as well: this runs on paths that are already
+        # failing, and a missing SUPABASE_URL must not turn "voice could not start" into a
+        # traceback about the ledger.
+        res = tenant_client(auth.token).rpc(
+            "release_ai_usage",
+            {"p_kind": kind, "p_ledger_id": ledger_id},
+        ).execute()
+    except Exception as exc:
+        logger.warning("release_ai_usage failed for kind=%s: %s", kind, exc)
+        return False
+
+    payload = res.data if isinstance(res.data, dict) else (res.data or [{}])[0]
+    released = bool(payload.get("released"))
+    if not released:
+        # Not an error, but worth a line: a release that finds nothing is either a duplicate or
+        # an id that has aged past the window, and a run of them means a client bug.
+        logger.info("release_ai_usage matched no row for kind=%s id=%s", kind, ledger_id)
+    return released
+
+
 def claim_image_for_state(state: Any) -> dict:
     """Meter one image generation from inside a tool.
 

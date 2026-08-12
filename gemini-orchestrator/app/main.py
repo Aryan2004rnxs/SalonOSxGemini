@@ -27,7 +27,7 @@ from .agent import (
 )
 from . import ratelimit
 from .auth import AuthContext, AuthError, verify_supabase_jwt
-from .live import LiveError, live_enabled, mint_live_token, run_live_tool
+from .live import LiveError, live_enabled, mint_live_token, release_session, run_live_tool
 from .observability import (
     new_request_id,
     request_branch_id as obs_branch_id,
@@ -171,11 +171,16 @@ def _claim_or_429(auth: AuthContext, kind: str) -> None:
 
 # ── Live voice (Gemini Live API) ────────────────────────────────────────────────────────────
 #
-# Two endpoints, and neither carries audio. The browser opens its own WebSocket straight to
-# Gemini with the short-lived token minted below, so Cloud Run — min-instances 0, concurrency
+# Three endpoints, and none of them carries audio. The browser opens its own WebSocket straight
+# to Gemini with the short-lived token minted below, so Cloud Run — min-instances 0, concurrency
 # 20 — never sits in the audio path. What it does do is supply every number: the model's
 # function calls come back to the browser, which posts them to /api/ai/tool, which runs the
 # tool under this caller's own JWT and RLS. See app/live.py.
+#
+# The third endpoint exists BECAUSE of that split. Since the audio path is not ours, the browser
+# is the only party that knows whether a session it was admitted for actually began — so a
+# session that Gemini refuses, or that dies at the microphone prompt, can only be handed back by
+# the client saying so.
 
 
 @app.post("/api/ai/live-token")
@@ -191,6 +196,35 @@ async def live_token(authorization: Optional[str] = Header(default=None)) -> dic
         # The message is already written for a salon employee; pass it through rather than
         # replacing it with a status code the client would have to translate back.
         raise HTTPException(status_code=exc.status, detail={"reason": exc.reason, "message": str(exc)})
+
+
+@app.post("/api/ai/live-session/release")
+async def live_session_release(
+    body: dict, authorization: Optional[str] = Header(default=None)
+) -> dict:
+    """Hand back a voice session that was admitted but never started.
+
+    A session is metered before its token is minted, so that a user over their limit never holds a
+    working Live credential. The consequence is that everything which fails after that point —
+    Gemini refusing the locked setup, a declined microphone prompt, a dropped handshake — still
+    spends one of six daily sessions on FULL, or one of three on Counter. Nothing was billed by
+    Google for any of them.
+
+    So a broken voice feature used to report itself as "you've reached today's voice limit" after
+    about five taps, which points the owner at the wrong problem entirely. This is the undo.
+
+    DELIBERATELY NOT GATED ON live_enabled(). Voice being switched off between the mint and the
+    release is one of the reasons a session would fail; refusing to refund it in that exact case
+    would be backwards.
+
+    Always 200. The client calls this while already handling a failure and has nothing useful to do
+    with an error here — `released` says what happened, and false is a normal answer (a duplicate
+    call, or a request that arrives after migration 038's window).
+    """
+    auth = _authenticate(authorization)
+    _require_ai_role(auth)
+    session_id = str(body.get("session_id") or "").strip()
+    return {"released": release_session(auth, session_id)}
 
 
 @app.post("/api/ai/tool")
