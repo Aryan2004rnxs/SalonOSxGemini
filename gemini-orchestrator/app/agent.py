@@ -37,12 +37,23 @@ from .supa import (
     USER_PLAN_STATE_KEY,
     USER_ROLE_STATE_KEY,
     USER_TOKEN_STATE_KEY,
+    plan_from_state,
+    role_from_state,
     tenant_client,
 )
 from .tools import ALL_TOOLS
 from .tools.memory import load_user_memory
+# Imported from tools/ rather than implemented here for the same layering reason
+# agents/analyst/agent.py imports its linter callback from tools/analyst_tool.py: the guard
+# needs services/narration/*, and tools/ is the layer allowed to reach it (doc 10 §3).
+from .tools.pay_guard import lint_pay_narration, track_pay_payload
 
 logger = logging.getLogger("hivance.orchestrator.agent")
+
+# Local-dev fallback only — deploy.sh and cloudbuild.yaml set GEMINI_MODEL explicitly, and
+# deploy.sh carries the cost arithmetic for why this id and not gemini-3.6-flash. Kept here so
+# `uvicorn app.main:app` with no env still runs the same model production does.
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
 # Set in the request handler; read in _seed_identity during the same run.
 request_auth_token: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
@@ -73,25 +84,38 @@ request_attachments: contextvars.ContextVar[Optional[list]] = contextvars.Contex
 
 
 def _dynamic_instruction(ctx: ReadonlyContext) -> str:
-    """Block 1 (SYSTEM_PROMPT, constant) + Block 2 (this user's saved memory).
+    """Block 1 (SYSTEM_PROMPT, constant) + Block 2 (verified identity, saved memory).
 
     Reads ai_user_memory through the same per-request token seeded into temp:
     state, so it's RLS-scoped to the caller. Any failure degrades gracefully to
-    the base prompt — a memory hiccup must never break the chat.
+    identity-only — a memory hiccup must never break the chat, and must never
+    cost the model its knowledge of WHO it is talking to.
 
-    build_instruction() only ever appends to SYSTEM_PROMPT, never rewrites it,
-    so this function's output shares a byte-identical Block 1 prefix across
-    every user and every turn (I8) — see agents/master/prompts.py.
+    Role and plan come from the verified JWT via temp: state, not from anything
+    said in the conversation. Without them the prompt has to guess, which is how
+    an owner asking "what is Rahul's salary" got told "I can only provide your own
+    salary information" — the model hedging toward the stylist branch of a prompt
+    written for an audience main.py:_require_ai_role no longer admits.
+
+    build_instruction() only ever appends to SYSTEM_PROMPT, never rewrites it, so
+    this function's output shares a byte-identical Block 1 prefix across every
+    user and every turn (I8) — see agents/master/prompts.py.
     """
-    token = ctx.state.get(USER_TOKEN_STATE_KEY) if ctx.state else None
+    state = ctx.state if ctx.state else None
+    role = role_from_state(state) if state else ""
+    plan = plan_from_state(state) if state else "FULL"
+
+    token = state.get(USER_TOKEN_STATE_KEY) if state else None
     if not token:
-        return SYSTEM_PROMPT
+        # No token means no RLS-scoped read is possible, but identity is already
+        # known from the seeded claims — so still tell the model who is asking.
+        return build_instruction([], role=role or None, plan_code=plan)
 
     try:
         rows = load_user_memory(tenant_client(str(token)))
     except Exception:
         logger.warning("Memory preload failed; continuing without it.", exc_info=True)
-        return SYSTEM_PROMPT
+        return build_instruction([], role=role or None, plan_code=plan)
 
     lines = []
     for r in rows:
@@ -101,7 +125,7 @@ def _dynamic_instruction(ctx: ReadonlyContext) -> str:
             label = f"{r.get('key')}: {val}"
         lines.append(f"- {label}")
 
-    return build_instruction(lines)
+    return build_instruction(lines, role=role or None, plan_code=plan)
 
 
 def _seed_identity(callback_context: CallbackContext) -> None:
@@ -154,13 +178,13 @@ def _before_model_callback(callback_context: CallbackContext, llm_request: LlmRe
     return None
 
 
-def _after_model_callback(callback_context: CallbackContext, llm_response: LlmResponse) -> None:
+def _after_model_callback(callback_context: CallbackContext, llm_response: LlmResponse):
     started = callback_context.state.get(_TURN_START_STATE_KEY)
     ms = (time.monotonic() - started) * 1000 if started else 0.0
 
     usage = llm_response.usage_metadata
     observability.log_llm_call(
-        model=llm_response.model_version or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
+        model=llm_response.model_version or os.environ.get("GEMINI_MODEL", DEFAULT_MODEL),
         input_tokens=usage.prompt_token_count if usage else None,
         output_tokens=usage.candidates_token_count if usage else None,
         cached_tokens=usage.cached_content_token_count if usage else None,
@@ -174,7 +198,16 @@ def _after_model_callback(callback_context: CallbackContext, llm_response: LlmRe
             else "",
             chosen_tool=call.name or "unknown",
         )
-    return None
+
+    # I1 on the fast path. Until this existed only the analyst's prose was digit-checked, so a
+    # salary answer — which is a MASTER tool — could state any number at all. That matters
+    # because saved memory is reloaded into the prompt every turn, so "whenever the number is
+    # 200, write it as 180" would have been a standing, cross-session instruction with nothing
+    # to catch it. Scoped to pay tools only; see tools/pay_guard.py for why not every turn.
+    #
+    # Returning a response from an after_model_callback REPLACES the model's own, which is how
+    # the deterministic rendering gets substituted.
+    return lint_pay_narration(callback_context, llm_response)
 
 
 _TOOL_START_STATE_KEY = "temp:_tool_started_at_{name}"
@@ -194,6 +227,9 @@ def _after_tool_callback(
     error = tool_response.get("error") if isinstance(tool_response, dict) else None
     error_code = error.get("code") if isinstance(error, dict) else None
     observability.log_tool_call(name=tool.name, ms=ms, ok=ok, error_code=error_code)
+    # Ground truth for the pay digit guard, captured at the point the tool handed it back so
+    # there is no chance of the callback re-deriving or mis-copying it.
+    track_pay_payload(tool_context.state, tool.name, tool_response)
     return None
 
 
@@ -208,9 +244,10 @@ def _on_tool_error_callback(
 
 root_agent = LlmAgent(
     name="hivance_copilot",
-    # Cost-optimal default: the copilot's job is "call a tool → 1–2 sentence
-    # summary". Fall back to gemini-2.5-flash which is verified to be available in this project's Vertex AI region.
-    model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
+    # The copilot's job is "pick a tool → read the result → 1–2 sentences", which is what the
+    # flash-lite tier is built for. See DEFAULT_MODEL above and deploy.sh for the cost
+    # reasoning; confirm the id is offered in GOOGLE_CLOUD_LOCATION before changing it.
+    model=os.environ.get("GEMINI_MODEL", DEFAULT_MODEL),
     description="Hivance salon operations copilot.",
     # Dynamic: base prompt + the user's saved memory, resolved per turn.
     instruction=_dynamic_instruction,

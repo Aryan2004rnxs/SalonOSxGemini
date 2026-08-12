@@ -15,6 +15,13 @@ substitutions:
   # Image-capable Gemini model for the generate/edit tool (Phase A4). Overridable here
   # without touching code if a region needs a different id.
   _IMAGE_MODEL: gemini-2.5-flash-image
+  # Chosen on PRICE. gemini-3.5-flash-lite is $0.30/1M in, $2.50/1M out, $0.03/1M cached —
+  # identical to the gemini-2.5-flash it replaces, so ratelimit.py's cost model is unchanged
+  # and test_ratelimit.py's "under 60% of plan revenue" assertion still passes. gemini-3.6-flash
+  # ($1.50/$7.50) would be ~53 paise a turn, ~Rs.1,060/month on an Rs.800 plan, and would fail
+  # that test. See deploy.sh for the full arithmetic.
+  _GEMINI_MODEL: gemini-3.5-flash-lite
+  _ANALYST_MODEL: gemini-3.5-flash-lite
 
 steps:
   - name: gcr.io/cloud-builders/docker
@@ -52,7 +59,7 @@ steps:
       # Scale to zero when idle — no requests, no bill.
       - --min-instances=0
       - --set-secrets=SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_ANON_KEY=SUPABASE_ANON_KEY:latest,DATABASE_URL=DATABASE_URL:latest
-      - --set-env-vars=GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=${_VERTEX_LOCATION},GEMINI_MODEL=gemini-2.5-flash,GEMINI_IMAGE_MODEL=${_IMAGE_MODEL}
+      - --set-env-vars=GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=${_VERTEX_LOCATION},GEMINI_MODEL=${_GEMINI_MODEL},ANALYST_MODEL=${_ANALYST_MODEL},GEMINI_IMAGE_MODEL=${_IMAGE_MODEL}
 
 images:
   - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA

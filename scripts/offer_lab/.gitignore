@@ -13,5 +13,5 @@ out/*
 # EXCEPT the verdict. P14 is the go/no-go artefact that gates session S14, and
 # S14 is told to read it before writing a line. A gate nobody can find in the
 # repo is not a gate.
-!out/verdict.md
-!out/VERDICT.md
+!out/*verdict*.md
+!out/*VERDICT*.md

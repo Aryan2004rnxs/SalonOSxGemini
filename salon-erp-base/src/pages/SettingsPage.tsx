@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   Scissors, IndianRupee, Globe, MessageCircle, Users, Ticket, MapPin,
-  Store, Moon, Sun, LogOut, ChevronRight, LifeBuoy,
+  Store, Moon, Sun, LogOut, ChevronRight, LifeBuoy, Percent, Wallet, CalendarCheck,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -10,6 +10,9 @@ import { Group, Row, Pill, Switch } from './settings/primitives';
 import { useSettingsSummary } from './settings/useSettingsSummary';
 import ServicesScreen from './settings/ServicesScreen';
 import BillingStyleScreen from './settings/BillingStyleScreen';
+import TaxAndDiscountScreen from './settings/TaxAndDiscountScreen';
+import SalaryRulesScreen from './pure-billing/SalaryRulesScreen';
+import PayrollScreen from './settings/PayrollScreen';
 import WhatsAppScreen from './settings/WhatsAppScreen';
 import BranchesScreen from './settings/BranchesScreen';
 import ProfileScreen from './settings/ProfileScreen';
@@ -45,6 +48,9 @@ type Screen =
   | 'salon'
   | 'services'
   | 'billing-style'
+  | 'tax-discounts'
+  | 'salary'
+  | 'payroll'
   | 'booking'
   | 'whatsapp'
   | 'invites'
@@ -90,6 +96,17 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
       return <ServicesScreen onBack={back} onCountChange={handleServiceCount} />;
     case 'billing-style':
       return <BillingStyleScreen onBack={back} />;
+    case 'tax-discounts':
+      return <TaxAndDiscountScreen onBack={back} />;
+    // Both of these were previously reachable ONLY under the Counter plan — SalaryRulesScreen was
+    // imported by exactly one file, pure-billing/PureMoreScreen. So a FULL-plan owner, paying
+    // more, could not set a salary rule or see a pay derivation at all. That was never a plan
+    // gate: canSetSalaryRules has no plan term and the tables are plan-agnostic. It was a missing
+    // link, and this is the link.
+    case 'salary':
+      return <SalaryRulesScreen onBack={back} />;
+    case 'payroll':
+      return <PayrollScreen onBack={back} />;
     case 'booking':
       return <BookingSetupPage onBack={back} />;
     case 'whatsapp':
@@ -153,6 +170,18 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
             onClick={() => setScreen('billing-style')}
           />
         )}
+        {/* Managers can open it read-only — a stylist's commission basis is the terms of their
+            pay, not a secret. Writing is OWNER-only, in RLS and in the screen. */}
+        {isOwnerOrManager && (
+          <Row
+            icon={<Percent size={19} />}
+            label="Tax & discounts"
+            value={summary.taxEnabled === undefined
+              ? undefined
+              : summary.taxEnabled ? 'GST on' : 'No GST'}
+            onClick={() => setScreen('tax-discounts')}
+          />
+        )}
       </Group>
 
       {/* ── Customers ──
@@ -200,6 +229,23 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
             label="Staff"
             value={summary.teamSize !== undefined ? String(summary.teamSize) : undefined}
             onClick={() => setActiveTab('staff')}
+          />
+        )}
+        {/* Everyone sees this — the owner authors rules, everyone else reads what theirs paid
+            them. SalaryRulesScreen forks on canSetSalaryRules internally, so the label is the
+            only thing that changes here. */}
+        <Row
+          icon={<Wallet size={19} />}
+          label={isOwner ? 'Salaries & commission' : 'My pay'}
+          hint={isOwner ? undefined : 'How your pay is worked out'}
+          onClick={() => setScreen('salary')}
+        />
+        {isOwner && (
+          <Row
+            icon={<CalendarCheck size={19} />}
+            label="Payroll"
+            hint="Pay for any date range and see who is still owed"
+            onClick={() => setScreen('payroll')}
           />
         )}
         {isOwnerOrManager && (

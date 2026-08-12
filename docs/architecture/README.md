@@ -89,7 +89,7 @@ rationale in [00-principles.md](00-principles.md); this is the list to keep in y
 | Streaming | **Not built** (S9) — `/api/ai/chat` buffers and returns once |
 | Analyst agent | **In progress** (S6) — [07](07-analyst-agent.md) |
 | Opportunity finder | **Not built** (S5, S10, S12–S14) — [08](08-opportunity-finder.md) |
-| `ai` schema | **In progress** (S4) — next public migration is `025`; `ai` uses `ai_NN_` in a subfolder |
+| `ai` schema | **Built AND APPLIED** (S4) — `ai_01`–`ai_11` live on `xtvobisolpgiinvqpcrv`: 22 tables (RLS on, 2 policies each), 12 functions, seeds 24/21/37. `verify_ai_access.mjs` **12/12 PASS**. `pg_cron` is not installed, so `ai_11`'s four schedules are absent — the functions are installed and callable. **One known defect** in the lifecycle recompute — see [Plan §11](IMPLEMENTATION_PLAN.md) |
 | Owner UI (track U) | **Not built** (S8, S11) — generic `CardMessage` exists; 4 new card kinds + 3 screens needed. [Plan §8b](IMPLEMENTATION_PLAN.md) |
 | Phase 0 | **In progress, synthetic only** (S7) — real-data arm **cancelled**: 23 customers / 6 weeks is ~20× short |
 | Festival seed (S10) | **Data built, schema not** — `docs/data/*.csv` (21 identities, 37 cited instances, runway 2028-03) → `scripts/build_festival_seed.mjs` → `ai_10_seed_festivals.sql`. **Generated; never hand-edit.** `ai_07_festivals.sql` must match its INSERT column lists |

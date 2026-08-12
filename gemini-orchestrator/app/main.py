@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import FastAPI, Header, HTTPException
@@ -42,7 +43,8 @@ from .session import (
     get_thread,
     list_thread_summaries,
 )
-from .supa import download_media
+from .supa import download_media, tenant_client
+from .tools.team_salary import validate_rules_override
 
 # Image types the model accepts inline; mirrors the bucket's allowed_mime_types.
 _ALLOWED_IMAGE_MIME = {"image/png", "image/jpeg", "image/webp"}
@@ -290,6 +292,79 @@ async def chat(body: ChatRequest, authorization: Optional[str] = Header(default=
         parts.append({"type": "text", "text": "I couldn't produce a response. Please try rephrasing."})
 
     return ChatResponse(session_id=session.id, parts=parts)
+
+
+@app.post("/api/ai/salary-rule/accept")
+async def accept_salary_rule(body: dict, authorization: Optional[str] = Header(default=None)) -> dict:
+    """Save a salary rule the assistant drafted and the owner accepted on screen.
+
+    THE MODEL DOES NOT REACH THIS. It runs when the client posts back the `payload` from a card
+    action it rendered — so what gets written is byte-identical to the derivation the owner was
+    looking at, rather than to whatever the model would say on a following turn.
+
+    Why that distinction earns its own endpoint rather than being a tool: a saved pay rule is
+    money, every month, until somebody changes it. If "₹20 per haircut" were misread as
+    percent_of_value 20, a ₹500 haircut would pay ₹100 instead of ₹20 — 5x — and nobody would
+    find out until payday. A tool call cannot be reviewed before it fires; a card can.
+
+    Authorization is not this function's opinion. It runs the INSERT through the caller's own JWT,
+    so migration 028's Salary_Rules_Insert policy (`current_role_name() = 'OWNER'` AND
+    `created_by_user_id = auth.uid()`) is what actually decides — a MANAGER's request writes zero
+    rows however this endpoint is called.
+    """
+    auth = _authenticate(authorization)
+    _require_ai_role(auth)
+
+    staff_user_id = str(body.get("staff_user_id") or "").strip()
+    rules = body.get("rules")
+    effective_from = str(body.get("effective_from") or "").strip()
+
+    if not staff_user_id or not isinstance(rules, list) or not rules:
+        raise HTTPException(status_code=400, detail={
+            "reason": "invalid_request",
+            "message": "A staff member and at least one rule are required.",
+        })
+
+    # Same validator the tool used, so an accept cannot slip past a check the preview applied.
+    cleaned, err = validate_rules_override(rules)
+    if err or not cleaned:
+        raise HTTPException(status_code=400, detail={"reason": "bad_rule", "message": err or "Empty rule."})
+
+    if not auth.org_id:
+        raise HTTPException(status_code=400, detail={
+            "reason": "no_org", "message": "Your session has no salon attached. Sign in again.",
+        })
+
+    client = tenant_client(auth.token)
+    row = {
+        "org_id": auth.org_id,
+        "user_id": staff_user_id,
+        "rules": cleaned,
+        "created_by_user_id": auth.user_id,
+    }
+    if auth.branch_id:
+        row["branch_id"] = auth.branch_id
+    # effective_from is only honoured forward-or-today. Backdating a rule restates months that may
+    # already have been paid, and 033's payroll_conflicts_for_rule exists so that decision is made
+    # deliberately on a screen — not as a side effect of accepting a chat suggestion.
+    today = datetime.now(timezone.utc).date().isoformat()
+    row["effective_from"] = today if (not effective_from or effective_from < today) else effective_from
+
+    try:
+        client.table("staff_salary_rules").insert(row).execute()
+    except Exception as exc:
+        logger.warning("salary rule accept failed for %s: %s", staff_user_id, exc)
+        # RLS returning zero rows and a CHECK violation both land here; neither message is written
+        # for a salon owner, so they get the sentence that is.
+        raise HTTPException(status_code=403, detail={
+            "reason": "not_saved",
+            "message": (
+                "That rule could not be saved. Only the salon owner can set how someone is paid, "
+                "and a rule already set today has to be changed on the Salaries screen."
+            ),
+        })
+
+    return {"ok": True, "effective_from": row["effective_from"], "staff_user_id": staff_user_id}
 
 
 @app.get("/api/ai/sessions", response_model=SessionListResponse)

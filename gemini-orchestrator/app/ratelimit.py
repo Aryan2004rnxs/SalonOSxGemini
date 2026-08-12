@@ -30,7 +30,14 @@ They are used ONLY to write est_cost_paise into the ledger, so you can ask which
 unprofitable before the Google bill arrives. Nothing gates on them, and they being slightly
 stale degrades a report rather than breaking a limit.
 
-    gemini-2.5-flash (Vertex, chat)   $0.30 /1M in   ·  $2.50 /1M out  ·  $0.03 /1M cached in
+    gemini-3.5-flash-lite (chat)      $0.30 /1M in   ·  $2.50 /1M out  ·  $0.03 /1M cached in
+                                      ^ identical to the gemini-2.5-flash this replaced, which
+                                        is why the swap needed no change to any figure below.
+                                        gemini-3.6-flash ($1.50/$7.50) would be ~53 paise a
+                                        turn — ~Rs.1,060/month against an Rs.800 plan at the
+                                        FULL ceiling — and would break the 60%-of-revenue
+                                        assertion in test_ratelimit.py. Do not swap it in
+                                        without re-deriving every limit here.
     Live API native audio             $3.00 /1M audio in  ·  $12.00 /1M audio out
                                       25 audio tokens per second
     gemini-2.5-flash-image            ~$0.039 per image

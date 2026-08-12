@@ -23,8 +23,26 @@ class CardRow(BaseModel):
 
 
 class CardAction(BaseModel):
+    """A button on a card.
+
+    Originally only ever re-prompted the model (`prompt` becomes the next user turn). That is
+    right for "show me last month too" and wrong for anything that WRITES: routing a save back
+    through the model means the thing that gets written is whatever it says next, not what the
+    owner just looked at.
+
+    So `kind` + `payload` were added. The client posts `payload` VERBATIM to the endpoint that
+    `kind` names — currently `accept_salary_rule` → POST /api/ai/salary-rule/accept — which
+    re-validates and writes server-side under the caller's own JWT. The model proposes, the owner
+    confirms what is on screen, the server writes. `model_config` stays permissive and both new
+    fields are Optional so an old-style prompt-only action keeps working unchanged.
+    """
+
+    model_config = {"extra": "allow"}
+
     label: str
-    prompt: str
+    prompt: Optional[str] = None
+    kind: Optional[str] = None
+    payload: Optional[dict] = None
 
 
 class CardPart(BaseModel):

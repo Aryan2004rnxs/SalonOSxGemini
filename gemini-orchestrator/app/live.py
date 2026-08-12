@@ -75,6 +75,7 @@ from .tools.financial import get_financial_summary
 from .tools.salary import get_my_salary
 from .tools.services import get_service_analytics, get_staff_service_breakdown
 from .tools.stylist import get_stylist_metrics
+from .tools.team_salary import get_staff_salary
 
 logger = logging.getLogger("hivance.orchestrator.live")
 
@@ -208,6 +209,20 @@ WHAT YOU CANNOT DO HERE
 # a voice interface has no reliable confirmation step, and "did you just agree to that or was
 # that the radio?" is not a question to leave hanging over a write. Everything here is a
 # question with an answer.
+def _staff_salary_by_voice(
+    staff_name: str, period_from: str, period_to: str, tool_context: Any
+) -> dict:
+    """get_staff_salary with rule-drafting withheld.
+
+    The tool's `rules_override` turns it into a what-if that ends in "save this as their rule".
+    That is fine on screen, where the owner reads the derivation and taps a button. It is not fine
+    by ear: there is no way to review a proposed pay rule in audio, and the declaration this
+    function backs deliberately does not offer the parameter — so it is pinned to [] here rather
+    than left to whatever the model might send.
+    """
+    return get_staff_salary(staff_name, period_from, period_to, [], tool_context=tool_context)
+
+
 LIVE_TOOLS: dict[str, Callable[..., dict]] = {
     "get_my_salary": get_my_salary,
     "get_financial_summary": get_financial_summary,
@@ -216,6 +231,9 @@ LIVE_TOOLS: dict[str, Callable[..., dict]] = {
     "get_catalog_pricing": get_catalog_pricing,
     "get_stylist_metrics": get_stylist_metrics,
     "calculate_commissions": calculate_commissions,
+    # Read-only and owner/manager-gated in its own body, so it belongs here: "what do I owe Rio"
+    # is a question people ask out loud at a counter, and it is the one tool that answers it.
+    "get_staff_salary": _staff_salary_by_voice,
 }
 
 # Hand-written rather than reflected off the Python signatures. The declarations the model sees
@@ -298,15 +316,47 @@ LIVE_TOOL_DECLARATIONS: list[dict] = [
     },
     {
         "name": "calculate_commissions",
-        "description": "Monthly commission payout for every stylist. Owner/Manager only — refuses for stylists.",
+        "description": (
+            "Monthly commission payout for every stylist, from a FLAT rate the caller states. "
+            "Owner/Manager only. There is no recorded catalog percentage to fall back on, so it "
+            "refuses unless flat_amount_per_service is greater than zero — ask for the rate."
+        ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
                 "month": {"type": "STRING", "description": '"YYYY-MM", or empty for the current month.'},
-                "flat_amount_per_service": {"type": "NUMBER", "description": "0 to use the recorded catalog percentage."},
+                # Was "0 to use the recorded catalog percentage", which is no longer true:
+                # migration 032 deprecated commission_earned and the tool now refuses on 0 rather
+                # than returning a table of zeros. A declaration that promises a fallback the
+                # tool does not have makes the model call it wrongly and relay a refusal it
+                # cannot explain.
+                "flat_amount_per_service": {
+                    "type": "NUMBER",
+                    "description": "Rupees per matching service unit. Must be greater than 0.",
+                },
                 "service_keyword": {"type": "STRING", "description": "Service-name filter for a flat rule; empty for all."},
             },
             "required": ["month", "flat_amount_per_service", "service_keyword"],
+        },
+    },
+    {
+        "name": "get_staff_salary",
+        "description": (
+            "What a NAMED colleague, or the whole team, is owed over a date range — with the "
+            "derivation, the discounts that affected it, and any work no pay rule covers. "
+            "Owner/Manager only. For the caller's own pay use get_my_salary."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "staff_name": {
+                    "type": "STRING",
+                    "description": "Who to report on; partial names are fine. Empty for everyone.",
+                },
+                "period_from": {"type": "STRING", "description": 'ISO "YYYY-MM-DD", or empty for the 1st of this month.'},
+                "period_to": {"type": "STRING", "description": 'ISO "YYYY-MM-DD" inclusive, or empty for today.'},
+            },
+            "required": ["staff_name", "period_from", "period_to"],
         },
     },
 ]

@@ -361,6 +361,44 @@
   cursor: pointer;
 }
 
+/* ─── Category tabs ────────────────────────────────────────────────────────────
+   Only rendered above FITS_ON_SCREEN services, so most salons never see them. A horizontal
+   scroller rather than a wrapping row: wrapping pushes the grid down by an unpredictable amount
+   as the catalogue grows, and the tiles are what people came for. */
+
+.pb-cats {
+  display: flex;
+  gap: 0.35rem;
+  overflow-x: auto;
+  margin-bottom: 0.7rem;
+  padding-bottom: 0.15rem;
+  scrollbar-width: none;
+}
+
+.pb-cats::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-cat {
+  flex: none;
+  padding: 0.32rem 0.7rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pb-cat-on {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+}
+
 /* ─── The bill so far ──────────────────────────────────────────────────────── */
 
 .pb-lines {
@@ -372,7 +410,11 @@
 }
 
 .pb-lines-head {
-  padding: 0.6rem 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.6rem 0.6rem 0.6rem 0.85rem;
   border-bottom: 1px solid var(--border-color);
   color: var(--text-tertiary);
   font-size: 0.7rem;
@@ -381,12 +423,37 @@
   text-transform: uppercase;
 }
 
+/* "All by…" — sets the stylist on every line at once. Visually quiet: it is a shortcut, not
+   the primary control, and it must not compete with the per-line pickers below. */
+.pb-bulk-staff {
+  max-width: 9rem;
+  padding: 0.25rem 0.35rem;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 0.7rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Two rows, not four columns.
+   ┌──────────────────────────────────┐
+   │ Haircut                 ₹300  🗑 │
+   │ 👤 Rio Fernandes             ▾   │
+   └──────────────────────────────────┘
+   The stylist gets the full width because who did the work decides who gets paid for it — the
+   old layout gave it 6.5rem beside the price, where real names truncated and nobody looked. */
 .pb-line {
   display: grid;
-  grid-template-columns: 1fr auto auto auto;
+  grid-template-columns: 1fr auto auto;
+  grid-template-areas:
+    "name  price remove"
+    "staff staff staff";
   align-items: center;
   gap: 0.4rem;
-  padding: 0.55rem 0.6rem 0.55rem 0.85rem;
+  padding: 0.55rem 0.6rem 0.6rem 0.85rem;
   border-bottom: 1px solid var(--glass-border);
 }
 
@@ -394,17 +461,128 @@
   border-bottom: none;
 }
 
+/* Scoped to direct children so the shared .pb-line-price-wrap keeps working unchanged in the
+   discount row and the split-payment rows, which are flex and ignore grid-area anyway. */
+.pb-line > .pb-line-name { grid-area: name; }
+.pb-line > .pb-line-price-wrap { grid-area: price; }
+.pb-line > .pb-line-remove { grid-area: remove; }
+.pb-line > .pb-line-staff-row { grid-area: staff; }
+
 .pb-line-name {
   min-width: 0;
   overflow: hidden;
   color: var(--text-primary);
   font-size: 0.85rem;
-  font-weight: 550;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.pb-line-staff,
+.pb-line-staff-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+/* A catalog price, shown not typed. Tabular figures so a column of prices lines up on the
+   decimal — money in a list that jitters is money that is harder to check. */
+.pb-line-fixed {
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Per-line discount. Recessive by default — production has zero line discounts across 113 lines,
+   so this sits quietly on every bill and must not read as something needing attention. It gains
+   a border and the brand accent only once it actually holds a value. */
+.pb-line-disc {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.1rem;
+  padding: 0.2rem 0.3rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  font-size: 0.72rem;
+}
+
+.pb-line-disc-on {
+  border-color: var(--accent-secondary-light);
+  background: var(--accent-secondary-light);
+  color: var(--accent-secondary);
+}
+
+.pb-line-disc-sign {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-line-disc-input {
+  width: 2.6rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font-family: var(--font-family);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-line-disc-input:focus {
+  outline: none;
+}
+
+/* Chrome's number spinners would add two arrows to a 2.6rem field. Same reset the file already
+   applies to .pb-line-price. */
+.pb-line-disc-input::-webkit-outer-spin-button,
+.pb-line-disc-input::-webkit-inner-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+}
+
+.pb-line-disc-input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.pb-line-staff-icon {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+/* Split from .pb-split-method, which keeps the original narrow treatment — that one picks a
+   payment method from four short words and genuinely does fit in 6.5rem. */
+.pb-line-staff {
+  width: 100%;
+  min-width: 0;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-family);
+  font-size: 0.78rem;
+}
+
+/* Unassigned is a blocking state — the charge button is disabled and create_walkin_bill would
+   refuse the line — so it is marked in the same red the file already uses for errors rather than
+   with a softer "hint" colour that reads as decoration. */
+.pb-line-needs-staff {
+  background: rgba(220, 38, 38, 0.03);
+}
+
+.pb-line-needs-staff .pb-line-staff {
+  border-color: rgba(220, 38, 38, 0.45);
+  color: #dc2626;
+}
+
+.pb-line-needs-staff .pb-line-staff-icon {
+  color: #dc2626;
+}
+
 .pb-split-method {
   max-width: 6.5rem;
   padding: 0.35rem 0.4rem;
@@ -720,6 +898,73 @@
   gap: 0.4rem;
   padding: 0.5rem 0.6rem 0.5rem 0.85rem;
   border-bottom: 1px solid var(--glass-border);
+}
+
+/* One rule, in three stacked parts: which KIND, then the service and amount, then what the
+   service name actually resolves to. The old single-line layout had no room for the third, which
+   is the one that stops a rule silently paying on the wrong services. */
+.sal-rule-row-v2 {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.7rem 0.6rem 0.7rem 0.85rem;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.sal-rule-row-v2:last-of-type {
+  border-bottom: none;
+}
+
+.sal-rule-main {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+/* A segmented control, and a CHANGEABLE one. Previously the kind was chosen by one of two
+   identically-styled dashed pills and then frozen — a wrong pick meant deleting the row. */
+.sal-kind {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+}
+
+.sal-kind-opt {
+  padding: 0.25rem 0.7rem;
+  border: none;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sal-kind-on {
+  background: var(--accent-primary);
+  color: var(--accent-primary-fg);
+}
+
+/* The resolved set. Quiet by default — it is confirmation, not a warning — but red when a group
+   matches nothing, because that rule would pay zero and the owner would not otherwise find out
+   until somebody's payslip was short. */
+.sal-matches {
+  color: var(--accent-secondary);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.sal-matches-idle {
+  color: var(--text-tertiary);
+}
+
+.sal-matches-none {
+  color: #dc2626;
 }
 
 .sal-remove {

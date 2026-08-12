@@ -33,7 +33,13 @@ from .prompts import ANALYST_SYSTEM_PROMPT
 
 analyst = LlmAgent(
     name="analyst",
-    model=os.environ.get("ANALYST_MODEL", os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")),
+    # ANALYST_MODEL exists so the specialist can be escalated independently of the master —
+    # it plans multi-step work and is the one path that would benefit from more reasoning. It
+    # deliberately starts LEVEL with the master: test_master_routing.py's fixtures should decide
+    # whether escalating pays, rather than a guess from the version number. Note an analyst turn
+    # is 5-7 model calls with growing context, so escalating it needs its own ratelimit.py cost
+    # estimate, not the flat 12-paise chat figure.
+    model=os.environ.get("ANALYST_MODEL", os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")),
     description=(
         "Answers questions that need a plan: comparisons, hypotheticals, "
         "multi-step arithmetic, and derivations no single lookup tool covers. "

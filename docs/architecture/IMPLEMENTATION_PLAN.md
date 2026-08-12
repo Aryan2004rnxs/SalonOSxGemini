@@ -555,6 +555,28 @@ end.
 
 ## 11. Open questions
 
+### KNOWN DEFECT — `ai_11`'s lifecycle recompute has no minimum-gap floor (found 2026-08-11)
+
+`ai_11_cron.sql:182` classifies `AT_RISK` on `days_since / gap_days >= 2.0` with **no floor on
+`gap_days`**. A customer with two visits one day apart gets `current_gap_days = 1.00` and
+`interval_basis = 'SINGLE_GAP'`, so they read as `AT_RISK` **two days later** at a ratio of 12×.
+
+**This is already producing wrong rows in production.** The recompute was run once by hand
+(`computed_at` 2026-08-11 11:40 UTC): 51 rows, of which **7 are `AT_RISK` and all 7 are
+spurious** — every one has `gap_days` of 1.00 or 3.00 off 2–4 visits. That is 14% of the table
+wrong, and it is exactly the thin-data degeneracy Phase 0's `THIN` archetype exists to catch.
+
+**Harmless today, load-bearing later.** Nothing reads `ai.customer_lifecycle` yet. But E5
+eligibility filters on lifecycle state and E8 (churned) gates on it, so both would silently
+mis-target. The plan already specifies the right guard in two other places — `service_floor_days`
+per cadence class (L3) and the ≥30-observation support floor (L2) — neither of which reaches the
+`CUSTOMER_MEDIAN` level with `gap_count = 1`.
+
+**Fix shape:** a new `ai_12` (migrations are append-only — do NOT edit `ai_11`) that wraps
+`gap_days` in a floor before the ratio test, and treats a single sub-floor gap as `NO_HISTORY`
+rather than as a cadence. **Do not enable `pg_cron` before this lands** — the nightly job would
+rewrite these rows wrong every night instead of once.
+
 Blocking, in order:
 
 0. **A Postgres connection string for `xtvobisolpgiinvqpcrv`** — blocks G1 and G2, which

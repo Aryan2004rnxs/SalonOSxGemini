@@ -36,11 +36,35 @@ export interface BillLine {
   quantity: number;
   /** null for an ad-hoc service typed at the counter. */
   catalogItemId: string | null;
-  /** Who performed it. Defaults to whoever is billing. */
+  /**
+   * Who PERFORMED the service. Empty string until somebody picks — deliberately NOT defaulted
+   * to whoever is billing.
+   *
+   * It used to default to the biller, and both layers did it: this file fell back to
+   * `fallbackStaffId`, and create_walkin_bill did `COALESCE(x.staff_user_id, v_user_id)`. On a
+   * counter where one person rings up while others work the chairs that silently credits every
+   * service to the till — the performer is under-paid and the biller over-paid, with no error
+   * either way. Sayali's two staff show ZERO recorded work month-to-date for exactly this
+   * reason, while the org has seven billed lines.
+   *
+   * Migration 032 closed the server half (an unattributed line is now refused). This is the
+   * client half.
+   */
   staffId: string;
-  /** From catalog_items.default_commission_percent, for the preview only — the server
-   *  recomputes it from the catalog so a tampered client cannot inflate a payout. */
-  commissionPercent?: number;
+  /**
+   * Rupees off THIS line. The only channel by which a line may deviate from the rate card.
+   *
+   * Before this existed, `price` was an editable input and a discount was expressed by typing a
+   * lower number — which meant the same economic fact had two encodings ("₹100" vs "₹150 less
+   * ₹50") and nothing downstream could tell a bespoke price from a discount. Worse, under the
+   * SALON_ABSORBS pay policy commission is computed on the rate card, so typing a HIGHER price
+   * and discounting it back inflated the commission base while the customer paid the same.
+   *
+   * So: catalog prices are now a snapshot the counter cannot edit, and every rupee of deviation
+   * is a discount with a sign. Ad-hoc lines still take a typed price — they have no rate card to
+   * deviate from.
+   */
+  discount: number;
 }
 
 export interface PaymentRow {
@@ -66,10 +90,29 @@ export interface BillTotals {
  * clamp in the UI than to have the charge fail at the last tap.
  */
 export function computeTotals(lines: BillLine[], discountInput: number | string): BillTotals {
-  const subtotal = round2(lines.reduce((sum, l) => sum + l.price * Math.max(1, l.quantity), 0));
+  // Deliberately the same shape as create_walkin_bill's SUM (migration 029:184-187):
+  // qty * unit_price - line_discount_amount, per line, then the bill discount off the total.
+  // A line discount is clamped to that line so a typo cannot make a line negative and drag the
+  // subtotal down — the RPC would reject the bill and the counter would see a failure at the
+  // last tap instead of a clamp while they type.
+  const subtotal = round2(lines.reduce((sum, l) => {
+    const gross = l.price * Math.max(1, l.quantity);
+    return sum + gross - Math.min(Math.max(l.discount || 0, 0), gross);
+  }, 0));
   const requested = typeof discountInput === 'number' ? discountInput : parseFloat(discountInput) || 0;
   const discount = round2(Math.min(Math.max(requested, 0), subtotal));
   return { subtotal, discount, total: round2(Math.max(0, subtotal - discount)) };
+}
+
+/** Total given away across the bill — per-line discounts plus the bill-level one. Shown so the
+ *  counter can see what was discounted, which is also what the AI has to disclose when it works
+ *  out pay (a discount the owner cannot see is one they cannot argue with). */
+export function totalGivenAway(lines: BillLine[], billDiscount: number): number {
+  const perLine = lines.reduce((sum, l) => {
+    const gross = l.price * Math.max(1, l.quantity);
+    return sum + Math.min(Math.max(l.discount || 0, 0), gross);
+  }, 0);
+  return round2(perLine + Math.max(billDiscount, 0));
 }
 
 /**
@@ -103,37 +146,48 @@ export function splitTotal(split: { amount: number }[]): number {
   return round2(split.reduce((s, p) => s + p.amount, 0));
 }
 
-/**
- * What a line earns its stylist, from the catalog's percentage.
+/*
+ * computeLineCommission() used to live here — it multiplied a line by
+ * catalog_items.default_commission_percent to preview what a stylist would earn.
  *
- * PREVIEW ONLY. create_walkin_bill recomputes this server-side from catalog_items, because a
- * commission the client could set is a payout the client could inflate. The two use the same
- * formula — line net of its own discount, times the catalog percent, rounded half-up — so the
- * number shown at the counter is the number stored.
+ * Deleted in migration 032's wave, not merely unused: `default_commission_percent` is 0.00 on
+ * all 153 catalog items in production and has no UI that writes it, so the function returned 0
+ * for every line in every salon that has ever existed. Its output was displayed nowhere and
+ * `commission_earned` is no longer written at all. Pay comes from staff_salary_rules, computed
+ * by services/compute/commission_calc.py and previewed by src/lib/salary.ts's computeSalary().
  *
- * Worth knowing: this returns 0 for every service in every existing salon, because
- * `default_commission_percent` has no UI yet and is 0.00 everywhere. That is a real gap, not a
- * bug here — and it is also why salary is computed from rules × recorded services rather than
- * from the stored commission column.
+ * Keeping a plausible-looking commission helper around invites the next person to wire it up
+ * and reintroduce the second source of truth this whole change exists to remove.
  */
-export function computeLineCommission(line: BillLine): number {
-  const percent = line.commissionPercent ?? 0;
-  if (percent <= 0) return 0;
-  const net = line.price * Math.max(1, line.quantity);
-  return round2((net * percent) / 100);
+
+/** Lines still missing a stylist. The charge button is blocked on this being empty. */
+export function unattributedLines(lines: BillLine[]): BillLine[] {
+  return lines.filter(l => !l.staffId);
 }
 
-/** The `p_lines` payload for create_walkin_bill (migration 029). */
-export function buildLinePayload(lines: BillLine[], fallbackStaffId: string) {
-  return lines.map(l => ({
-    catalog_item_id: l.catalogItemId,
-    item_name: l.name,
-    staff_user_id: l.staffId || fallbackStaffId,
-    unit_price: round2(l.price),
-    quantity: Math.max(1, l.quantity),
-    line_discount_amount: 0,
-    // Deliberately omitted for catalog services so the server derives it. Sent only for ad-hoc
-    // lines, which have no catalog row and therefore no percentage to derive from.
-    ...(l.catalogItemId ? {} : { commission_earned: 0 }),
-  }));
+/**
+ * The `p_lines` payload for create_walkin_bill (migrations 029, 032).
+ *
+ * Takes NO fallback staff id, on purpose. It used to accept one and substitute it for any line
+ * without a stylist, which meant the server's own guard could never fire — the payload always
+ * looked complete. Both halves now refuse: the UI blocks the charge and the RPC raises.
+ *
+ * commission_earned is no longer sent at all. Migration 032 stopped the RPC writing it (the
+ * column is 0.00 on every line ever created and is now marked deprecated), so passing it would
+ * be sending a value nothing consumes.
+ */
+export function buildLinePayload(lines: BillLine[]) {
+  return lines.map(l => {
+    const gross = round2(l.price * Math.max(1, l.quantity));
+    return {
+      catalog_item_id: l.catalogItemId,
+      item_name: l.name,
+      staff_user_id: l.staffId,
+      unit_price: round2(l.price),
+      quantity: Math.max(1, l.quantity),
+      // Clamped to the line, matching computeTotals — the RPC rejects a bill whose discount
+      // exceeds it, and the two must agree or the button lies about what will happen.
+      line_discount_amount: round2(Math.min(Math.max(l.discount || 0, 0), gross)),
+    };
+  });
 }

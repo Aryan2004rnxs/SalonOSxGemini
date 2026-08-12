@@ -24,6 +24,7 @@ export interface SettingsSummary {
   whatsappAvailable?: boolean;
   pendingInvites?: number;
   teamSize?: number;
+  taxEnabled?: boolean;
 }
 
 export function useSettingsSummary(enabled: boolean) {
@@ -94,6 +95,21 @@ export function useSettingsSummary(enabled: boolean) {
           whatsappAvailable: Boolean(perms.data?.is_premium_enabled),
           whatsappOn: Boolean(perms.data?.is_premium_enabled && settings.data?.is_enabled),
         };
+      })());
+    }
+
+    if (isOwnerOrManager && branchId) {
+      jobs.push((async () => {
+        // No row is the normal state — resolve_salon_settings() reads an absent row as the
+        // defaults, and the default is GST off. So "no row" and "tax_enabled false" mean the
+        // same thing here and both render "No GST".
+        const { data, error } = await supabase
+          .from('salon_settings')
+          .select('tax_enabled')
+          .eq('branch_id', branchId)
+          .maybeSingle();
+        if (error) return {};
+        return { taxEnabled: Boolean(data?.tax_enabled) };
       })());
     }
 

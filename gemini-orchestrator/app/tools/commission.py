@@ -23,16 +23,19 @@ def calculate_commissions(
     Owner/Manager only. For one person's own pay — any role — use get_my_salary instead, which
     also shows the full derivation.
 
-    By default (flat_amount_per_service = 0) it uses the commission already
-    recorded on each bill line (your catalog's percentage). If
-    flat_amount_per_service > 0, lines whose service name contains
-    service_keyword instead earn that flat rupee amount per unit — e.g. "₹20 per
-    haircut" is flat_amount_per_service=20, service_keyword="haircut". Scoped by
-    RLS to the caller's salon.
+    Requires a flat rule: lines whose service name contains service_keyword earn
+    flat_amount_per_service per unit — "₹20 per haircut" is
+    flat_amount_per_service=20, service_keyword="haircut". Scoped by RLS to the
+    caller's salon.
+
+    If the user has not told you a rate, ASK for one rather than calling this with
+    0 — there is no commission percentage recorded anywhere in the product, so
+    there is nothing to fall back on and the tool will refuse.
 
     Args:
         month: Target month "YYYY-MM" (e.g. "2026-07"). Empty string = current month.
-        flat_amount_per_service: Flat ₹ per matching service unit. 0 = use the recorded percentage.
+        flat_amount_per_service: Flat ₹ per matching service unit. Must be greater
+            than 0; pass the rate the user stated.
         service_keyword: Case-insensitive service-name filter for the flat rule. Empty = all services.
     """
     role = role_from_state(tool_context.state)
@@ -51,9 +54,31 @@ def calculate_commissions(
     keyword = (service_keyword or "").strip().lower()
     flat = float(flat_amount_per_service or 0)
 
+    # WITHOUT a flat rule there is nothing to compute. The old default path summed
+    # invoice_line_items.commission_earned, which is 0.00 on every line ever written (nothing
+    # populates it, and catalog_items.default_commission_percent is 0.00 on all 153 items) — so
+    # it returned a neat table of zeros and the model reported it as "everyone earned ₹0".
+    #
+    # Refusing with a reason is the honest answer, and it is the one the prompt knows how to
+    # relay. Doc 00 I7: NO_DATA and NOT_PERMITTED must never be dressed up as a value.
+    if flat <= 0:
+        return {
+            "ok": False,
+            "reason": "no_commission_model",
+            "month": label,
+            "message": (
+                "No commission rate is recorded against the service menu, so a payout cannot be "
+                "worked out from the bills alone. Ask how each person is paid — a flat ₹ per "
+                "service, a share of the bill, or a base salary — then either pass "
+                "flat_amount_per_service, or set it once under More → Salaries & commission so "
+                "every future answer uses it. Do NOT state a figure, and do NOT say anyone "
+                "earned ₹0 — nothing has been calculated."
+            ),
+        }
+
     lines = (
         client.table("invoice_line_items")
-        .select("staff_user_id, item_name, quantity, commission_earned, created_at")
+        .select("staff_user_id, item_name, quantity, created_at")
         .gte("created_at", start_iso)
         .lt("created_at", end_iso)
         .execute()
@@ -66,8 +91,9 @@ def calculate_commissions(
             continue
         qty = float(r.get("quantity") or 0)
         name = r.get("item_name") or ""
-        use_flat = flat > 0 and (not keyword or keyword in name.lower())
-        commission = flat * qty if use_flat else float(r.get("commission_earned") or 0)
+        # Only the lines the keyword actually matches earn the flat rate; the rest earn nothing
+        # from THIS rule, which is different from earning nothing at all.
+        commission = flat * qty if (not keyword or keyword in name.lower()) else 0.0
         entry = agg.setdefault(sid, {"commission": 0.0, "services": 0})
         entry["commission"] += commission
         entry["services"] += int(qty)
@@ -85,10 +111,9 @@ def calculate_commissions(
     ]
     total = sum(p["commission"] for p in payouts)
 
-    if flat > 0:
-        rule = f"₹{int(flat)}/unit" + (f" on '{service_keyword}'" if keyword else " on all services")
-    else:
-        rule = "catalog percentage"
+    # flat > 0 is guaranteed by the guard above, so there is no "catalog percentage" branch any
+    # more — that path only ever produced zeros.
+    rule = f"₹{int(flat)}/unit" + (f" on '{service_keyword}'" if keyword else " on all services")
 
     card_rows = [{"label": p["name"], "value": inr(p["commission"])} for p in payouts[:8]]
     card_rows.append({"label": f"Total payout · {rule}", "value": inr(total), "emphasis": True})

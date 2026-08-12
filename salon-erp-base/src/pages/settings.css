@@ -228,6 +228,99 @@
   color: var(--text-tertiary);
 }
 
+/* ---------- Payroll ---------- */
+
+/* Period presets. Horizontal scroller for the same reason the billing screen's category tabs
+   are: wrapping would push the list of people down by an unpredictable amount. */
+.pay-presets {
+  display: flex;
+  gap: 0.35rem;
+  overflow-x: auto;
+  margin-bottom: 0.6rem;
+  padding: 0 0.1rem 0.15rem;
+  scrollbar-width: none;
+}
+
+.pay-presets::-webkit-scrollbar {
+  display: none;
+}
+
+/* One adjustment: kind, reason, amount, remove. The reason takes the flexible column because it
+   is the field that stops a figure on somebody's payslip being unexplainable later. */
+.pay-adj {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0.6rem 0.55rem 1.25rem;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.pay-adj:last-of-type {
+  border-bottom: none;
+}
+
+.pay-adj-label {
+  min-width: 0;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-family);
+  font-size: 0.78rem;
+}
+
+.pay-adj-label:disabled {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+/* An editable value living in a row's trailing slot — a rate, a GSTIN. Deliberately borrows
+   .set-row-value's typography so a field and a read-only value look like the same thing until
+   you touch it: on a settings list, a boxed input shouts louder than the setting it holds.
+   Committed on blur (see TaxAndDiscountScreen), so there is no save button to align with. */
+.set-inline-input {
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+}
+
+.set-inline-input:focus {
+  outline: none;
+  /* The underline is the only affordance it needs — it says "editable" without adding a box. */
+  border-bottom: 1px solid var(--accent-primary);
+}
+
+.set-inline-input:disabled {
+  color: var(--text-tertiary);
+}
+
+/* A 3rem numeric field has no room for two spinner arrows. */
+.set-inline-input::-webkit-outer-spin-button,
+.set-inline-input::-webkit-inner-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+}
+
+.set-inline-input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+/* Explanatory line under a group. The hub's rule is that a row shows its value and never a
+   description — but a POLICY choice needs one sentence of consequence somewhere, and under the
+   group is where it does not compete with the rows. */
+.set-caption {
+  margin: 0.5rem 0.35rem 0;
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
 .set-row-value {
   font-size: 0.875rem;
   font-weight: 500;
