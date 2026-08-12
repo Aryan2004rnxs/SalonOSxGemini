@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Plus, Search, Pencil, Loader2, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
+import { capabilitiesFor } from '../../lib/capabilities';
 import { DetailScreen, Switch, Empty, SkeletonRows } from './primitives';
 
 /**
@@ -12,8 +13,20 @@ import { DetailScreen, Switch, Empty, SkeletonRows } from './primitives';
  * of it at z-index 1000). A modal over a modal is unusable one-handed on a phone, so the
  * list is now a real screen and only the add/edit form is a sheet.
  *
- * Query and mutation shapes are unchanged from the original — same table, same columns,
- * same org/branch scoping, so RLS behaves identically.
+ * ── READ FOR EVERYONE, WRITE FOR THE OWNER ────────────────────────────────────────────
+ *
+ * This screen shipped fully editable for every role, on the stated grounds that
+ * catalog_items had no role predicate in RLS. It didn't, and that was the hole rather than
+ * the licence: an APPRENTICE could add services, rewrite prices, and hide them — org-wide,
+ * because catalog_items is scoped by org_id with a nullable branch_id, so an edit made at
+ * one counter reached every counter in the salon.
+ *
+ * Migration 037 closed it in Postgres (SELECT for the org, INSERT/UPDATE for OWNER, no
+ * DELETE for anyone). This screen now agrees with that: everyone still reaches the list,
+ * because knowing the price is part of billing, but the three controls that write — add,
+ * edit, show/hide — are rendered only for an owner. A disabled button that explains itself
+ * would be the alternative; three of them on every row is noise, and the list reads better
+ * as what it is for a stylist: the rate card.
  */
 
 export interface CatalogItem {
@@ -84,6 +97,7 @@ export default function ServicesScreen({ onBack, onCountChange }: Props) {
   // over the whole object but the dep list names its properties.
   const orgId = workspace?.orgId;
   const branchId = workspace?.branchId;
+  const canEdit = capabilitiesFor(workspace?.planCode, workspace?.role).canEditServices;
 
   const fetchServices = useCallback(async () => {
     if (!orgId) { setLoading(false); return; }
@@ -218,13 +232,19 @@ export default function ServicesScreen({ onBack, onCountChange }: Props) {
       <DetailScreen
         title="Services & prices"
         onBack={onBack}
-        intro="These are the services you can bill. Turn one off to hide it from the billing screen without deleting its history."
+        intro={
+          canEdit
+            ? 'These are the services you can bill. Turn one off to hide it from the billing screen without deleting its history.'
+            : 'The services and prices you can bill. Only the salon owner can change them — ask them if something here is wrong.'
+        }
       >
-        <div className="set-action">
-          <button type="button" className="btn btn-primary" onClick={openAdd}>
-            <Plus size={18} /> Add a service
-          </button>
-        </div>
+        {canEdit && (
+          <div className="set-action">
+            <button type="button" className="btn btn-primary" onClick={openAdd}>
+              <Plus size={18} /> Add a service
+            </button>
+          </div>
+        )}
 
         {services.length > 6 && (
           <div className="set-search">
@@ -245,7 +265,11 @@ export default function ServicesScreen({ onBack, onCountChange }: Props) {
           ) : services.length === 0 ? (
             <Empty
               title="No services yet"
-              text="Add your first service — a haircut, a shave, a facial — and it will show up on the billing screen."
+              text={
+                canEdit
+                  ? 'Add your first service — a haircut, a shave, a facial — and it will show up on the billing screen.'
+                  : 'Nothing has been added to the price list yet. The salon owner sets this up.'
+              }
             />
           ) : filtered.length === 0 ? (
             <Empty title="No matches" text={`Nothing here matches "${query.trim()}".`} />
@@ -261,19 +285,26 @@ export default function ServicesScreen({ onBack, onCountChange }: Props) {
                     {service.is_active ? '' : ' · Hidden'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="set-icon-btn"
-                  onClick={() => openEdit(service)}
-                  aria-label={`Edit ${service.name}`}
-                >
-                  <Pencil size={17} />
-                </button>
-                <Switch
-                  checked={service.is_active}
-                  onChange={() => handleToggleActive(service)}
-                  label={`Show ${service.name} on the billing screen`}
-                />
+                {canEdit && (
+                  <>
+                    <button
+                      type="button"
+                      className="set-icon-btn"
+                      onClick={() => openEdit(service)}
+                      aria-label={`Edit ${service.name}`}
+                    >
+                      <Pencil size={17} />
+                    </button>
+                    {/* Hiding a service withdraws it from every till in the salon and from the
+                        public booking page, so it is an owner's call for the same reason the
+                        price is — not a lesser one because it is a toggle. */}
+                    <Switch
+                      checked={service.is_active}
+                      onChange={() => handleToggleActive(service)}
+                      label={`Show ${service.name} on the billing screen`}
+                    />
+                  </>
+                )}
               </div>
             ))
           )}

@@ -149,10 +149,11 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
           The things a salon owner touches often, in the order a day touches them:
           the price list, then how the till behaves.
 
-          Services is deliberately open to every role, matching the previous screen — the
-          catalog_items RLS policy has no role predicate, so a stylist could always read
-          and edit the rate card here. Narrowing it would be a separate decision, not a
-          side effect of a redesign. */}
+          The Services row is open to every role, but the SCREEN behind it is read-only unless
+          you are the owner. That narrowing did eventually happen, in migration 037: the
+          catalog_items policy this comment used to cite as having "no role predicate" was
+          letting any stylist rewrite every price in the salon. Reading stays open because
+          billing needs the price; see capabilities.canEditServices. */}
       <Group label="Your counter">
         <Row
           icon={<Scissors size={19} />}

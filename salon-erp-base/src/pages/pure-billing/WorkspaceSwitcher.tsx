@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Building2, Check, MapPin, Store, X, Loader2 } from 'lucide-react';
+import { AlertCircle, Building2, Check, MapPin, Store, X, Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -42,9 +42,34 @@ interface MembershipRow {
  *
  * plan_code is per-BRANCH (migration 027), so one org can hold a Counter branch and a Full
  * branch. selectWorkspace re-reads it, which means switching can swap the shell out from under
- * this component. That is correct and is why the sheet closes itself before awaiting: unmounting
- * mid-await would otherwise set state on a dead component.
+ * this component.
+ *
+ * ── WHY IT NO LONGER CLOSES BEFORE IT SWITCHES ────────────────────────────────────────────
+ *
+ * It used to call onClose() and THEN await, to avoid setting state after the shell swap
+ * unmounted it. That is what made tapping another salon look like a dead button: the sheet
+ * vanished, selectWorkspace's `{ error }` was dropped on the floor, and whether the switch
+ * had worked, been refused ("you are not assigned to work at this branch"), or been rate-
+ * limited by the token mint was completely invisible. A control that dismisses itself on
+ * failure is indistinguishable from one that does nothing.
+ *
+ * So it now awaits first and closes only on success. The unmount concern it was avoiding is
+ * not real: a setState on an unmounted component has been a silent no-op since React 18, and
+ * the failure path — the only one that sets state after the await — cannot have unmounted
+ * anything, because nothing changed.
  */
+/**
+ * Postgres raises its refusals with a shouted prefix — 'ACCESS DENIED: You are not assigned to
+ * work at this branch.' The sentence after the colon is already written for a person; the prefix
+ * is for a log. Kept as a display-only transform so the messages themselves stay in the database
+ * next to the rules that raise them.
+ */
+function humanise(message: string): string {
+  const stripped = message.replace(/^(ACCESS DENIED|INVALID REQUEST)\s*:\s*/i, '').trim();
+  if (!stripped) return 'Could not switch. Try again.';
+  return stripped.charAt(0).toUpperCase() + stripped.slice(1);
+}
+
 interface Props {
   onClose: () => void;
   /** Where to send someone who has nowhere to switch — the hub holding "Join another salon". */
@@ -57,6 +82,7 @@ export default function WorkspaceSwitcher({ onClose, onGoToSettings }: Props) {
   const [orgs, setOrgs] = useState<OrgOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState('');
 
   const orgId = workspace?.orgId;
   const role = workspace?.role;
@@ -124,9 +150,14 @@ export default function WorkspaceSwitcher({ onClose, onGoToSettings }: Props) {
     async (nextOrgId: string, nextBranchId?: string) => {
       if (busy) return;
       setBusy(nextBranchId ?? nextOrgId);
-      // Close first: switching a branch can flip plan_code, which swaps this whole shell out.
+      setError('');
+      const { error: switchError } = await selectWorkspace(nextOrgId, nextBranchId);
+      if (switchError) {
+        setError(humanise(switchError));
+        setBusy(null);
+        return;
+      }
       onClose();
-      await selectWorkspace(nextOrgId, nextBranchId);
     },
     [busy, onClose, selectWorkspace]
   );
@@ -156,6 +187,16 @@ export default function WorkspaceSwitcher({ onClose, onGoToSettings }: Props) {
           </div>
         ) : (
           <>
+            {/* Above the list, not inside a row: the reason a switch failed is about the move,
+                and it has to survive the row's busy state resetting. role="alert" so it is
+                announced — nothing else on screen changes when a switch is refused. */}
+            {error && (
+              <div className="ws-switcher-error" role="alert">
+                <AlertCircle size={16} />
+                <span>{error}</span>
+              </div>
+            )}
+
             {/* Shown even when there is only ONE branch, which is the common case and used to
                 render nothing at all. A list of one, ticked, answers "which till am I on?" —
                 a question people ask at a shared counter — and makes the single-branch state

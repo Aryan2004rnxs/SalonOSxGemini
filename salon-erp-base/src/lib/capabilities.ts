@@ -17,7 +17,9 @@
  *   • Postgres — migration 027 adds a RESTRICTIVE policy keyed on `current_plan_code()` to
  *     customers, appointments, campaigns and WhatsApp. A BILLING_ONLY session gets zero rows
  *     from those tables no matter what this file says, and `current_plan_code()` reads the
- *     branch row rather than the JWT claim so a stale token doesn't extend access.
+ *     branch row rather than the JWT claim so a stale token doesn't extend access. Migration
+ *     037 does the same job for the role axis on catalog_items: writes are OWNER-only in
+ *     policy, so `canEditServices: false` hides a button that would be refused anyway.
  *   • The AI tool bodies — a tool refuses in its own body and returns NOT_PERMITTED, never by
  *     being omitted from a prompt.
  *
@@ -39,10 +41,36 @@ export interface Capabilities {
    *  APPRENTICE only ever load their own bills — so this is deliberately true for everyone
    *  rather than gated to owners. A stylist checking their own day's takings is the point. */
   canSeeFinance: boolean;
-  /** Edit services and prices. Open to every role, matching the existing deliberate choice in
-   *  SettingsPage.tsx — catalog_items RLS has no role predicate and a stylist correcting a
-   *  price mid-bill is normal. */
+  /**
+   * Add a service, change its price or duration, or hide it. OWNER only, both plans.
+   *
+   * This was `true` for every role, and the comment here justified that with "catalog_items RLS
+   * has no role predicate" — which was accurate and was the bug. That table's only policy was
+   * `FOR ALL USING (org_id = <jwt org>)`, so an APPRENTICE could rewrite every price in the
+   * salon, hide services, and DELETE rows, from any till. Because catalog_items is scoped by
+   * org_id with a nullable branch_id, one stylist's edit landed on every counter in the
+   * business. Migration 037 replaces that policy with SELECT for the org, INSERT/UPDATE for
+   * OWNER, and no DELETE policy at all — so this boolean now MIRRORS the database instead of
+   * excusing it.
+   *
+   * MANAGER is deliberately excluded. This table is the commission basis (migrations 028, 032),
+   * and every other money-shaped write is already OWNER-only: salary rules, the payroll RPCs,
+   * tax and discount settings.
+   *
+   * READING is untouched and open to everyone — see canSeeServices. A stylist has to know the
+   * price to charge it, which is the real need the old `true` was serving.
+   */
   canEditServices: boolean;
+  /**
+   * Open "Services & prices" at all. Every role, both plans — read-only unless
+   * canEditServices, which is what the screen itself checks to decide whether to render the
+   * add button, the pencil and the show/hide toggle.
+   *
+   * A separate capability rather than an implicit `true` because the two questions now have
+   * different answers, and the screen is reached from three places (both settings hubs and the
+   * Counter shell's Services tab) that each need to ask the read question, not the write one.
+   */
+  canSeeServices: boolean;
   /**
    * Ask the AI copilot anything — OWNER/MANAGER only, on both plans.
    *
@@ -116,7 +144,8 @@ export function capabilitiesFor(plan: PlanCode | string | null | undefined, role
   return {
     canBill: true,
     canSeeFinance: true,
-    canEditServices: true,
+    canEditServices: isOwner,
+    canSeeServices: true,
     // Not plan-gated: an owner on Counter gets the assistant, a stylist on Full does not.
     // The axis here is trust and cost, not entitlement.
     canUseAI: isOwnerOrManager,

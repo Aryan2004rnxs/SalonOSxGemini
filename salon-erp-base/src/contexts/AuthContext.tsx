@@ -187,6 +187,13 @@ async function fetchWorkspaceDetails(
   return { orgName, branchName, salonType, workflowMode, enableWallets, enableWhatsapp, planCode };
 }
 
+/**
+ * Pick a branch of `orgId` this user may stand at, and stamp it into the JWT.
+ *
+ * Only correct for the org the session is ALREADY in: `branches`' single SELECT policy is
+ * `org_id = <the JWT's current org>` (migration 001 dropped the public read), so the query
+ * below returns zero rows for any other org. For a cross-org move use switchOrgContext.
+ */
 async function findActiveBranch(orgId: string): Promise<string | null> {
   const { data: branches } = await supabase
     .from('branches')
@@ -205,6 +212,58 @@ async function findActiveBranch(orgId: string): Promise<string | null> {
     if (!error) return b.id;
   }
   return null;
+}
+
+/**
+ * Move the session to ANOTHER org, landing on a branch the user is entitled to.
+ *
+ * ── WHY THE SERVER HAS TO CHOOSE THE BRANCH ───────────────────────────────────────────────
+ *
+ * This used to be done here: query the target org's active branches, take the first, hand it
+ * to set_user_context. It could never work. `branches` is readable only where
+ * `org_id = <the JWT's CURRENT org>`, so the lookup returned zero rows, and
+ * set_user_context(org, NULL) then SUCCEEDS — its branch validation is wrapped in
+ * `IF target_branch_id IS NOT NULL`, so a null skips every check and is stamped as-is.
+ *
+ * The user therefore arrived at the other salon with branch_id = null: nothing branch-scoped
+ * resolved, plan_code could not be read so the shell fell back to FULL, and resolveWorkspace's
+ * SIGNED_IN handler then raced this function trying to repair it — each attempt costing another
+ * token mint against the auth-bridge's 5-per-minute limit, until the switch silently 429'd and
+ * did nothing at all.
+ *
+ * switch_org_context (migration 037) does the pick inside the same SECURITY DEFINER boundary
+ * that owns the authorization: an owner gets their org's oldest active branch, everyone else
+ * gets the oldest they are ASSIGNED to, and being assigned to none is a refusal rather than a
+ * null. It returns the branch it chose.
+ */
+async function switchOrgContext(orgId: string): Promise<{ branchId: string | null; error?: string }> {
+  const { data, error } = await supabase.rpc('switch_org_context', { target_org_id: orgId });
+  if (!error) return { branchId: (data as string | null) ?? null };
+
+  // PGRST202 = no such function in the schema cache, i.e. 037 is not applied yet. Same
+  // deploy-order tolerance as fetchWorkspaceDetails' 42703 retry: this app auto-deploys on
+  // push while migrations are applied by hand, so the bundle can be live before the function
+  // is. Anything else is a real refusal and is surfaced.
+  if (error.code !== 'PGRST202') return { branchId: null, error: error.message };
+
+  // Pre-037 path: move the org with no branch, refresh so the JWT — and therefore the branches
+  // policy — points at the target org, then pick a branch the way the fast path does. Two token
+  // mints instead of one, which is precisely what the RPC exists to avoid.
+  const { error: orgOnlyErr } = await supabase.rpc('set_user_context', {
+    target_org_id: orgId,
+    target_branch_id: null,
+  });
+  if (orgOnlyErr) return { branchId: null, error: orgOnlyErr.message };
+
+  if (!(await refreshSupabaseToken())) {
+    return { branchId: null, error: 'Could not refresh your session. Check your connection and try again.' };
+  }
+
+  // A null here is reported as SUCCESS, deliberately. The org has already moved in the JWT by
+  // this point, so returning an error would leave the UI showing the previous salon while every
+  // query runs against the new one — a mislabelled tenant, which is worse than a visibly
+  // branchless one. Under 037 this case is a clean refusal before anything is stamped.
+  return { branchId: await findActiveBranch(orgId) };
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -513,57 +572,64 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({ user: null, session: null, workspaceState: 'no_session', memberships: [], workspace: null });
   }, [resolveWorkspace]);
 
+  /**
+   * Move this session to `orgId`, and to `branchId` if one is named.
+   *
+   * The two cases are genuinely different and used to be conflated, which is what broke
+   * switching salon:
+   *
+   *   • A branch IS named — moving WITHIN the org. The client already knows this org's
+   *     branches (the policy lets it read them), so hand it straight to set_user_context and
+   *     let it validate.
+   *   • No branch named — moving to ANOTHER salon. The client cannot see that org's branches
+   *     at all, so the server picks. See switchOrgContext above for the full account.
+   *
+   * Errors are RETURNED, not swallowed. Every failure here is one a person needs to read —
+   * "you are not assigned to work at this branch", a 429 from the token mint, an offline
+   * refresh — and a switcher that closes on those looks like a dead button.
+   */
   const selectWorkspace = useCallback(async (orgId: string, branchId?: string): Promise<{ error?: string }> => {
     let targetBranchId = branchId ?? null;
 
-    // If no branchId provided, find one first
-    if (!targetBranchId) {
-      const { data: branches } = await supabase
-        .from('branches')
-        .select('id')
-        .eq('org_id', orgId)
-        .eq('is_active', true)
-        .order('created_at');
-
-      if (branches && branches.length > 0) {
-        targetBranchId = branches[0].id;
-      }
+    if (targetBranchId) {
+      const { error: rpcErr } = await supabase.rpc('set_user_context', {
+        target_org_id: orgId,
+        target_branch_id: targetBranchId,
+      });
+      if (rpcErr) return { error: rpcErr.message };
+    } else {
+      const picked = await switchOrgContext(orgId);
+      if (picked.error) return { error: picked.error };
+      targetBranchId = picked.branchId;
     }
-
-    // Single set_user_context with both org and branch
-    const { error: rpcErr } = await supabase.rpc('set_user_context', {
-      target_org_id: orgId,
-      target_branch_id: targetBranchId,
-    });
-    if (rpcErr) return { error: rpcErr.message };
 
     // Single token refresh
     const refreshed = await refreshSupabaseToken();
-    if (!refreshed) return { error: 'Failed to refresh session.' };
+    if (!refreshed) return { error: 'Could not refresh your session. Check your connection and try again.' };
 
     const { data: { session: finalSession } } = await supabase.auth.getSession();
-    if (finalSession) {
-      const finalBranchId = finalSession.user.app_metadata?.branch_id ?? targetBranchId;
-      const finalRole = finalSession.user.app_metadata?.role ?? '';
-      const details = await fetchWorkspaceDetails(orgId, finalBranchId, finalSession.user.id, finalSession.user.app_metadata);
+    if (!finalSession) return { error: 'Your session has expired. Sign in again.' };
 
-      const workspace: WorkspaceInfo = {
-        orgId,
-        branchId: finalBranchId,
-        role: finalRole,
-        salonType: details.salonType,
-        orgName: details.orgName,
-        branchName: details.branchName,
-        workflowMode: details.workflowMode,
-        enableWallets: details.enableWallets,
-        enableWhatsapp: details.enableWhatsapp,
-        // Branch-switching matters here: an org can hold a Counter branch and a Full branch,
-        // so the shell has to change as they switch, not only at sign-in.
-        planCode: details.planCode,
-      };
-      cacheWorkspace(workspace);
-      setState({ user: finalSession.user, session: finalSession, workspaceState: 'ready', memberships: [], workspace });
-    }
+    const finalBranchId = finalSession.user.app_metadata?.branch_id ?? targetBranchId;
+    const finalRole = finalSession.user.app_metadata?.role ?? '';
+    const details = await fetchWorkspaceDetails(orgId, finalBranchId, finalSession.user.id, finalSession.user.app_metadata);
+
+    const workspace: WorkspaceInfo = {
+      orgId,
+      branchId: finalBranchId,
+      role: finalRole,
+      salonType: details.salonType,
+      orgName: details.orgName,
+      branchName: details.branchName,
+      workflowMode: details.workflowMode,
+      enableWallets: details.enableWallets,
+      enableWhatsapp: details.enableWhatsapp,
+      // Branch-switching matters here: an org can hold a Counter branch and a Full branch,
+      // so the shell has to change as they switch, not only at sign-in.
+      planCode: details.planCode,
+    };
+    cacheWorkspace(workspace);
+    setState({ user: finalSession.user, session: finalSession, workspaceState: 'ready', memberships: [], workspace });
     return {};
   }, []);
 

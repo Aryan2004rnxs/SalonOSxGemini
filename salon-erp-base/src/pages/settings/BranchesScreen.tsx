@@ -26,6 +26,14 @@ interface MembershipRow {
   organizations: { name: string } | null;
 }
 
+/** Postgres shouts its refusals ('ACCESS DENIED: ...'); the sentence after the colon is already
+ *  written for a person. Display-only, so the wording stays in the database beside the rule. */
+function humanise(message: string): string {
+  const stripped = message.replace(/^(ACCESS DENIED|INVALID REQUEST)\s*:\s*/i, '').trim();
+  if (!stripped) return 'Could not switch. Try again.';
+  return stripped.charAt(0).toUpperCase() + stripped.slice(1);
+}
+
 /**
  * Branches — switch which branch you're working in, and (owners) add another.
  *
@@ -48,6 +56,7 @@ export default function BranchesScreen({ onBack }: { onBack: () => void }) {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
   const [switching, setSwitching] = useState<string | null>(null);
+  const [switchError, setSwitchError] = useState('');
 
   const [otherOrgs, setOtherOrgs] = useState<OtherOrganization[]>([]);
 
@@ -128,17 +137,28 @@ export default function BranchesScreen({ onBack }: { onBack: () => void }) {
     return () => { cancelled = true; };
   }, [userId]);
 
+  /**
+   * Both of these used to discard selectWorkspace's `{ error }`, which made every refusal look
+   * like a spinner that stopped: "you are not assigned to work at this branch", a rate-limited
+   * token mint, an offline refresh. Switching to another ORGANIZATION was additionally broken
+   * outright until migration 037 — the client could not read the target org's branches, so it
+   * switched with no branch at all. Fixed in AuthContext; surfaced here.
+   */
   async function handleSwitchBranch(branchId: string) {
     if (!workspace?.orgId || branchId === workspace.branchId) return;
     setSwitching(branchId);
-    await selectWorkspace(workspace.orgId, branchId);
+    setSwitchError('');
+    const { error } = await selectWorkspace(workspace.orgId, branchId);
+    if (error) setSwitchError(humanise(error));
     setSwitching(null);
   }
 
   async function handleSwitchOrg(orgId: string) {
     if (orgId === workspace?.orgId) return;
     setSwitching(orgId);
-    await selectWorkspace(orgId);
+    setSwitchError('');
+    const { error } = await selectWorkspace(orgId);
+    if (error) setSwitchError(humanise(error));
     setSwitching(null);
   }
 
@@ -168,6 +188,14 @@ export default function BranchesScreen({ onBack }: { onBack: () => void }) {
         onBack={onBack}
         intro={`Everything in Hivance — bills, staff, bookings — belongs to the branch you’re working in. Tap another branch to switch.${otherOrgs.length > 1 ? ' If you also run a different business on Hivance, that’s a separate section below.' : ''}`}
       >
+        {/* One banner for both switchers, at the top: a refused switch leaves you exactly where
+            you were, so the message has to be somewhere that is still on screen afterwards. */}
+        {switchError && (
+          <div className="set-group">
+            <div className="auth-error" role="alert"><span>{switchError}</span></div>
+          </div>
+        )}
+
         <div className="set-group">
           <div className="set-group-label">{workspace?.orgName ?? 'Your'} branches</div>
           <div className="set-list">

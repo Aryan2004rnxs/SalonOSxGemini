@@ -166,10 +166,17 @@ export default function PureBillingShell() {
           one item across the entire half so it sat visually adrift of everything else.
 
           The fix is a real second destination, not a spacer and not a disabled tab. Services &
-          prices is the right one: `canEditServices` is true for every role (catalog_items RLS
-          has no role predicate, and a stylist correcting a price mid-bill is normal), and on a
-          plan whose only configuration IS what you charge for, it is the most-used row in the
-          hub. An owner keeps Ask AI in that slot and reaches Services through Settings.
+          prices is the right one: on a plan whose only configuration IS what you charge for, it
+          is the most-used row in the hub, and looking up what something costs is a question a
+          stylist has mid-bill. An owner keeps Ask AI in that slot and reaches Services through
+          Settings.
+
+          The tab stays for every role even though writing is now OWNER-only (migration 037 —
+          this used to cite `canEditServices` being true for everyone, which was the price-list
+          hole, not a feature). What a stylist gets here is the rate card, read-only: the add
+          button, the pencil and the show/hide toggle are not rendered for them. Removing the
+          tab instead would take away the lookup and leave that half of the nav bar with one
+          item again, which is the layout bug this slot was added to fix.
 
           "More" is also gone. It named the mechanism ("there is additional content") instead of
           the destination, which is what made it uninformative — and the full shell already calls

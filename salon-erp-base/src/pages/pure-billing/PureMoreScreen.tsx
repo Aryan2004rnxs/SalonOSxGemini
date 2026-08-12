@@ -116,8 +116,9 @@ export default function PureMoreScreen({ initialScreen = 'hub' }: Props) {
 
       {/* ── Your counter ──
           One row, because on this plan there is exactly one thing to configure: what you
-          charge for. Open to every role, matching the full settings hub — catalog_items RLS
-          has no role predicate and a stylist fixing a price mid-bill is normal. */}
+          charge for. The row is open to every role — a stylist needs to look up a price — but
+          the screen only offers add/edit/hide to an owner, matching catalog_items' policies
+          since migration 037. See capabilities.canEditServices. */}
       <Group label="Your counter">
         <Row
           icon={<Scissors size={19} />}

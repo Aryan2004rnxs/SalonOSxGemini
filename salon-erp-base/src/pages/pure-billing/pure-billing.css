@@ -1351,6 +1351,36 @@
   color: var(--text-tertiary);
 }
 
+/* A refused switch. Sits above the list rather than replacing it, because the next thing the
+   user needs is the other rows — "not assigned to that branch" is usually followed by trying
+   the one they are assigned to. */
+/* Same red as .auth-error in auth.css, written out rather than referenced: there is no --danger
+   token in index.css, and every error surface in this app repeats these literals. */
+.ws-switcher-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: var(--radius-md);
+  background: rgba(239, 68, 68, 0.06);
+  border: 1px solid rgba(239, 68, 68, 0.15);
+  color: #dc2626;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+[data-theme="dark"] .ws-switcher-error {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.ws-switcher-error svg {
+  flex: 0 0 auto;
+  margin-top: 0.0625rem;
+}
+
 .ws-switcher-row {
   display: flex;
   align-items: center;
