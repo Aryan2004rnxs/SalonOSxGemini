@@ -17,8 +17,26 @@ class TextPart(BaseModel):
 
 
 class CardRow(BaseModel):
+    """One label/value line on a title/rows card.
+
+    `extra="allow"` for the same reason CardPart has it, learned the same way: this
+    model used to be a closed three-field list, and every pay card built by
+    tools/salary.py and tools/team_salary.py has been sending a `detail` (the
+    per-row arithmetic — "₹20 × 14 haircuts") that Pydantic dropped here, silently,
+    before the frontend ever saw it. The card rendered a figure with no working, on
+    the one screen whose entire purpose is showing the working (doc 07 §6).
+
+    Nothing errored and no test caught it, because a dropped extra field is not a
+    validation failure. So `detail` is now declared — it is contract, not an extra —
+    and the model stays open so the NEXT field a tool adds isn't eaten the same way.
+    A row is presentation data; this layer's job is to forward it, not to police it.
+    """
+
+    model_config = {"extra": "allow"}
+
     label: str
     value: str
+    detail: Optional[str] = None
     emphasis: bool = False
 
 
@@ -74,6 +92,11 @@ class CardPart(BaseModel):
     kind: Optional[str] = None
     title: Optional[str] = None
     rows: Optional[list[CardRow]] = None
+    # Provenance / caveat line under the rows ("Set by the owner on 2026-08-01",
+    # "Nothing saved yet — this is what that rule would have paid"). Declared rather
+    # than left to extra="allow" because on a pay card it is load-bearing: it is what
+    # separates a saved rule from a hypothetical.
+    footer: Optional[str] = None
     actions: Optional[list[CardAction]] = None
 
 

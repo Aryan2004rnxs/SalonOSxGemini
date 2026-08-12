@@ -181,9 +181,15 @@ def test_spoken_text_contains_only_computed_digits(salary_tool):
     out = tool("2026-08", _Ctx(**_state()))
 
     assert "5,480" in out["spoken_text"]
-    assert out["ui_card"]["kind"] == "derivation"
+    # staff_pay, not derivation: this is the title/rows shape, and `derivation` names
+    # the answer/steps shape in services/narration/cards.py. Claiming the wrong kind
+    # crashed the frontend's kind-dispatch on `answer.label` and blanked the app.
+    assert out["ui_card"]["kind"] == "staff_pay"
+    assert "answer" not in out["ui_card"], "a staff_pay card must not pretend to be a derivation"
     assert out["ui_card"]["rows"][-1]["emphasis"] is True
     assert "5,480" in out["ui_card"]["rows"][-1]["value"]
+    # The working, per row — the half of doc 07 §6's question that isn't the number.
+    assert all("detail" in r for r in out["ui_card"]["rows"][:-1])
 
 
 # ── Rule precedence: rules → memory → ask. Never ₹0. ────────────────────────────────────

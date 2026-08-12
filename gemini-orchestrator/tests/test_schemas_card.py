@@ -67,21 +67,92 @@ def test_legacy_title_rows_card_still_works():
     assert dumped["kind"] is None
 
 
-def test_salary_derivation_card_kind_survives():
-    """app/tools/salary.py's existing card sets kind='derivation' with the
-    title/rows shape (not doc 09 §3's answer/steps shape) — it must still
-    round-trip with `kind` intact, which it did NOT before this fix."""
+def test_staff_pay_card_round_trips_with_kind_footer_and_row_detail():
+    """The pay cards (tools/salary.py, tools/team_salary.py) are title/rows cards
+    tagged `staff_pay`, and every field they send has to arrive.
+
+    This test previously asserted the SAME payload under kind='derivation', which
+    was the bug: `derivation` names cards.py's answer/steps shape, the frontend
+    dispatched on the tag, DerivationCard dereferenced an absent `answer`, and the
+    React root unmounted — the app went blank on "what is Rio's salary" and stayed
+    blank, because the card replays from session history on every load.
+
+    `detail` is asserted because it was being dropped here, in this file: CardRow
+    was a closed three-field model, so the per-row arithmetic never reached the
+    client and a pay card showed a figure with no working. Nothing errored — a
+    dropped extra field is not a validation failure — which is why it needs a test
+    rather than a comment.
+    """
     payload = {
         "type": "card",
-        "kind": "derivation",
+        "kind": "staff_pay",
         "title": "Your pay · August 2026",
-        "rows": [{"label": "Base", "value": "2000"}],
-        "footer": "Set by the owner.",
+        "rows": [
+            {"label": "Base", "value": "₹2,000", "detail": "flat base"},
+            {"label": "Haircut", "value": "₹280", "detail": "₹20 × 14 haircuts"},
+            {"label": "Total · August 2026", "value": "₹2,280", "emphasis": True},
+        ],
+        "footer": "Set by the owner on 2026-08-01.",
     }
     r = ChatResponse(session_id="s", parts=[payload])
     dumped = r.model_dump()["parts"][0]
-    assert dumped["kind"] == "derivation"
-    assert dumped["footer"] == "Set by the owner."
+    assert dumped["kind"] == "staff_pay"
+    assert dumped["footer"] == "Set by the owner on 2026-08-01."
+    assert dumped["rows"][1]["detail"] == "₹20 × 14 haircuts"
+    assert dumped["rows"][2]["emphasis"] is True
+
+
+def test_a_kind_that_names_a_shape_is_never_sent_with_a_different_shape():
+    """The invariant the blank screen violated: `kind` and payload shape agree.
+
+    `derivation` and `comparison` name specific field sets (services/narration/cards.py)
+    that the frontend's card components destructure directly. A card carrying one of
+    those kinds MUST carry that kind's fields; a title/rows card must use a kind that
+    doesn't claim a layout it can't satisfy (`staff_pay`, `financial_summary`, …).
+
+    Enforced against the real tool builders rather than hand-written payloads, so a
+    future tool that reaches for `kind: "derivation"` because the word fits its
+    subject matter fails here instead of in production.
+    """
+    from app.services.narration.cards import (  # noqa: PLC0415
+        ComparisonPeriod,
+        DerivationStep,
+        build_comparison_card,
+        build_derivation_card,
+    )
+
+    SHAPE_FIELDS = {
+        "derivation": ("answer", "steps", "assumptions", "groups"),
+        "comparison": ("metric_label", "periods", "delta"),
+    }
+
+    for card in (
+        build_derivation_card(
+            answer_label="Estimated payout", answer_value=5480,
+            steps=[DerivationStep(label="Base", formula="flat", value=2000)],
+            assumptions=["Completed bills only"],
+        ),
+        build_comparison_card(
+            metric_label="Revenue",
+            period_a=ComparisonPeriod(label="July", value="120000"),
+            period_b=ComparisonPeriod(label="August", value="150000"),
+            delta_value="30000", percent_change="25",
+        ),
+        {"kind": "staff_pay", "title": "Your pay", "rows": [{"label": "Base", "value": "₹2,000"}]},
+        {"title": "Revenue today", "rows": [{"label": "Revenue", "value": "₹5,000"}]},
+    ):
+        dumped = ChatResponse(session_id="s", parts=[{"type": "card", **card}]).model_dump()["parts"][0]
+        kind = dumped.get("kind")
+        required = SHAPE_FIELDS.get(kind)
+        if required:
+            missing = [f for f in required if dumped.get(f) is None]
+            assert not missing, f"kind={kind!r} promises {required} but is missing {missing}"
+        else:
+            # Not a shape-naming kind → must be renderable by the title/rows fallback.
+            assert dumped.get("title") and dumped.get("rows") is not None, \
+                f"kind={kind!r} names no shape, so it must carry title/rows"
+            for f in SHAPE_FIELDS["derivation"] + SHAPE_FIELDS["comparison"]:
+                assert dumped.get(f) is None, f"kind={kind!r} must not carry the {f!r} of another shape"
 
 
 if __name__ == "__main__":

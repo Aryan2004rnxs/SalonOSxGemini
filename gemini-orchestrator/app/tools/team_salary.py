@@ -663,8 +663,17 @@ def get_staff_salary(
                 if overrides else ""
             )
         ),
+        # kind is "staff_pay", NOT "derivation" — see the note at tools/salary.py's
+        # ui_card. Short version: `derivation` names the answer/steps shape from
+        # services/narration/cards.py, this is the title/rows shape, and the frontend
+        # dispatched on the tag and crashed the whole app on `answer.label`.
+        #
+        # For this tool the mismatch was also semantic. A row here is one PERSON's
+        # total, so a multi-person card is a table, not a derivation — forcing it into
+        # `steps` would misname per-person totals as steps of a single sum. The actual
+        # per-person working travels in rows[].detail and in `people[].steps`.
         "ui_card": {
-            "kind": "derivation",
+            "kind": "staff_pay",
             "title": (
                 f"What-if · {results[0]['name']} · {period_label}"
                 if overrides and results else f"Staff pay · {period_label}"

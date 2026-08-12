@@ -445,6 +445,31 @@ def test_saved_rule_path_carries_no_pending_rule(_patch_client):
     assert out["people"][0]["rule_source"] == "saved"
 
 
+def test_card_kind_matches_its_shape(_patch_client):
+    """"What is Rio's salary" returned a blank app, not a card.
+
+    This card is title/rows, and it was tagged `kind: "derivation"` — a kind that names
+    the answer/steps shape in services/narration/cards.py. The frontend dispatches on
+    kind, DerivationCard read `answer.label` off undefined, and the TypeError reached the
+    React root: no thread list, no composer, and no recovery, because the card replays
+    from ADK session history on every reload.
+
+    A multi-person pay card is also not a derivation in any sense — each row is one
+    person's total, so it is a table. Hence `staff_pay`.
+    """
+    _patch_client["client"] = _Client(
+        members=[RIO], rules={"u-rio": VECTOR_RULES}, earnings={"u-rio": VECTOR_EARNINGS})
+    card = get_staff_salary("rio", "", "", [], _Ctx())["ui_card"]
+
+    assert card["kind"] == "staff_pay"
+    for field in ("answer", "steps", "assumptions", "groups", "periods", "delta"):
+        assert field not in card, f"a title/rows card must not carry {field!r} from another shape"
+    # The fallback layout needs both of these to render at all.
+    assert card["title"] and isinstance(card["rows"], list) and card["rows"]
+    # The per-person working, which is what makes this card answerable rather than assertive.
+    assert card["rows"][0]["detail"]
+
+
 @pytest.mark.parametrize("bad,needle", [
     ([{"kind": "bonus", "amount": 100}], "Unknown rule kind"),
     ([{"kind": "per_item", "group": "haircut"}], "needs 'amount'"),

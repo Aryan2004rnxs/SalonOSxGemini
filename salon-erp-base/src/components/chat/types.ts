@@ -5,6 +5,14 @@
 export interface CardRow {
   label: string;
   value: string;
+  /**
+   * The arithmetic behind `value` — "₹20 × 14 haircuts", "₹5,000 base".
+   * The pay tools (tools/salary.py, tools/team_salary.py) have always sent this;
+   * it was dropped in transit by a schemas.py CardRow that didn't declare it, so a
+   * pay card showed a figure with no working. Doc 07 §6's question is "what is my
+   * salary this month, AND HOW DID YOU GET THAT" — this field is the second half.
+   */
+  detail?: string;
   /** Render this row as the headline metric of the card. */
   emphasis?: boolean;
 }
@@ -61,7 +69,20 @@ export interface ComparisonCard {
  */
 export type MessagePart =
   | { type: 'text'; text: string }
-  | { type: 'card'; title: string; rows: CardRow[]; actions?: CardAction[] }
+  | {
+      type: 'card';
+      /**
+       * Present on every card except the oldest ones. A title/rows card may legitimately
+       * carry a kind that only names its subject (`staff_pay`) rather than a distinct
+       * layout — kind is a hint, never a promise about shape. See MessageRenderer.
+       */
+      kind?: string;
+      title: string;
+      rows: CardRow[];
+      /** Provenance / caveat line under the rows ("Set by the owner on 2026-08-01"). */
+      footer?: string;
+      actions?: CardAction[];
+    }
   | DerivationCard
   | ComparisonCard
   | { type: 'audio'; url: string; transcript?: string }

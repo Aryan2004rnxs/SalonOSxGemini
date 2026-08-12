@@ -10,7 +10,10 @@ substitutions:
   _REGION: asia-south1
   _SERVICE: gemini-orchestrator
   _REPO: hivance
-  _VERTEX_LOCATION: us-central1
+  # `global`, not a region. Every Gemini 3.x model 404s in us-central1 AND asia-south1 and only
+  # resolves on the global endpoint — measured against this project, see deploy.sh's table.
+  # Deploying 3.5-flash-lite against us-central1 is what 502'd every chat turn on 2026-08-12.
+  _VERTEX_LOCATION: global
   _RUNTIME_SA: gemini-orchestrator-run@salonos-500214.iam.gserviceaccount.com
   # Image-capable Gemini model for the generate/edit tool (Phase A4). Overridable here
   # without touching code if a region needs a different id.

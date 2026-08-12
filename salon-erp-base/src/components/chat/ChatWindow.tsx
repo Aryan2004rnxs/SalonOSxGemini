@@ -3,6 +3,7 @@ import type { ChangeEvent, FormEvent } from 'react';
 import { Sparkles, Send, ImagePlus, X, LoaderCircle, AlertTriangle } from 'lucide-react';
 import clsx from 'clsx';
 import MessageRenderer from './messages/MessageRenderer';
+import MessagePartBoundary from './messages/MessagePartBoundary';
 import { ACCEPTED_IMAGE_TYPES } from '../../services/mediaService';
 import type { UseAttachments } from './useAttachments';
 import type { ChatMessage } from './types';
@@ -82,7 +83,9 @@ export default function ChatWindow({
                 <div className="ai-avatar-circle"><Sparkles size={14} /></div>
               )}
               <div className={clsx('ai-message-bubble', msg.error && 'is-error')}>
-                <MessageRenderer message={msg} onAction={onSend} />
+                <MessagePartBoundary key={`${msg.id}-body`}>
+                  <MessageRenderer message={msg} onAction={onSend} />
+                </MessagePartBoundary>
                 <span className="ai-message-time">
                   {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </span>

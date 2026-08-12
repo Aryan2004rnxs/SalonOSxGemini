@@ -255,6 +255,16 @@
 .ai-card-part-label {
   font-size: 0.75rem;
   color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+/* The working behind the figure on its own line — quieter than the label, always visible. */
+.ai-card-part-detail {
+  font-size: 0.6875rem;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 .ai-card-part-value {
   font-size: 0.8125rem;
@@ -269,6 +279,14 @@
   font-size: 1.0625rem;
   font-weight: 700;
 }
+/* Provenance / caveat under the rows: "Set by the owner on 2026-08-01". */
+.ai-card-part-footer {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-tertiary);
+}
 .ai-card-part-actions {
   display: flex;
   flex-wrap: wrap;
@@ -279,6 +297,24 @@
 .ai-card-part-action {
   font-size: 0.75rem;
   padding: 0.375rem 0.75rem;
+}
+.ai-card-part-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---- Contained render failure (MessagePartBoundary) ---- */
+.ai-part-error {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+  padding: 0.5rem 0;
+}
+.ai-part-error svg {
+  flex-shrink: 0;
+  color: var(--accent-secondary);
 }
 
 /* ---- Derivation card (doc 09 §3 "derivation") ---- */

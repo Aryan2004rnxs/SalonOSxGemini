@@ -301,8 +301,21 @@ def get_my_salary(month: str, tool_context: ToolContext) -> dict:
         # Pre-composed so the spoken answer and the card carry the same digits. The system
         # prompt instructs the model to use this verbatim rather than restating the numbers.
         "spoken_text": spoken,
+        # kind is "staff_pay", NOT "derivation".
+        #
+        # `derivation` is a specific wire shape owned by services/narration/cards.py
+        # (answer/steps/assumptions/groups/disclaimer) and rendered by a component that
+        # destructures `answer`. This card is the title/rows shape. Tagging it
+        # `derivation` was a shape/kind mismatch, and it was not a cosmetic one: the
+        # frontend dispatched on the tag, DerivationCard read `answer.label` off
+        # undefined, and the React root unmounted — a blank app, reproducible forever
+        # because the card replays from session history on every load.
+        #
+        # The derivation is still HERE, in rows[].detail (each step's formula) and in
+        # the footer. It is carried by the layout that matches the payload, rather than
+        # by a tag that claims a layout this payload can't satisfy.
         "ui_card": {
-            "kind": "derivation",
+            "kind": "staff_pay",
             "title": f"Your pay · {label}",
             "rows": card_rows,
             "footer": provenance,
