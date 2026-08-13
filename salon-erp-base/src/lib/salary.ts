@@ -48,6 +48,23 @@ export interface SalaryRule {
   percent?: number;
 }
 
+/** Mirrors `staff_salary_rules.pay_cycle_type` (migration 039). NONE means "pay flat_base in
+ *  full regardless of how long the period is" — the only value that existed before 039, and
+ *  the one every pre-existing rule was backfilled to. */
+export type PayCycleType = 'NONE' | 'CALENDAR_MONTH' | 'FIXED_DAYS';
+
+/** The period a preview is being computed for, and the pay cycle in force — needed only when
+ *  proration should apply. Omit entirely to get today's exact pre-039 behaviour. */
+export interface CycleOptions {
+  /** Inclusive, 'YYYY-MM-DD'. */
+  periodFrom: string;
+  /** Inclusive, 'YYYY-MM-DD'. */
+  periodTo: string;
+  payCycleType: PayCycleType;
+  /** Required, and only meaningful, when payCycleType is FIXED_DAYS. */
+  payCycleDays?: number;
+}
+
 /** One row from `get_staff_earnings()` / `get_my_earnings()` (migration 028). */
 export interface EarningRow {
   service_group: string;
@@ -107,6 +124,95 @@ export function formatPaise(paise: number): string {
   })}`;
 }
 
+/** `formatPaise`, from a rupee-scale NUMERIC column instead of paise — every payroll_runs money
+ *  column (gross_amount, net_amount, a step's amount, ...) is stored in rupees, not paise. */
+export function formatRupees(n: number | string | null | undefined): string {
+  return formatPaise(Math.round(Number(n ?? 0) * 100));
+}
+
+const DAY_MS = 86_400_000;
+
+/** 'YYYY-MM-DD' parsed as a UTC day-count, never the local timezone — a date-only value has no
+ *  timezone of its own, and letting the browser's local offset leak in would make the same
+ *  period compute a different number of days depending on where the owner happens to be. */
+function isoToUTCDays(iso: string): number {
+  const [y, m, d] = iso.split('-').map(Number);
+  return Date.UTC(y, m - 1, d) / DAY_MS;
+}
+
+function utcDaysToISO(days: number): string {
+  const d = new Date(days * DAY_MS);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+function daysInclusive(from: string, to: string): number {
+  return isoToUTCDays(to) - isoToUTCDays(from) + 1;
+}
+
+/** A date range split at every calendar-month boundary it crosses, with each piece's own month
+ *  length. Mirrors `split_by_calendar_month()` (migration 039) exactly — a segment spanning
+ *  20 Jul to 10 Aug is 12/31 of July plus 10/31 of August, not "20 days of a 31-day month". */
+export function splitByCalendarMonth(
+  periodFrom: string,
+  periodTo: string
+): { pieceFrom: string; pieceTo: string; monthDays: number }[] {
+  const [fy, fm] = periodFrom.split('-').map(Number);
+  const [ty, tm] = periodTo.split('-').map(Number);
+  const fromDays = isoToUTCDays(periodFrom);
+  const toDays = isoToUTCDays(periodTo);
+  const pieces: { pieceFrom: string; pieceTo: string; monthDays: number }[] = [];
+
+  let year = fy;
+  let month = fm;
+  while (year < ty || (year === ty && month <= tm)) {
+    const monthStartDays = Date.UTC(year, month - 1, 1) / DAY_MS;
+    const monthEndDays = Date.UTC(year, month, 0) / DAY_MS; // last day of this month
+    pieces.push({
+      pieceFrom: utcDaysToISO(Math.max(monthStartDays, fromDays)),
+      pieceTo: utcDaysToISO(Math.min(monthEndDays, toDays)),
+      monthDays: monthEndDays - monthStartDays + 1,
+    });
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+  return pieces;
+}
+
+/**
+ * A flat_base amount (rupees), prorated to how much of one pay cycle the given range actually
+ * covers. Mirrors `prorate_flat_base()` (migration 039) exactly, including its rounding: each
+ * calendar-month piece is rounded to whole paise before summing, the same "round each step, sum
+ * the rounded steps" discipline `computeSalary` already uses everywhere else in this file.
+ *
+ * Returns whole paise. NONE returns the amount converted to paise, unrounded-in-spirit but
+ * identical to what `toPaise()` alone would give — so a caller that never passes a cycle sees
+ * byte-identical behaviour to before migration 039.
+ */
+export function prorateFlatBasePaise(
+  amountRupees: number,
+  periodFrom: string,
+  periodTo: string,
+  payCycleType: PayCycleType,
+  payCycleDays?: number
+): number {
+  const basePaise = toPaise(amountRupees);
+  if (payCycleType === 'NONE') return basePaise;
+
+  if (payCycleType === 'FIXED_DAYS') {
+    const days = daysInclusive(periodFrom, periodTo);
+    return Math.round((basePaise * days) / (payCycleDays || 1));
+  }
+
+  // CALENDAR_MONTH
+  return splitByCalendarMonth(periodFrom, periodTo).reduce((sum, piece) => {
+    const pieceDays = daysInclusive(piece.pieceFrom, piece.pieceTo);
+    return sum + Math.round((basePaise * pieceDays) / piece.monthDays);
+  }, 0);
+}
+
 /**
  * Which rows a group name covers: case-insensitive substring, so a group of "haircut" picks up
  * "Haircut", "Kids Haircut" and "haircut + wash".
@@ -134,17 +240,30 @@ export function rowsInGroup(rows: EarningRow[], group: string): number[] {
  * Mirrors `compute_rules()`: rules are applied in the order given, an unknown kind is a hard
  * error rather than a silent skip, and every step keeps which rows fed it.
  */
-export function computeSalary(rows: EarningRow[], rules: SalaryRule[]): SalaryBreakdown {
+export function computeSalary(
+  rows: EarningRow[],
+  rules: SalaryRule[],
+  cycle?: CycleOptions
+): SalaryBreakdown {
   const steps: SalaryStep[] = [];
 
   for (const rule of rules) {
     switch (rule.kind) {
       case 'flat_base': {
-        const paise = toPaise(rule.amount ?? 0);
+        const amount = rule.amount ?? 0;
+        const prorated = !!cycle && cycle.payCycleType !== 'NONE';
+        const paise = prorated
+          ? prorateFlatBasePaise(amount, cycle!.periodFrom, cycle!.periodTo, cycle!.payCycleType, cycle!.payCycleDays)
+          : toPaise(amount);
+        const cycleLabel = prorated
+          ? cycle!.payCycleType === 'FIXED_DAYS'
+            ? `${daysInclusive(cycle!.periodFrom, cycle!.periodTo)}/${cycle!.payCycleDays} days`
+            : `${daysInclusive(cycle!.periodFrom, cycle!.periodTo)} calendar day(s) of the month`
+          : null;
         steps.push({
           kind: 'flat_base',
           label: 'Base',
-          formula: formatPaise(paise),
+          formula: cycleLabel ? `${formatPaise(paise)} (${formatPaise(toPaise(amount))} × ${cycleLabel})` : formatPaise(paise),
           paise,
           matchedRowIndices: [],
         });
@@ -242,5 +361,32 @@ export function salaryDevSelfCheck(): void {
   }
   if (steps[1].matchedRowIndices.join(',') !== '0,1') {
     throw new Error('salary self-check failed: per_item should match rows 0 and 1');
+  }
+
+  // FIXED_DAYS proration — same fixture as migration 039's verification #2: a ₹6,000 base on a
+  // 30-day cycle, computed over an exact 15-day segment, must come out to exactly half.
+  const fixedDaysCheck = computeSalary([], [{ kind: 'flat_base', amount: 6000 }], {
+    periodFrom: '2026-08-01',
+    periodTo: '2026-08-15',
+    payCycleType: 'FIXED_DAYS',
+    payCycleDays: 30,
+  });
+  if (fixedDaysCheck.steps[0].paise !== 300000) {
+    throw new Error(
+      `salary self-check failed: FIXED_DAYS proration expected 300000 paise (₹3,000), got ${fixedDaysCheck.steps[0].paise}`
+    );
+  }
+
+  // CALENDAR_MONTH proration across a month boundary — same fixture as migration 039's
+  // verification #3: ₹6,000/month, 20 Jul to 10 Aug = round(6000×12/31) + round(6000×10/31).
+  const calendarMonthCheck = computeSalary([], [{ kind: 'flat_base', amount: 6000 }], {
+    periodFrom: '2026-07-20',
+    periodTo: '2026-08-10',
+    payCycleType: 'CALENDAR_MONTH',
+  });
+  if (calendarMonthCheck.steps[0].paise !== 425806) {
+    throw new Error(
+      `salary self-check failed: CALENDAR_MONTH proration expected 425806 paise (₹4,258.06), got ${calendarMonthCheck.steps[0].paise}`
+    );
   }
 }

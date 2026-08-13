@@ -104,7 +104,7 @@ export default function SettingsPage({ setActiveTab }: SettingsPageProps = {}) {
     // gate: canSetSalaryRules has no plan term and the tables are plan-agnostic. It was a missing
     // link, and this is the link.
     case 'salary':
-      return <SalaryRulesScreen onBack={back} />;
+      return <SalaryRulesScreen onBack={back} onOpenPayroll={() => setScreen('payroll')} />;
     case 'payroll':
       return <PayrollScreen onBack={back} />;
     case 'booking':

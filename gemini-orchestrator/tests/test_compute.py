@@ -121,6 +121,25 @@ def test_percent_of_value_facial_example():
     assert r.inputs["base_value"] == Decimal(6400)
 
 
+def test_per_item_rate_matches_regardless_of_group_casing():
+    """Regression: `rows` are always tagged with a lowercased, stripped group (tools/salary.py
+    ::_tag_rows) — but an owner or an LLM naturally writes "Haircut", not "haircut". Comparing
+    that verbatim against the tag used to silently match zero rows and report a correct-looking
+    ₹0. This must match exactly like the lowercase case."""
+    r = per_item_rate(ROWS, "Haircut", 20)
+    assert r.value == Decimal(280)
+    assert r.inputs["matched_rows"] == 2
+
+    r2 = per_item_rate(ROWS, "  HAIRCUT  ", 20)
+    assert r2.value == Decimal(280)
+
+
+def test_percent_of_value_matches_regardless_of_group_casing():
+    """Same regression as above, for the other group-matching operation."""
+    r = percent_of_value(ROWS, "Facial", 50)
+    assert r.value == Decimal(3200)
+
+
 def test_flat():
     r = flat(2000)
     assert r.value == Decimal(2000)
@@ -203,6 +222,27 @@ def test_salary_traces_which_rows_matched_a_group():
     rules = [{"kind": "per_item", "group": "haircut", "amount": 20}]
     result = compute_rules(ROWS, rules)
     assert result.steps[0].matched_row_indices == [0, 1]
+
+
+def test_salary_what_if_matches_regardless_of_group_casing():
+    """Regression: an owner/LLM describing a what-if naturally echoes the catalog's real
+    display casing ("Haircut", "Facial") — every real-world what-if in the wild uses this
+    shape, not the pre-lowercased fixtures test_team_salary.py used to rely on exclusively.
+    Both the value AND matched_row_indices must come out identical to the lowercase case,
+    and the step's own label must keep the ORIGINAL casing (nicer to show the owner)."""
+    rules = [
+        {"kind": "flat_base", "amount": 5000},
+        {"kind": "per_item", "group": "Haircut", "amount": 10},
+        {"kind": "percent_of_value", "group": "Facial", "percent": 30},
+    ]
+    result = compute_rules(ROWS, rules)
+    assert result.total == Decimal(5000) + Decimal(140) + Decimal(1920)
+    per_item_step, percent_step = result.steps[1], result.steps[2]
+    assert per_item_step.label == "Haircut"
+    assert per_item_step.result.value == Decimal(140)
+    assert per_item_step.matched_row_indices == [0, 1]
+    assert percent_step.result.value == Decimal(1920)
+    assert percent_step.matched_row_indices == [2]
 
 
 def test_salary_unknown_rule_kind_is_a_typed_error():

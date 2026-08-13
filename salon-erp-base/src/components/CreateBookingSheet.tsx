@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Search, Loader2, CalendarDays } from 'lucide-react';
+import { X, Search, Loader2, CalendarDays, Sparkles, Check, Undo2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import {
@@ -21,7 +21,18 @@ import {
   type RecallContext,
 } from '../services/customerService';
 import { sendBookingConfirmation } from '../services/whatsappService';
-import { formatTimeLabel, shortDateLabel, todayPlus, todayString } from '../lib/dates';
+import {
+  rebookAiConfigured,
+  suggestNextVisit,
+  type NextVisitSuggestion,
+} from '../services/rebookAiService';
+import {
+  dateHeadlineParts,
+  formatTimeLabel,
+  shortDateLabel,
+  todayPlus,
+  todayString,
+} from '../lib/dates';
 import '../pages/appointments.css';
 import '../pages/auth/auth.css';
 
@@ -44,6 +55,19 @@ interface Props {
 
 function fmtMoney(n: number) {
   return '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+}
+
+/**
+ * "in 6 weeks" — how far out the suggested date is, in the words a salon uses.
+ *
+ * Weeks past a fortnight for the same reason describeInterval() gives in customerService.ts:
+ * "in 43 days" implies a precision the suggestion does not have, and nobody says it out loud.
+ */
+function intervalLabel(days: number): string {
+  if (days <= 0) return 'today';
+  if (days === 1) return 'tomorrow';
+  if (days < 14) return `in ${days} days`;
+  return `in ${Math.round(days / 7)} weeks`;
 }
 
 /**
@@ -91,11 +115,27 @@ export default function CreateBookingSheet({
   const [recall, setRecall] = useState<RecallContext | null>(null);
   const [loadingRecall, setLoadingRecall] = useState(Boolean(rebookCustomer));
 
+  /**
+   * The AI suggestion, which is a strictly optional layer on top of everything above.
+   *
+   * 'idle' → 'thinking' → 'proposed' → 'applied', with 'failed' reachable from 'thinking' and
+   * looping back to the trigger. Modelled as one phase rather than a set of booleans because the
+   * states are genuinely exclusive and a `thinking && proposed` combination has no rendering.
+   */
+  const [aiPhase, setAiPhase] = useState<'idle' | 'thinking' | 'proposed' | 'applied' | 'failed'>('idle');
+  const [proposal, setProposal] = useState<NextVisitSuggestion | null>(null);
+  const [aiMessage, setAiMessage] = useState<string | null>(null);
+  /** What the form held before "Use this", so Undo restores it rather than blanking the sheet. */
+  const undoRef = useRef<{ date: string; time: string | null; serviceIds: string[] } | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
+
   const [catalog, setCatalog] = useState<CatalogService[]>([]);
   const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
 
   const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
+  /** The date `slots` was fetched for, so a stale grid is never mistaken for the current one. */
+  const [slotsDate, setSlotsDate] = useState<string | null>(null);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -185,7 +225,14 @@ export default function CreateBookingSheet({
     let active = true;
     setLoadingSlots(true);
     fetchAvailability(workspace.branchId, date, totalDuration)
-      .then(rows => { if (active) setSlots(rows); })
+      .then(rows => {
+        if (!active) return;
+        setSlots(rows);
+        // Which date these rows describe. Needed because `slots` outlives a date change by a
+        // render or two — long enough for anything comparing a chosen time against the grid to
+        // read yesterday's answer and act on it. See `appliedSlotGone`.
+        setSlotsDate(date);
+      })
       .catch(() => { if (active) showToast('Could not load time slots', 'error'); })
       .finally(() => { if (active) setLoadingSlots(false); });
     return () => { active = false; };
@@ -207,6 +254,109 @@ export default function CreateBookingSheet({
     return () => { active = false; clearTimeout(t); };
   }, [phone, workspace?.orgId, workspace?.role, selectedCustomer]);
 
+  // ── The suggestion ────────────────────────────────────────────────────────────────────────
+  //
+  // Offered only on the rebook path, and only when there is a backend to ask. An APPRENTICE is
+  // excluded because create_staff_booking() refuses them (migration 019) — a proposal nobody can
+  // act on is worse than no button, and the endpoint would refuse it anyway. Both halves of the
+  // check exist: this hides the button, the server enforces the rule.
+  const canSuggest = Boolean(
+    rebookCustomer?.id &&
+    rebookAiConfigured() &&
+    workspace?.role &&
+    workspace.role !== 'APPRENTICE'
+  );
+
+  /** Abandon an in-flight suggestion if the sheet closes mid-request. */
+  useEffect(() => () => aiAbortRef.current?.abort(), []);
+
+  async function handleSuggest() {
+    if (!rebookCustomer?.id || aiPhase === 'thinking') return;
+
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+
+    setAiPhase('thinking');
+    setAiMessage(null);
+
+    const result = await suggestNextVisit({
+      customerId: rebookCustomer.id,
+      branchId: workspace?.branchId ?? null,
+      signal: controller.signal,
+    });
+
+    // A superseded or cancelled request must not write over a newer one's answer.
+    if (controller.signal.aborted) return;
+
+    if (!result.ok) {
+      // Deliberately NOT a toast. The deterministic prefill is already filled in below, so
+      // nothing was lost and nothing is blocked — a red toast would claim otherwise. The
+      // server's own sentence goes under the button, where the person who tapped it is looking.
+      setAiPhase('failed');
+      setAiMessage(result.message);
+      return;
+    }
+
+    setProposal(result.suggestion);
+    setAiPhase('proposed');
+  }
+
+  /**
+   * One tap fills the form. Nothing is booked.
+   *
+   * The suggestion carries 'HH:MM' and the slot grid speaks 'HH:MM:SS', so the seconds are added
+   * here — without them the applied time would never match a chip, and the stylist would see an
+   * empty Time row above a booking that nonetheless had a time in it.
+   */
+  function applyProposal() {
+    if (!proposal) return;
+    undoRef.current = { date, time, serviceIds: selectedServiceIds };
+    setDate(proposal.date);
+    setSelectedServiceIds(proposal.serviceIds);
+    setTime(proposal.time ? `${proposal.time}:00` : null);
+    setAiPhase('applied');
+  }
+
+  function undoProposal() {
+    const previous = undoRef.current;
+    if (previous) {
+      setDate(previous.date);
+      setTime(previous.time);
+      setSelectedServiceIds(previous.serviceIds);
+    }
+    setAiPhase('proposed');
+  }
+
+  /**
+   * The applied slot, re-checked against the grid that loaded for the applied date.
+   *
+   * Availability was read on the server a second or two earlier, and a walk-in taking that slot
+   * from another till in between is an ordinary Saturday. Catching it here turns "Confirm Booking
+   * → that time was just taken" into one more tap on the time row, before anything is committed.
+   *
+   * DERIVED, not stored. An effect that cleared `time` would fire on the render between `setDate`
+   * and the availability refetch — when `slots` still describes the previous date — and flash
+   * "that time was just taken" at a slot that was never gone. Hence the `slotsDate === date`
+   * guard: only a grid that belongs to the current date can contradict the current time.
+   *
+   * Compared on minutes only, because the RPC speaks 'HH:MM:SS' and the suggestion carried 'HH:MM'.
+   */
+  const appliedSlotGone = Boolean(
+    aiPhase === 'applied' &&
+    time &&
+    !loadingSlots &&
+    slotsDate === date &&
+    !slots.some(s => s.is_available && s.slot_time.slice(0, 5) === time.slice(0, 5))
+  );
+
+  /** Services the proposal names, resolved against the live catalog — same intersection, same
+   *  reason, as `selectedServices`: an id the catalog does not have cannot be shown or submitted. */
+  const proposedServices = useMemo(
+    () => (proposal ? catalog.filter(s => proposal.serviceIds.includes(s.id)) : []),
+    [catalog, proposal]
+  );
+
   function pickCustomer(m: CustomerMatch) {
     setSelectedCustomer(m);
     setPhone(m.phone_number);
@@ -221,7 +371,10 @@ export default function CreateBookingSheet({
   }
 
   const cleanPhone = phone.replace(/\D/g, '');
-  const canSubmit = cleanPhone.length >= 10 && Boolean(time) && !submitting;
+  // `!appliedSlotGone` blocks the one case where `time` is set but is known to be unbookable: a
+  // suggested slot that filled between the server proposing it and the grid reloading. Without it
+  // the sheet would happily submit a time it is already showing as unavailable.
+  const canSubmit = cleanPhone.length >= 10 && Boolean(time) && !appliedSlotGone && !submitting;
 
   async function handleSubmit() {
     if (!workspace?.branchId || !time) return;
@@ -381,6 +534,168 @@ export default function CreateBookingSheet({
                   value={customerName}
                   onChange={e => setCustomerName(e.target.value)}
                 />
+              )}
+            </div>
+          )}
+
+          {/*
+            The suggestion.
+
+            Sits between "who" and "when" because that is the reading order it short-circuits: a
+            stylist who taps it never reads the three field labels below it. Everything under it
+            stays exactly as it was and keeps working, which is what lets this whole block fail
+            without consequence.
+
+            aria-live so the proposal is announced when it arrives rather than appearing silently
+            for anyone not watching this part of the screen.
+          */}
+          {canSuggest && (
+            <div className="apt-ai" aria-live="polite">
+              {(aiPhase === 'idle' || aiPhase === 'failed') && (
+                <>
+                  <button
+                    type="button"
+                    className="apt-ai-trigger"
+                    onClick={handleSuggest}
+                    disabled={loadingRecall}
+                  >
+                    <Sparkles size={18} aria-hidden="true" />
+                    <span>
+                      {aiPhase === 'failed' ? 'Try the suggestion again' : 'Suggest their next visit'}
+                    </span>
+                  </button>
+                  {aiPhase === 'failed' && aiMessage && (
+                    <p className="apt-ai-note">{aiMessage}</p>
+                  )}
+                </>
+              )}
+
+              {aiPhase === 'thinking' && (
+                /*
+                  Not a bare spinner. It names what is being read, which is both more reassuring
+                  and more honest about why it takes a moment — and it is the sentence that makes
+                  the wait feel like work rather than lag.
+                */
+                <div className="apt-ai-trigger apt-ai-trigger-busy" role="status">
+                  <Loader2 size={18} className="auth-spinner" aria-hidden="true" />
+                  <span>Reading their visit history…</span>
+                </div>
+              )}
+
+              {aiPhase === 'proposed' && proposal && (
+                <div className="apt-ai-card">
+                  <div className="apt-ai-card-head">
+                    <span className="apt-ai-badge">
+                      {/*
+                        The badge says what KIND of answer this is; the provenance next to it says
+                        what it was worked out from. Two jobs, two elements — the first draft had
+                        both saying "from…" ("From their visits · From today's visit"), which read
+                        as one sentence stuttering.
+
+                        'USUAL' rather than 'HISTORY' or 'FROM HISTORY': the model was unreachable
+                        or said nothing usable, so this is the same arithmetic the sheet already
+                        had — their usual services at their usual gap. Saying "Suggested" here
+                        would claim a judgement nobody made, and a stylist could not tell.
+                      */}
+                      {proposal.source === 'AI' ? (
+                        <><Sparkles size={11} aria-hidden="true" /> Suggested</>
+                      ) : (
+                        <>Usual</>
+                      )}
+                    </span>
+                    <span className="apt-ai-provenance">
+                      {/*
+                        This line is the confidence rating, in words somebody can act on. The
+                        server's own HIGH/MEDIUM/LOW-shaped judgement is deliberately not shown:
+                        "LOW" tells a stylist nothing they can do anything with, "Today's visit
+                        only" tells them exactly how much weight to give it.
+                      */}
+                      {proposal.visitCount > 1
+                        ? `${proposal.visitCount} visits`
+                        : 'Today’s visit only'}
+                    </span>
+                    <button
+                      type="button"
+                      className="apt-ai-dismiss"
+                      onClick={() => setAiPhase('idle')}
+                      aria-label="Dismiss suggestion"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+
+                  {/*
+                    WHEN, then WHAT, then WHY — in descending type size, so the order holds even
+                    for somebody who only looks at the biggest thing on the card. The date is the
+                    one figure that has to survive a glance across a counter.
+                  */}
+                  <p className="apt-ai-weekday">{dateHeadlineParts(proposal.date).weekday}</p>
+                  <p className="apt-ai-when">
+                    {dateHeadlineParts(proposal.date).dayMonth}
+                    {proposal.time && (
+                      <>
+                        <span className="apt-ai-when-dot">·</span>
+                        {formatTimeLabel(proposal.time)}
+                      </>
+                    )}
+                  </p>
+                  <p className="apt-ai-interval">
+                    {intervalLabel(proposal.intervalDays)}
+                    {!proposal.time && ' · no slots left that day, pick a time below'}
+                  </p>
+
+                  {proposedServices.length > 0 && (
+                    <>
+                      {/*
+                        Plain text, not chips. A chip that cannot be tapped is a lie about what is
+                        interactive — the real, tappable chips are in the Services row below, and
+                        "Use this" is what selects them.
+                      */}
+                      <p className="apt-ai-what">
+                        {proposedServices.map(s => s.name).join(' · ')}
+                      </p>
+                      <p className="apt-ai-meta">
+                        {proposal.durationMinutes} min · Est.{' '}
+                        {fmtMoney(proposedServices.reduce((sum, s) => sum + (s.default_price ?? 0), 0))}
+                      </p>
+                    </>
+                  )}
+
+                  {proposal.reason && <p className="apt-ai-reason">{proposal.reason}</p>}
+
+                  <button type="button" className="apt-ai-apply" onClick={applyProposal}>
+                    <Check size={16} aria-hidden="true" /> Use this
+                  </button>
+                </div>
+              )}
+
+              {aiPhase === 'applied' && proposal && (
+                /*
+                  Collapsed to one line once applied. On a phone the card would otherwise sit
+                  there occupying the screen above the fields it has already filled — and the
+                  stylist's attention belongs on Confirm Booking by this point. What stays is the
+                  provenance, so the reason is still readable at the moment of committing.
+                */
+                <div className={`apt-ai-receipt${appliedSlotGone ? ' apt-ai-receipt-stale' : ''}`}>
+                  <div className="apt-ai-receipt-line">
+                    <Check size={14} aria-hidden="true" />
+                    <span className="apt-ai-receipt-text">
+                      {appliedSlotGone
+                        ? 'That time was just taken'
+                        : `${dateHeadlineParts(proposal.date).dayMonth}${
+                            time ? `, ${formatTimeLabel(time)}` : ''
+                          }`}
+                    </span>
+                    <button type="button" className="apt-ai-undo" onClick={undoProposal}>
+                      <Undo2 size={13} aria-hidden="true" /> Undo
+                    </button>
+                  </div>
+                  <p className="apt-ai-receipt-reason">
+                    {appliedSlotGone
+                      ? 'Pick another time below — the date is still set.'
+                      : proposal.reason}
+                  </p>
+                </div>
               )}
             </div>
           )}

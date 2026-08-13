@@ -44,7 +44,7 @@ from typing import Any, Optional
 
 from google.adk.tools import ToolContext
 
-from ..services.compute import ComputeError, compute_rules
+from ..services.compute import ComputeError, compute_rules, prorate_flat_base
 from ..services.compute.commission_calc import SUPPORTED_RULE_KINDS
 from ..supa import client_from_state, uid_from_state
 from ._util import IST, inr
@@ -94,10 +94,17 @@ def _tag_rows(rows: list[dict], rules: list[dict]) -> list[dict]:
     A row matching two groups is emitted once per group. That is deliberate: if an owner writes
     overlapping rules, both must apply and both must be visible in the derivation, rather than
     one silently winning.
+
+    Each tagged row also carries `_row_index`: its position in the ORIGINAL `rows` list. This
+    tagged list is neither the same length (non-matching rows are dropped) nor the same order
+    (a row matching two groups is emitted twice) as `rows` — so `compute_rules`'s
+    `matched_row_indices` must trace back through this field rather than its own position in
+    this list, or "which 14 haircuts?" answers the wrong question the moment the match set is
+    partial (some rows match, some don't — the normal case, not the exception).
     """
     groups = [str(r.get("group") or "").strip().lower() for r in rules if r.get("group")]
     tagged: list[dict] = []
-    for row in rows:
+    for i, row in enumerate(rows):
         haystack = str(row.get("service_group") or row.get("item_name") or "").lower()
         for g in groups:
             if g and g in haystack:
@@ -108,6 +115,7 @@ def _tag_rows(rows: list[dict], rules: list[dict]) -> list[dict]:
                     "quantity": str(row.get("quantity") or 0),
                     "revenue": str(row.get("revenue") or 0),
                     "item_name": row.get("item_name"),
+                    "_row_index": i,
                 })
     return tagged
 
@@ -142,6 +150,28 @@ def _rules_from_memory(client: Any) -> tuple[Optional[list[dict]], Optional[str]
     return None, None
 
 
+def _find_gaps(start: date, end: date, spans: list[dict]) -> list[dict]:
+    """Sub-ranges inside [start, end] not covered by any span (each a dict with at least
+    `segment_from`/`segment_to` date keys), in order.
+
+    Shared by get_my_salary here and team_salary.py's _one_person — both resolve a person's
+    rule via get_salary_rule_segments (migration 039) and need the same "which dates had
+    nothing on file at all" calculation. Assumes spans are non-overlapping, which
+    staff_salary_rules' EXCLUDE constraint guarantees — walks them in date order and reports
+    every jump as a gap, including one at the very end if the last span doesn't reach `end`.
+    """
+    gaps: list[dict] = []
+    cursor = start
+    for sp in sorted(spans, key=lambda s: s["segment_from"]):
+        if sp["segment_from"] > cursor:
+            gaps.append({"gap_from": cursor.isoformat(),
+                        "gap_to": (sp["segment_from"] - timedelta(days=1)).isoformat()})
+        cursor = max(cursor, sp["segment_to"] + timedelta(days=1))
+    if cursor <= end:
+        gaps.append({"gap_from": cursor.isoformat(), "gap_to": end.isoformat()})
+    return gaps
+
+
 def _describe_rule(rules: list[dict]) -> str:
     """"₹2,000 base, ₹20 per haircut, 50% of facial" — for the card footer and the spoken line."""
     parts: list[str] = []
@@ -165,7 +195,7 @@ def get_my_salary(month: str, tool_context: ToolContext) -> dict:
     report on anyone else, whatever role they hold.
 
     Do NOT use this for a question about a named colleague or about the whole team — that is
-    get_stylist_metrics or calculate_commissions, which are owner/manager-only.
+    get_staff_salary, which is owner/manager-only.
 
     Args:
         month: Target month "YYYY-MM" (e.g. "2026-08"). Empty string = the current month.
@@ -174,28 +204,59 @@ def get_my_salary(month: str, tool_context: ToolContext) -> dict:
     uid = uid_from_state(tool_context.state)
     first, last, label = _month_bounds(month)
 
-    # ── The rule ────────────────────────────────────────────────────────────────────────
+    # ── The rule(s) ─────────────────────────────────────────────────────────────────────
+    # get_salary_rule_segments (migration 039), not a single "rule as of month end" lookup —
+    # a raise, or a change in pay cycle, mid-month is normal, and applying only the latest rule
+    # to the whole month would silently disagree with the real payslip (compute_payroll_core,
+    # SQL, migrations 033/034/039), which already segments this way.
     rule_source = "rules"
-    rule_note: Optional[str] = None
-    effective_from: Optional[str] = None
-    rules: list[dict] = []
+    gap_periods: list[dict] = []
+    gap_value = Decimal(0)
 
     try:
-        res = client.rpc("get_my_salary_rules", {"p_as_of": last.isoformat()}).execute()
-        row = (res.data or [None])[0]
-        if row:
-            rules = row.get("rules") or []
-            effective_from = row.get("effective_from")
-            rule_note = row.get("note")
+        res = client.rpc(
+            "get_salary_rule_segments",
+            {"p_user_id": uid, "p_from": first.isoformat(), "p_to": last.isoformat()},
+        ).execute()
+        raw_segments = res.data or []
     except Exception:
-        rules = []
+        raw_segments = []
 
-    if not rules:
+    spans = [{
+        "segment_from": date.fromisoformat(str(s["segment_from"])),
+        "segment_to": date.fromisoformat(str(s["segment_to"])),
+        "rules": s.get("rules") or [],
+        "pay_cycle_type": s.get("pay_cycle_type") or "NONE",
+        "pay_cycle_days": s.get("pay_cycle_days"),
+        "effective_from": s.get("effective_from"),
+    } for s in raw_segments]
+
+    if spans:
+        gap_periods = _find_gaps(first, last, spans)
+        for gp in gap_periods:
+            try:
+                res = client.rpc(
+                    "get_my_earnings", {"p_from": gp["gap_from"], "p_to": gp["gap_to"]}
+                ).execute()
+                gap_value += sum(Decimal(str(r.get("revenue") or 0)) for r in (res.data or []))
+            except Exception:
+                pass
+    else:
         remembered, remembered_label = _rules_from_memory(client)
         if remembered:
-            rules, rule_source, rule_note = remembered, "memory", remembered_label
+            # A remembered preference has no interval or cycle of its own — one span, no
+            # proration, same as a what-if.
+            spans = [{
+                "segment_from": first, "segment_to": last,
+                "rules": remembered, "pay_cycle_type": "NONE", "pay_cycle_days": None,
+                "effective_from": None,
+            }]
+            rule_source = "memory"
+            rule_note = remembered_label
+        else:
+            rule_note = None
 
-    if not rules:
+    if not spans:
         # Tier 3. No rule anywhere, so there is no number to give — and this returns the
         # ABSENCE, not a zero. The prompt is instructed to relay it as a question.
         return {
@@ -210,27 +271,75 @@ def get_my_salary(month: str, tool_context: ToolContext) -> dict:
             ),
         }
 
-    # ── The facts ───────────────────────────────────────────────────────────────────────
-    try:
-        res = client.rpc(
-            "get_my_earnings", {"p_from": first.isoformat(), "p_to": last.isoformat()}
-        ).execute()
-        rows = res.data or []
-    except Exception as exc:
-        return {
-            "ok": False,
-            "reason": "read_failed",
-            "month": label,
-            "message": f"Could not read the recorded services for {label}: {exc}",
-        }
+    # ── Per span: the rule that applied, the work inside that span, cycle proration ────────
+    multi_span = len(spans) > 1
+    all_rows: list[dict] = []
+    all_groups: list[str] = []
+    card_rows = []
+    steps_out = []
+    gross = Decimal(0)
 
-    # ── The arithmetic ──────────────────────────────────────────────────────────────────
-    try:
-        what_if = compute_rules(_tag_rows(rows, rules), rules)
-    except ComputeError as exc:
-        return {"ok": False, "reason": "bad_rule", "month": label, "message": str(exc)}
+    for sp in spans:
+        try:
+            res = client.rpc(
+                "get_my_earnings",
+                {"p_from": sp["segment_from"].isoformat(), "p_to": sp["segment_to"].isoformat()},
+            ).execute()
+            rows = res.data or []
+        except Exception as exc:
+            return {
+                "ok": False,
+                "reason": "read_failed",
+                "month": label,
+                "message": f"Could not read the recorded services for {label}: {exc}",
+            }
+        all_rows.extend(rows)
+        all_groups.extend(r.get("group") for r in sp["rules"] if r.get("group"))
 
-    if what_if.total is None:
+        try:
+            what_if = compute_rules(_tag_rows(rows, sp["rules"]), sp["rules"])
+        except ComputeError as exc:
+            return {"ok": False, "reason": "bad_rule", "month": label, "message": str(exc)}
+
+        # Built from ComputeResult values only. The model is never the source of a digit here;
+        # its job is to read `spoken_text` out and let the card carry the numbers (doc 00 I1).
+        for step in what_if.steps:
+            value: Optional[Decimal] = step.result.value
+            if step.kind == "flat_base" and value is not None and sp["pay_cycle_type"] != "NONE":
+                value = prorate_flat_base(
+                    value, sp["segment_from"], sp["segment_to"],
+                    sp["pay_cycle_type"], sp["pay_cycle_days"],
+                )
+            card_rows.append({
+                "label": step.label.title() if step.kind == "flat_base" else step.label,
+                "value": inr(float(value or 0)),
+                "detail": step.result.formula,
+            })
+            step_out = {
+                "kind": step.kind,
+                "label": step.label,
+                "formula": step.result.formula,
+                "amount": str(value) if value is not None else None,
+                # Which rows fed this step — so "which 14 haircuts?" is answerable without a
+                # second query (doc 07 §6). Resolved against THIS span's own rows.
+                "items": [
+                    {
+                        "item_name": rows[i].get("item_name"),
+                        "quantity": rows[i].get("quantity"),
+                        "revenue": rows[i].get("revenue"),
+                    }
+                    for i in step.matched_row_indices
+                    if i < len(rows)
+                ],
+            }
+            if multi_span:
+                step_out["segment_from"] = sp["segment_from"].isoformat()
+                step_out["segment_to"] = sp["segment_to"].isoformat()
+            steps_out.append(step_out)
+            if value is not None:
+                gross += value
+
+    if gross == 0 and not steps_out:
         return {
             "ok": False,
             "reason": "no_rule",
@@ -238,40 +347,27 @@ def get_my_salary(month: str, tool_context: ToolContext) -> dict:
             "message": "The saved rule produced no steps, so there is no figure to report.",
         }
 
-    # ── The derivation, as data ─────────────────────────────────────────────────────────
-    # Built from ComputeResult values only. The model is never the source of a digit here; its
-    # job is to read `spoken_text` out and let the card carry the numbers (doc 00 I1).
-    card_rows = []
-    steps_out = []
-    for step in what_if.steps:
-        value: Optional[Decimal] = step.result.value
-        card_rows.append({
-            "label": step.label.title() if step.kind == "flat_base" else step.label,
-            "value": inr(float(value or 0)),
-            "detail": step.result.formula,
-        })
-        steps_out.append({
-            "kind": step.kind,
-            "label": step.label,
-            "formula": step.result.formula,
-            "amount": str(value) if value is not None else None,
-            # Which rows fed this step — so "which 14 haircuts?" is answerable without a
-            # second query (doc 07 §6).
-            "items": [
-                {
-                    "item_name": rows[i].get("item_name"),
-                    "quantity": rows[i].get("quantity"),
-                    "revenue": rows[i].get("revenue"),
-                }
-                for i in step.matched_row_indices
-                if i < len(rows)
-            ],
-        })
+    # ── Work that NO rule (in any span) covered ─────────────────────────────────────────
+    # Checked directly against every span's rule groups combined (the same case-insensitive
+    # substring test _tag_rows uses) rather than by re-assembling per-step matched indices
+    # across spans — mirrors team_salary.py's _one_person and compute_payroll_core (SQL,
+    # migration 039), so this and a colleague's answer cannot disagree about what "unmatched"
+    # means.
+    needles = [str(g).strip().lower() for g in all_groups if g]
+    unmatched = [
+        {"item_name": r.get("item_name"), "quantity": r.get("quantity"), "revenue": r.get("revenue")}
+        for r in all_rows
+        if not any(n and n in str(r.get("service_group") or r.get("item_name") or "").lower()
+                   for n in needles)
+    ]
+    unmatched_value = round(sum(float(u["revenue"] or 0) for u in unmatched), 2)
 
-    card_rows.append({"label": f"Total · {label}", "value": inr(float(what_if.total)), "emphasis": True})
+    card_rows.append({"label": f"Total · {label}", "value": inr(float(gross)), "emphasis": True})
 
-    total_str = inr(float(what_if.total))
-    rule_desc = _describe_rule(rules)
+    total_str = inr(float(gross))
+    last_span = spans[-1]
+    rule_desc = _describe_rule(last_span["rules"])
+    effective_from = last_span["effective_from"]
 
     if rule_source == "memory":
         provenance = (
@@ -281,23 +377,37 @@ def get_my_salary(month: str, tool_context: ToolContext) -> dict:
         )
     else:
         provenance = f"Set by the owner{f' on {effective_from}' if effective_from else ''}."
+    if gap_periods:
+        ranges = ", ".join(f"{g['gap_from']} to {g['gap_to']}" for g in gap_periods)
+        provenance += (
+            f" No pay rule was on file at all for {ranges} — {inr(float(gap_value))} of recorded "
+            "work in that stretch is NOT included below. That may be correct, or a rule may need "
+            "to be backdated to cover it."
+        )
+    if unmatched:
+        provenance += (
+            f" {len(unmatched)} service line(s) worth {inr(unmatched_value)} matched no rule and "
+            "earned nothing — that may be correct, or the rule may be missing a service."
+        )
 
     spoken = f"For {label}, that comes to {total_str}. " + ". ".join(
         f"{s['formula']}" for s in steps_out
     ) + "."
 
-    return {
+    result = {
         "ok": True,
         "month": label,
         "user_id": uid,
-        "total": str(what_if.total),
+        "total": str(gross),
         "total_display": total_str,
         "rule_source": rule_source,
         "rule_description": rule_desc,
         "rule_effective_from": effective_from,
         "provenance": provenance,
         "steps": steps_out,
-        "services_counted": len(rows),
+        "services_counted": len(all_rows),
+        "unmatched_services": unmatched,
+        "unmatched_value": unmatched_value,
         # Pre-composed so the spoken answer and the card carry the same digits. The system
         # prompt instructs the model to use this verbatim rather than restating the numbers.
         "spoken_text": spoken,
@@ -321,3 +431,6 @@ def get_my_salary(month: str, tool_context: ToolContext) -> dict:
             "footer": provenance,
         },
     }
+    if gap_periods:
+        result["rule_gap"] = {"gap_periods": gap_periods, "gap_value": round(float(gap_value), 2)}
+    return result

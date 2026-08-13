@@ -73,8 +73,17 @@ def per_item_rate(
     group matching, A3) — this function only filters and sums; it never
     decides what belongs in a group (07 §5: group membership is stated in
     the narration, not silently assumed here).
+
+    `group` is normalized (stripped, lowercased) before the comparison: the tag on `rows` is
+    always the caller's already-normalized form (e.g. `_tag_rows` in tools/salary.py), but an
+    owner or an LLM naturally writes a group in whatever case the catalog displays it
+    ("Facial", "Head Massage") — comparing that verbatim against a normalized tag silently
+    matches nothing. Every sibling implementation of this same match (tools/commission.py,
+    salary.ts, migration 033's evaluate_salary_rules) normalizes at this exact comparison
+    site; this one previously didn't.
     """
-    matched = [r for r in rows if r.get(group_key) == group]
+    needle = str(group or "").strip().lower()
+    matched = [r for r in rows if r.get(group_key) == needle]
     quantity = sum((to_decimal(r.get(quantity_key, 0)) for r in matched), start=Decimal(0))
     rate = to_decimal(amount)
     value = quantity * rate
@@ -93,8 +102,12 @@ def percent_of_value(
     group_key: str = _DEFAULT_GROUP_KEY,
     value_key: str = _DEFAULT_VALUE_KEY,
 ) -> ComputeResult:
-    """pct% of the summed value in a group — "50% of ₹6,400 facials" (doc 07 §4)."""
-    matched = [r for r in rows if r.get(group_key) == group]
+    """pct% of the summed value in a group — "50% of ₹6,400 facials" (doc 07 §4).
+
+    See `per_item_rate` above for why `group` is normalized before the comparison.
+    """
+    needle = str(group or "").strip().lower()
+    matched = [r for r in rows if r.get(group_key) == needle]
     base_value = sum((to_decimal(r.get(value_key, 0)) for r in matched), start=Decimal(0))
     pct = to_decimal(percent)
     value = base_value * pct / Decimal(100)

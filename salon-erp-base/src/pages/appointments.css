@@ -821,6 +821,400 @@
   margin-top: 0.625rem;
 }
 
+/* ═══════════════════════════════════════════════════════════════════════════════════════════
+   THE NEXT-VISIT SUGGESTION
+   ═══════════════════════════════════════════════════════════════════════════════════════════
+   One tap fills in the whole booking. See components/CreateBookingSheet.tsx for what it does;
+   this block is about why it looks the way it does.
+
+   IT IS BRASS, NOT BLACK, AND THAT IS THE WHOLE HIERARCHY DECISION.
+   --accent-primary is near-black in light mode and it belongs to "Confirm Booking" in the
+   footer, which is the action that actually commits an appointment. Two full-width near-black
+   buttons on one sheet would make a stylist choose between them, and the wrong choice books
+   nothing. So this uses --accent-secondary — the brass that appears nowhere else in this sheet —
+   and earns its attention from movement and warmth rather than from weight it hasn't got.
+
+   THE SIGNATURE IS THE SLIP, NOT THE BUTTON.
+   The proposal is laid out like the appointment card a stylist writes by hand: the date large
+   and alone, the weekday small above it, everything else in descending order underneath. It is
+   deliberately not a chat bubble or an alert — this is a piece of paper being handed over.
+
+   SCAN ORDER IS ENFORCED BY TYPE SIZE, NOT BY ORDER.
+   WHEN (1.5rem) → WHAT (0.9375rem) → WHY (0.8125rem). Someone reading only the biggest thing on
+   the card still gets the one fact they need to say out loud to the client.
+
+   Local custom properties rather than raw hex, so both themes are derived from the same token:
+   light mode needs a DEEPER brass than --accent-secondary to clear 4.5:1 against white text
+   (#9b8566 on white is only ~3.4:1, and a 15px bold label does not qualify as large text), while
+   dark mode's brass is light and takes dark text instead. */
+.apt-ai {
+  --ai-brass: var(--accent-secondary);
+  /* Deepened for contrast — but deepened TOWARD A WARM BROWN, not toward black.
+     Mixing brass with #000 is the obvious move and it was the first version of this line; it
+     produces #736249, which clears 5.8:1 against white and looks like mud. Brass loses its
+     warmth faster than its lightness when you desaturate it. Mixing toward a saturated dark
+     bronze instead lands at the same lightness and still reads as metal. */
+  --ai-brass-solid: color-mix(in srgb, var(--accent-secondary) 64%, #241505);
+  /* 86%, not 92%, and the six points are load-bearing. The label is centred, so it sits over the
+     gradient's lighter half rather than its midpoint: at 92% the text region measured 4.47:1
+     against white — close enough to look fine and still under the 4.5:1 floor for a 15px label.
+     86% puts it at 4.79:1. Re-check this if the gradient angle or the label width changes. */
+  --ai-brass-lift: color-mix(in srgb, var(--accent-secondary) 86%, #241505);
+  --ai-brass-fg: #ffffff;
+  --ai-brass-wash: color-mix(in srgb, var(--accent-secondary) 15%, transparent);
+  --ai-brass-edge: color-mix(in srgb, var(--accent-secondary) 40%, transparent);
+  --ai-brass-rule: color-mix(in srgb, var(--accent-secondary) 70%, transparent);
+  /* The polished-metal cue: one hairline of light along the top edge. Costs nothing and does
+     more for "this is a special button" than any amount of extra saturation. */
+  --ai-brass-inner: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+[data-theme='dark'] .apt-ai {
+  /* Dark mode's --accent-secondary (#d1b99b) is already light, so the pairing inverts: keep the
+     brass bright and put near-black on top of it. Darkening it here would produce a muddy button
+     on a near-black sheet, which is the opposite of "draws attention to itself". */
+  --ai-brass-solid: var(--accent-secondary);
+  --ai-brass-lift: color-mix(in srgb, var(--accent-secondary) 86%, #fff);
+  --ai-brass-fg: #09090b;
+  --ai-brass-wash: color-mix(in srgb, var(--accent-secondary) 12%, transparent);
+  --ai-brass-edge: color-mix(in srgb, var(--accent-secondary) 30%, transparent);
+  --ai-brass-rule: color-mix(in srgb, var(--accent-secondary) 55%, transparent);
+  --ai-brass-inner: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* ---------- The trigger ---------- */
+.apt-ai-trigger {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  /* 48px is the floor for a thumb on a phone held one-handed at a counter. */
+  min-height: 3rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: linear-gradient(135deg, var(--ai-brass-lift), var(--ai-brass-solid));
+  color: var(--ai-brass-fg);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: var(--ai-brass-inner), 0 4px 16px -6px var(--ai-brass-edge);
+  transition: transform 0.15s ease, box-shadow 0.2s ease, opacity 0.15s;
+}
+
+.apt-ai-trigger:hover:not(:disabled) {
+  box-shadow: var(--ai-brass-inner), 0 6px 22px -6px var(--ai-brass-edge);
+}
+
+.apt-ai-trigger:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.apt-ai-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.apt-ai-trigger:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+/* The one indulgence on this screen: a slow sheen crossing the button.
+   Spending the whole animation budget in one place is the point — a stylist who has just taken
+   payment is not looking at this part of the screen, and a single moving highlight is what pulls
+   the eye back without a badge, a bounce or a colour change. The sweep occupies a fifth of the
+   cycle and the rest is stillness, so it reads as a glint rather than a loading bar. */
+.apt-ai-trigger::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 38%,
+    rgba(255, 255, 255, 0.28) 50%,
+    transparent 62%
+  );
+  transform: translateX(-100%);
+  animation: aptAiSheen 4.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes aptAiSheen {
+  0% { transform: translateX(-100%); }
+  22%, 100% { transform: translateX(100%); }
+}
+
+/* Thinking. Same silhouette so the button does not resize under the thumb that just pressed it —
+   only the label and the motion change, which keeps the tap target where it was. */
+.apt-ai-trigger-busy {
+  cursor: default;
+  background: linear-gradient(135deg, var(--ai-brass-solid), var(--ai-brass-lift));
+}
+
+.apt-ai-trigger-busy::after {
+  animation-duration: 1.4s;
+}
+
+/* The sentence under the button after a failure. Quiet on purpose: the prefill below is already
+   filled in, so nothing is broken and nothing needs a colour that says it is. */
+.apt-ai-note {
+  margin: 0;
+  padding: 0 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+}
+
+/* ---------- The proposal ---------- */
+.apt-ai-card {
+  position: relative;
+  padding: 0.875rem 1rem 1rem;
+  border-radius: var(--radius-lg);
+  background: var(--ai-brass-wash);
+  border: 1px solid var(--ai-brass-edge);
+  animation: aptAiCardIn 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes aptAiCardIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.apt-ai-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.625rem;
+}
+
+.apt-ai-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.625rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--ai-brass-solid);
+}
+
+[data-theme='dark'] .apt-ai-badge {
+  /* The deepened brass is a background colour, not a text colour, in dark mode. */
+  color: var(--accent-secondary);
+}
+
+/* Where the suggestion came from. Reads as a footnote next to the badge, because it qualifies
+   the badge rather than adding to it. */
+.apt-ai-provenance {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.6875rem;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.apt-ai-dismiss {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* Visually small, 32px of touch. A tiny × that needs two attempts is worse than no × at all. */
+  width: 2rem;
+  height: 2rem;
+  margin: -0.5rem -0.5rem -0.5rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+
+.apt-ai-dismiss:hover { color: var(--text-primary); }
+.apt-ai-dismiss:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+/* WHEN — the loudest thing in the sheet. */
+.apt-ai-weekday {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--ai-brass-solid);
+}
+
+[data-theme='dark'] .apt-ai-weekday { color: var(--accent-secondary); }
+
+.apt-ai-when {
+  margin: 0.0625rem 0 0;
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  /* Tabular figures so the date does not shuffle sideways between 1 Sep and 16 Sep. */
+  font-variant-numeric: tabular-nums;
+}
+
+.apt-ai-when-dot {
+  margin: 0 0.5rem;
+  color: var(--ai-brass);
+  font-weight: 400;
+}
+
+.apt-ai-interval {
+  margin: 0.1875rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--text-tertiary);
+}
+
+/* WHAT — plain text, because these are not tappable. The tappable copies are the service chips
+   further down the sheet, and "Use this" is what selects them. */
+.apt-ai-what {
+  margin: 0.75rem 0 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.apt-ai-meta {
+  margin: 0.125rem 0 0;
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* WHY — a brass hairline, never a brass block. A filled callout here would compete with the date
+   it is explaining; a 2px rule marks it as an aside and costs the layout nothing. */
+.apt-ai-reason {
+  margin: 0.75rem 0 0;
+  padding-left: 0.625rem;
+  border-left: 2px solid var(--ai-brass-rule);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.apt-ai-apply {
+  width: 100%;
+  min-height: 2.75rem;
+  margin-top: 0.875rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border: 0;
+  border-radius: var(--radius-full);
+  /* The same gradient and top highlight as the trigger, so accepting reads as the same object
+     the stylist pressed a second ago rather than as a different, flatter button. */
+  background: linear-gradient(135deg, var(--ai-brass-lift), var(--ai-brass-solid));
+  color: var(--ai-brass-fg);
+  box-shadow: var(--ai-brass-inner);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.apt-ai-apply:hover { filter: brightness(1.08); }
+.apt-ai-apply:active { transform: scale(0.985); }
+.apt-ai-apply:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+/* ---------- Applied ----------
+   Collapsed to two lines. The card has done its job and the stylist's attention belongs on
+   Confirm Booking, but the reason stays readable — it is the thing they may have to repeat to
+   the client, and it is the provenance of a date the salon is about to commit to. */
+.apt-ai-receipt {
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-md);
+  background: var(--ai-brass-wash);
+  border: 1px solid var(--ai-brass-edge);
+}
+
+.apt-ai-receipt-line {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--ai-brass-solid);
+}
+
+[data-theme='dark'] .apt-ai-receipt-line { color: var(--accent-secondary); }
+
+.apt-ai-receipt-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.apt-ai-undo {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 2rem;
+  padding: 0 0.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.apt-ai-undo:hover { color: var(--text-primary); }
+.apt-ai-undo:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+.apt-ai-receipt-reason {
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+
+/* The slot went while they were reading. Dashed, not red: nothing failed and nothing was lost —
+   the date is still set and the time row below is asking for one more tap. A red border here
+   would read as "your booking broke". */
+.apt-ai-receipt-stale {
+  border-style: dashed;
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apt-ai-trigger::after { animation: none; opacity: 0; }
+  .apt-ai-card { animation: none; }
+  .apt-ai-trigger:active:not(:disabled),
+  .apt-ai-apply:active { transform: none; }
+}
+
 /* ---------- Detail sheet ---------- */
 .apt-detail-actions {
   display: grid;

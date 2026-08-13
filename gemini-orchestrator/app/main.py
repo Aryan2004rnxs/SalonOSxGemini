@@ -26,7 +26,7 @@ from .agent import (
     request_user_id,
     request_user_role,
 )
-from . import ratelimit
+from . import ratelimit, rebook
 from .auth import AuthContext, AuthError, verify_supabase_jwt
 from .live import LiveError, live_enabled, release_session, run_live_session
 from .observability import (
@@ -535,6 +535,63 @@ async def accept_salary_rule(body: dict, authorization: Optional[str] = Header(d
         })
 
     return {"ok": True, "effective_from": row["effective_from"], "staff_user_id": staff_user_id}
+
+
+@app.post("/api/ai/rebook/suggest")
+async def rebook_suggest(
+    body: dict, authorization: Optional[str] = Header(default=None)
+) -> dict:
+    """Propose the next visit for one customer: a date, a time and a service list.
+
+    THE ONE ROUTE ON THIS SERVICE THAT DOES NOT CALL _require_ai_role(), and that is deliberate
+    rather than an oversight. app/rebook.py's module docstring has the argument in full; the short
+    version is that this feature lives on the checkout screen with the client still in the chair,
+    so the person tapping it is usually the stylist who just did the work. Gating it to
+    OWNER/MANAGER would hide it from everybody it was built for.
+
+    rebook._require_role() is the gate instead, and it admits exactly the three roles
+    create_staff_booking() accepts (migration 019). Postgres agrees independently:
+    get_rebook_ai_context() refuses the same set (migration 040), so an APPRENTICE who reached
+    this URL directly would be refused twice.
+
+    No agent, no session, no tools — one model turn, validated against real availability before
+    it is returned. And nothing here writes an appointment: the browser posts the accepted
+    proposal to create_staff_booking() itself, which is the same separation
+    /api/ai/salary-rule/accept exists to keep.
+    """
+    auth = _authenticate(authorization)
+
+    obs_request_id.set(new_request_id())
+    obs_org_id.set(auth.org_id)
+    obs_branch_id.set(auth.branch_id)
+    obs_user_id.set(auth.user_id)
+
+    customer_id = str(body.get("customer_id") or "").strip()
+    # The caller's OWN token decides which branch this is, not the request body: a client-supplied
+    # branch_id is an invitation to read another branch's availability. auth.branch_id is null for
+    # an org-wide OWNER session, and only then is the body consulted — RLS still scopes the read.
+    branch_id = auth.branch_id or str(body.get("branch_id") or "").strip()
+
+    try:
+        return rebook.suggest(auth, customer_id, branch_id)
+    except rebook.RebookError as exc:
+        raise HTTPException(
+            status_code=exc.status, detail={"reason": exc.reason, "message": str(exc)}
+        ) from exc
+    except ratelimit.RateLimitError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={"reason": exc.reason, "message": str(exc), "retry_scope": exc.retry_scope},
+        ) from exc
+    except Exception:
+        logger.exception("rebook suggestion failed for customer=%s", customer_id)
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "reason": "unavailable",
+                "message": "Couldn't work out a suggestion just now. Pick a date below instead.",
+            },
+        )
 
 
 @app.get("/api/ai/sessions", response_model=SessionListResponse)

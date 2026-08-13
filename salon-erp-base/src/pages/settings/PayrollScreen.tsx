@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, Info, Plus, Trash2, Wallet } from 'lucide-react';
+import { Check, Info, Plus, Trash2, Wallet } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
-import { formatPaise } from '../../lib/salary';
+import { formatRupees as rupees } from '../../lib/salary';
 import { DetailScreen, Empty, Notice, Row, SkeletonRows } from './primitives';
+import PayslipBreakdown, {
+  type PayslipAdjustment as Adjustment,
+  type AdjustmentKind,
+  type PayslipAnomalies,
+  type PayslipStep,
+} from './PayslipBreakdown';
 import '../pure-billing/pure-billing.css';
 
 /**
@@ -44,30 +50,15 @@ interface CoverageRow {
   last_finalised_to: string | null;
 }
 
-type AdjustmentKind = 'BONUS' | 'DEDUCTION' | 'ADVANCE' | 'CORRECTION';
-
-interface Adjustment {
-  kind: AdjustmentKind;
-  label: string;
-  amount: number;
-}
-
 interface RunRow {
   id: string;
   user_id: string;
   period_from: string;
   period_to: string;
   status: 'DRAFT' | 'FINALISED' | 'PAID';
-  steps_snapshot: { kind: string; label: string; formula: string; amount: number;
-                    segment_from?: string; segment_to?: string }[];
+  steps_snapshot: PayslipStep[];
   rules_snapshot: { segment_from: string; segment_to: string; rules: unknown[] }[];
-  anomalies: {
-    unmatched_count?: number; unmatched_value?: number;
-    unmatched_lines?: { item_name: string; quantity: string; value: string }[];
-    line_discount_total?: number; bill_discount_share_total?: number;
-    tax_total?: number; no_rate_card_lines?: number;
-    price_deviations?: { item_name: string; billed_at: number; rate_card: number }[];
-  };
+  anomalies: PayslipAnomalies;
   adjustments: Adjustment[];
   gross_amount: number;
   adjustments_total: number;
@@ -77,10 +68,6 @@ interface RunRow {
 const RUN_FIELDS =
   'id, user_id, period_from, period_to, status, steps_snapshot, rules_snapshot, anomalies,' +
   ' adjustments, gross_amount, adjustments_total, net_amount';
-
-/** ₹ from a rupee NUMERIC. formatPaise works in paise, which is what salary.ts stores. */
-const rupees = (n: number | string | null | undefined) =>
-  formatPaise(Math.round(Number(n ?? 0) * 100));
 
 function iso(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -300,6 +287,10 @@ function RunDetail({ run, personName, canEdit, onClose, onProblem }: {
 
   const anom = current.anomalies ?? {};
   const unmatched = anom.unmatched_count ?? 0;
+  const gapDays = anom.rule_gap?.gap_days ?? 0;
+  // Both are "money earned with no rule backing it" and finalise_payroll_run gates on both with
+  // the one p_accept_unmatched flag — see migration 039.
+  const needsAcknowledgment = unmatched > 0 || gapDays > 0;
 
   async function refresh() {
     const { data } = await supabase.from('payroll_runs').select(RUN_FIELDS)
@@ -358,90 +349,18 @@ function RunDetail({ run, personName, canEdit, onClose, onProblem }: {
         : current.status === 'FINALISED' ? 'published — they can see this'
         : 'paid'}`}
     >
-      {/* ── The derivation ─────────────────────────────────────────────────────── */}
-      <div className="set-group">
-        <div className="set-group-label">How this was worked out</div>
-        <div className="set-list">
-          {(current.steps_snapshot ?? []).map((s, i) => (
-            <Row
-              key={i}
-              label={s.kind === 'flat_base' ? 'Base' : s.label}
-              hint={
-                // The span is shown when the period was split, because two "Base" rows otherwise
-                // look like a duplicate rather than like a mid-period raise.
-                (current.rules_snapshot?.length ?? 0) > 1 && s.segment_from
-                  ? `${s.formula} · ${s.segment_from} to ${s.segment_to}`
-                  : s.formula
-              }
-              value={rupees(s.amount)}
-            />
-          ))}
-          <Row label="Gross" value={rupees(current.gross_amount)} />
-          {Number(current.adjustments_total) !== 0 && (
-            <Row label="Adjustments" value={rupees(current.adjustments_total)} />
-          )}
-          <Row label="Net to pay" value={rupees(current.net_amount)} />
-        </div>
-        {(current.rules_snapshot?.length ?? 0) > 1 && (
-          <p className="set-caption">
-            Their pay rule changed during this period, so it was worked out in{' '}
-            {current.rules_snapshot.length} parts — each at the rate in force at the time.
-          </p>
-        )}
-      </div>
-
-      {/* ── Work no rule covered: the one anomaly that changes what somebody is paid ── */}
-      {unmatched > 0 && (
-        <div className="set-group">
-          <div className="set-list">
-            <Notice icon={<AlertTriangle size={17} />} title={`${unmatched} service${unmatched === 1 ? '' : 's'} earned nothing`}>
-              {rupees(anom.unmatched_value)} of recorded work matched no pay rule:{' '}
-              {(anom.unmatched_lines ?? []).slice(0, 6)
-                .map(l => `${l.quantity}× ${l.item_name}`).join(', ')}.
-              That may be right — or the rule may be missing a service. Add it under Salaries &amp;
-              commission, or publish anyway if it is correct.
-            </Notice>
-          </div>
-        </div>
-      )}
-
-      {/* ── Everything else that affected the figure ───────────────────────────── */}
-      {(Number(anom.line_discount_total) > 0
-        || Number(anom.bill_discount_share_total) > 0
-        || Number(anom.tax_total) > 0
-        || Number(anom.no_rate_card_lines) > 0
-        || (anom.price_deviations?.length ?? 0) > 0) && (
-        <div className="set-group">
-          <div className="set-group-label">Worth knowing</div>
-          <div className="set-list">
-            {Number(anom.line_discount_total) > 0 && (
-              <Row label="Discount on their lines" value={rupees(anom.line_discount_total)} />
-            )}
-            {Number(anom.bill_discount_share_total) > 0 && (
-              <Row
-                label="Share of bill discounts"
-                hint="Those bills may have carried other people's services too, so it is split by line value — never charged whole to one person"
-                value={rupees(anom.bill_discount_share_total)}
-              />
-            )}
-            {Number(anom.tax_total) > 0 && (
-              <Row label="Tax carved out"
-                   hint="Pay is worked out before tax — that part was never the salon's"
-                   value={rupees(anom.tax_total)} />
-            )}
-            {Number(anom.no_rate_card_lines) > 0 && (
-              <Row label="Typed-in services"
-                   hint="No price-list entry, so counted at the price on the bill"
-                   value={String(anom.no_rate_card_lines)} />
-            )}
-            {(anom.price_deviations ?? []).slice(0, 5).map((d, i) => (
-              <Row key={i} label={d.item_name}
-                   hint={`Billed at ${rupees(d.billed_at)}, price list says ${rupees(d.rate_card)}`}
-                   value="check" />
-            ))}
-          </div>
-        </div>
-      )}
+      <PayslipBreakdown
+        stepsSnapshot={current.steps_snapshot ?? []}
+        rulesSnapshotSpans={current.rules_snapshot?.length ?? 0}
+        adjustments={current.adjustments ?? []}
+        adjustmentsTotal={current.adjustments_total}
+        grossAmount={current.gross_amount}
+        netAmount={current.net_amount}
+        anomalies={current.anomalies}
+        // 'summary' — the itemized, editable list is right below, so showing it twice would be
+        // noise, not disclosure.
+        adjustmentDisplay="summary"
+      />
 
       {/* ── Adjustments ────────────────────────────────────────────────────────── */}
       <div className="set-group">
@@ -510,14 +429,14 @@ function RunDetail({ run, personName, canEdit, onClose, onProblem }: {
             {current.status === 'DRAFT' && (
               <>
                 <Row
-                  label={unmatched > 0 ? 'Publish anyway' : 'Publish this payslip'}
+                  label={needsAcknowledgment ? 'Publish anyway' : 'Publish this payslip'}
                   hint={
-                    unmatched > 0
-                      ? 'Confirms the unpaid services above are correct'
+                    needsAcknowledgment
+                      ? 'Confirms the unpaid services or days above are correct'
                       : 'They will be able to see it in their app'
                   }
                   disabled={saving}
-                  onClick={() => void finalise(unmatched > 0)}
+                  onClick={() => void finalise(needsAcknowledgment)}
                 />
                 <p className="set-caption">
                   Once published it cannot be changed — a figure somebody has been told must not

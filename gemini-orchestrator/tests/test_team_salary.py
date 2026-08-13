@@ -49,11 +49,19 @@ class _Query:
 
 
 class _Client:
-    def __init__(self, *, members=None, earnings=None, rules=None, economics=None,
-                 economics_raises=False):
+    """`rules` is the legacy single-always-open-rule shape ({"rules", "effective_from"}) per
+    uid — get_salary_rule_segments (migration 039) is emulated by clipping it to whatever
+    [p_from, p_to] the caller actually asks for, exactly like the real SQL function does for an
+    open (effective_to IS NULL) row. `segments` (also keyed by uid) lets a test supply multiple
+    explicit segments directly, for multi-segment/cycle/gap scenarios.
+    """
+
+    def __init__(self, *, members=None, earnings=None, rules=None, segments=None,
+                 economics=None, economics_raises=False):
         self._members = members or []
         self._earnings = earnings or {}
         self._rules = rules or {}
+        self._segments = segments or {}
         self._economics = economics or []
         self._economics_raises = economics_raises
         self.rpc_calls: list[tuple[str, dict]] = []
@@ -70,9 +78,27 @@ class _Client:
     def rpc(self, name, params):
         self.rpc_calls.append((name, params))
         uid = params.get("p_user_id")
-        if name == "get_effective_salary_rules":
+        if name == "get_salary_rule_segments":
+            p_from, p_to = params["p_from"], params["p_to"]
+            if uid in self._segments:
+                return _Query([
+                    s for s in self._segments[uid]
+                    if max(s["segment_from"], p_from) <= min(s["segment_to"], p_to)
+                ])
             rule = self._rules.get(uid)
-            return _Query([rule] if rule else [])
+            if not rule:
+                return _Query([])
+            eff_from = rule.get("effective_from") or p_from
+            seg_from = max(eff_from, p_from)
+            if seg_from > p_to:
+                return _Query([])
+            return _Query([{
+                "segment_from": seg_from, "segment_to": p_to,
+                "effective_from": rule.get("effective_from"), "effective_to": None,
+                "rules": rule.get("rules") or [],
+                "pay_cycle_type": rule.get("pay_cycle_type", "NONE"),
+                "pay_cycle_days": rule.get("pay_cycle_days"),
+            }])
         if name == "get_staff_earnings":
             return _Query(self._earnings.get(uid, []))
         return _Query([])
@@ -322,16 +348,80 @@ def test_garbage_dates_fall_back_to_month_to_date(_patch_client):
     assert out["period_from"].endswith("-01"), "defaults to the 1st of the current month"
 
 
-def test_rule_as_of_uses_the_period_END(_patch_client):
-    """The rule in force on the LAST day of the period is the one that applies to it. (Migration
-    033 will split the period at each effective_from; until then, end-of-period is the right
-    single choice — using the start would apply a superseded rule to the whole span.)"""
+def test_segments_are_requested_for_the_whole_range(_patch_client):
+    """Migration 039 parity: the rule resolution asks for every segment covering
+    [period_from, period_to] (get_salary_rule_segments), not a single "rule as of the end"
+    snapshot — a raise or a cycle change mid-period must be picked up, not silently ignored in
+    favour of whichever rule happened to be in force on the last day."""
     client = _Client(members=[RIO], rules={"u-rio": VECTOR_RULES},
                      earnings={"u-rio": VECTOR_EARNINGS})
     _patch_client["client"] = client
     get_staff_salary("rio", "2026-06-01", "2026-06-14", [], _Ctx())
-    rule_call = next(p for n, p in client.rpc_calls if n == "get_effective_salary_rules")
-    assert rule_call["p_as_of"] == "2026-06-14"
+    seg_call = next(p for n, p in client.rpc_calls if n == "get_salary_rule_segments")
+    assert seg_call["p_from"] == "2026-06-01"
+    assert seg_call["p_to"] == "2026-06-14"
+
+
+def test_mid_period_rule_change_is_split_into_segments(_patch_client):
+    """A raise mid-period is applied from the date it took effect, not retroactively (the old
+    rule) or too early (the new one) across the whole span — mirrors compute_payroll_core's
+    segment-splitting (SQL, migrations 033/034/039)."""
+    _patch_client["client"] = _Client(
+        members=[RIO],
+        segments={"u-rio": [
+            {"segment_from": "2026-08-01", "segment_to": "2026-08-15",
+             "rules": [{"kind": "flat_base", "amount": 3000}],
+             "pay_cycle_type": "NONE", "pay_cycle_days": None, "effective_from": "2026-08-01"},
+            {"segment_from": "2026-08-16", "segment_to": "2026-08-31",
+             "rules": [{"kind": "flat_base", "amount": 6200}],
+             "pay_cycle_type": "NONE", "pay_cycle_days": None, "effective_from": "2026-08-16"},
+        ]},
+        earnings={"u-rio": []},
+    )
+    person = get_staff_salary("rio", "2026-08-01", "2026-08-31", [], _Ctx())["people"][0]
+
+    assert person["total"] == "9200"
+    assert len(person["steps"]) == 2
+    assert person["steps"][0]["segment_from"] == "2026-08-01"
+    assert person["steps"][1]["segment_from"] == "2026-08-16"
+
+
+def test_fixed_days_cycle_prorates_the_base(_patch_client):
+    """Same fixture verified live against the database and against salary.ts's self-check this
+    session: a ₹6,000 base on a 30-day cycle, over an exact 15-day segment, is exactly half."""
+    _patch_client["client"] = _Client(
+        members=[RIO],
+        segments={"u-rio": [{
+            "segment_from": "2026-08-01", "segment_to": "2026-08-15",
+            "rules": [{"kind": "flat_base", "amount": 6000}],
+            "pay_cycle_type": "FIXED_DAYS", "pay_cycle_days": 30, "effective_from": "2026-08-01",
+        }]},
+        earnings={"u-rio": []},
+    )
+    person = get_staff_salary("rio", "2026-08-01", "2026-08-15", [], _Ctx())["people"][0]
+    assert person["total"] == "3000.00"
+
+
+def test_rule_gap_is_disclosed_and_excluded_never_silently_dropped(_patch_client):
+    """A rule closed with no successor covering part of the range — newly possible since
+    migration 039 — must be disclosed as a GAP, and the real work inside it must not be folded
+    into the total or silently vanish."""
+    _patch_client["client"] = _Client(
+        members=[RIO],
+        segments={"u-rio": [{
+            "segment_from": "2026-08-10", "segment_to": "2026-08-31",
+            "rules": [{"kind": "flat_base", "amount": 5000}],
+            "pay_cycle_type": "NONE", "pay_cycle_days": None, "effective_from": "2026-08-10",
+        }]},
+        earnings={"u-rio": []},
+    )
+    person = get_staff_salary("rio", "2026-08-01", "2026-08-31", [], _Ctx())["people"][0]
+
+    assert person["total"] == "5000"
+    assert person["rule_gap"]["gap_periods"] == [{"gap_from": "2026-08-01", "gap_to": "2026-08-09"}]
+    notes = " ".join(person["assumptions"])
+    assert "2026-08-01 to 2026-08-09" in notes
+    assert "NOT included" in notes
 
 
 # ── resilience ──────────────────────────────────────────────────────────────────────────────
@@ -379,6 +469,37 @@ def test_work_that_no_rule_covers_is_surfaced(_patch_client):
     notes = " ".join(person["assumptions"])
     assert "matched NO rule" in notes
     assert "1x Beard Trim" in notes
+
+
+def test_partial_match_names_the_actually_unmatched_rows(_patch_client):
+    """Regression: `compute_rules` runs over `_tag_rows`'s output, which drops non-matching rows
+    and duplicates multi-group matches — neither the same length nor order as the real earnings
+    list. `matched_row_indices` used to be positions in THAT list, then got used to index the
+    REAL list here — so with a partial match (the normal case: some services match a rule,
+    some don't, exactly Rio's real 9-service situation) this could name the wrong rows as
+    matched/unmatched. Three real rows, only the two Haircut ones matching "haircut": the
+    Facial row (position 1) must be the one and only unmatched row, and the per_item step must
+    trace back to the two real Haircut rows, not whichever rows happened to land at those
+    positions in the filtered list."""
+    _patch_client["client"] = _Client(
+        members=[RIO],
+        rules={"u-rio": {"rules": [{"kind": "per_item", "group": "haircut", "amount": 10}],
+                         "effective_from": "2026-08-01"}},
+        earnings={"u-rio": [
+            {"service_group": "haircut", "item_name": "Haircut", "quantity": 1, "revenue": 200},
+            {"service_group": "facial", "item_name": "Facial", "quantity": 1, "revenue": 400},
+            {"service_group": "haircut", "item_name": "Haircut", "quantity": 1, "revenue": 200},
+        ]},
+    )
+    person = get_staff_salary("rio", "", "", [], _Ctx())["people"][0]
+
+    assert len(person["unmatched_services"]) == 1
+    assert person["unmatched_services"][0]["item_name"] == "Facial"
+    assert person["unmatched_value"] == 400.0
+
+    per_item = next(s for s in person["steps"] if s["kind"] == "per_item")
+    assert len(per_item["items"]) == 2
+    assert all(i["item_name"] == "Haircut" for i in per_item["items"])
 
 
 def test_fully_matched_work_produces_no_unmatched_warning(_patch_client):
@@ -468,6 +589,58 @@ def test_card_kind_matches_its_shape(_patch_client):
     assert card["title"] and isinstance(card["rows"], list) and card["rows"]
     # The per-person working, which is what makes this card answerable rather than assertive.
     assert card["rows"][0]["detail"]
+
+
+def test_single_person_card_shows_the_real_derivation_not_one_row(_patch_client):
+    """Regression: this card used to be ONE row (the person's total), even when reporting on
+    exactly one named person — unlike get_my_salary's card, which is one row per STEP. That
+    inconsistency is why "my own pay" already showed a breakdown and "Rio's pay" didn't. For
+    the single-person case the card must now be step-by-step, same as get_my_salary's."""
+    _patch_client["client"] = _Client(
+        members=[RIO], rules={"u-rio": VECTOR_RULES}, earnings={"u-rio": VECTOR_EARNINGS})
+    card = get_staff_salary("rio", "", "", [], _Ctx())["ui_card"]
+
+    labels = [r["label"] for r in card["rows"]]
+    assert "Base" in labels
+    assert any("haircut" in l.lower() for l in labels)
+    assert any("facial" in l.lower() for l in labels)
+    assert labels[-1].startswith("Total")
+    assert card["rows"][-1]["emphasis"] is True
+
+
+def test_single_person_card_discloses_unmatched_work(_patch_client):
+    """The unmatched-work caveat must be visible in the CARD itself, not only buried in the
+    model's prose — an owner scanning the card should see it without reading a word."""
+    _patch_client["client"] = _Client(
+        members=[RIO],
+        rules={"u-rio": {"rules": [{"kind": "flat_base", "amount": 5000},
+                                   {"kind": "per_item", "group": "haircut", "amount": 10}],
+                         "effective_from": "2026-08-11"}},
+        earnings={"u-rio": [
+            {"service_group": "beard trim", "item_name": "Beard Trim",
+             "quantity": 1, "revenue": 100},
+        ]},
+    )
+    card = get_staff_salary("rio", "", "", [], _Ctx())["ui_card"]
+    row = next(r for r in card["rows"] if r["label"] == "Not covered by any rule")
+    assert "Beard Trim" in row["detail"]
+
+
+def test_single_person_card_discloses_a_rule_gap(_patch_client):
+    """Same principle as unmatched work, for the more severe case: no rule at all for part of
+    the period. Must be visible in the card, not only in the assumptions text."""
+    _patch_client["client"] = _Client(
+        members=[RIO],
+        segments={"u-rio": [{
+            "segment_from": "2026-08-10", "segment_to": "2026-08-31",
+            "rules": [{"kind": "flat_base", "amount": 5000}],
+            "pay_cycle_type": "NONE", "pay_cycle_days": None, "effective_from": "2026-08-10",
+        }]},
+        earnings={"u-rio": []},
+    )
+    card = get_staff_salary("rio", "2026-08-01", "2026-08-31", [], _Ctx())["ui_card"]
+    row = next(r for r in card["rows"] if r["label"] == "No rule on file for part of this period")
+    assert "2026-08-01 to 2026-08-09" in row["detail"]
 
 
 @pytest.mark.parametrize("bad,needle", [

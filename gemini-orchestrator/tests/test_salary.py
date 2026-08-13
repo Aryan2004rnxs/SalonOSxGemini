@@ -75,10 +75,18 @@ class _Rpc:
 
 
 class _Client:
-    """Records what was asked for, and replays canned RPC/table responses."""
+    """Records what was asked for, and replays canned RPC/table responses.
 
-    def __init__(self, *, rules=None, earnings=None, memory=None, tables=None):
+    `rules` is the legacy single-always-open-rule shape ({"rules", "effective_from", "note"}) —
+    get_salary_rule_segments (migration 039) is emulated by clipping it to whatever
+    [p_from, p_to] the caller actually asks for, exactly like the real SQL function does for an
+    open (effective_to IS NULL) row. `segments` lets a test supply multiple explicit segments
+    directly, for multi-segment/cycle/gap scenarios.
+    """
+
+    def __init__(self, *, rules=None, segments=None, earnings=None, memory=None, tables=None):
         self._rules = rules
+        self._segments = segments
         self._earnings = earnings or []
         self._memory = memory or []
         self._tables = tables or {}
@@ -87,8 +95,26 @@ class _Client:
 
     def rpc(self, name, params):
         self.rpc_calls.append((name, params))
-        if name == "get_my_salary_rules":
-            return _Rpc([self._rules] if self._rules else [])
+        if name == "get_salary_rule_segments":
+            p_from, p_to = params["p_from"], params["p_to"]
+            if self._segments is not None:
+                return _Rpc([
+                    s for s in self._segments
+                    if max(s["segment_from"], p_from) <= min(s["segment_to"], p_to)
+                ])
+            if not self._rules:
+                return _Rpc([])
+            eff_from = self._rules.get("effective_from") or p_from
+            seg_from = max(eff_from, p_from)
+            if seg_from > p_to:
+                return _Rpc([])
+            return _Rpc([{
+                "segment_from": seg_from, "segment_to": p_to,
+                "effective_from": self._rules.get("effective_from"), "effective_to": None,
+                "rules": self._rules.get("rules") or [],
+                "pay_cycle_type": self._rules.get("pay_cycle_type", "NONE"),
+                "pay_cycle_days": self._rules.get("pay_cycle_days"),
+            }])
         if name == "get_my_earnings":
             return _Rpc(self._earnings)
         raise AssertionError(f"unexpected rpc {name}")
@@ -166,6 +192,87 @@ def test_which_services_were_counted_is_answerable(salary_tool):
     names = [i["item_name"] for i in out["steps"][1]["items"]]
     assert names == ["Haircut", "Kids Haircut"]
     assert [i["item_name"] for i in out["steps"][2]["items"]] == ["Facial"]
+
+
+def test_partial_match_traces_the_right_rows(salary_tool):
+    """Regression: compute_rules runs over _tag_rows's filtered/reordered output, so a step's
+    matched_row_indices used to be positions in THAT list, then got used to index the REAL
+    `rows` list here (:258-269) — wrong rows the moment the match set is partial. Two Haircut
+    rows and one Facial row, but only a haircut rule: the per_item step's items must be the
+    two real Haircut rows, not whatever happens to sit at those positions in the filtered list."""
+    tool = salary_tool(_Client(
+        rules={"rules": [{"kind": "per_item", "group": "haircut", "amount": 20}],
+               "effective_from": "2026-08-01", "note": None},
+        earnings=[
+            {"service_group": "haircut", "item_name": "Haircut", "quantity": "1", "revenue": "200"},
+            {"service_group": "facial", "item_name": "Facial", "quantity": "1", "revenue": "400"},
+            {"service_group": "haircut", "item_name": "Haircut", "quantity": "1", "revenue": "200"},
+        ],
+    ))
+    out = tool("2026-08", _Ctx(**_state()))
+
+    names = [i["item_name"] for i in out["steps"][0]["items"]]
+    assert names == ["Haircut", "Haircut"]
+
+
+def test_mid_month_rule_change_is_split_into_segments(salary_tool):
+    """Migration 039 parity: a raise mid-month must be applied from the date it took effect,
+    not retroactively (the old rule) or too early (the new one) across the whole month —
+    mirrors compute_payroll_core's segment-splitting (SQL, migrations 033/034/039)."""
+    tool = salary_tool(_Client(
+        segments=[
+            {"segment_from": "2026-08-01", "segment_to": "2026-08-15",
+             "rules": [{"kind": "flat_base", "amount": 3000}],
+             "pay_cycle_type": "NONE", "pay_cycle_days": None, "effective_from": "2026-08-01"},
+            {"segment_from": "2026-08-16", "segment_to": "2026-08-31",
+             "rules": [{"kind": "flat_base", "amount": 6200}],
+             "pay_cycle_type": "NONE", "pay_cycle_days": None, "effective_from": "2026-08-16"},
+        ],
+        earnings=[],
+    ))
+    out = tool("2026-08", _Ctx(**_state()))
+
+    assert out["ok"] is True
+    assert out["total"] == "9200"
+    assert len(out["steps"]) == 2
+    assert out["steps"][0]["segment_from"] == "2026-08-01" and out["steps"][0]["segment_to"] == "2026-08-15"
+    assert out["steps"][1]["segment_from"] == "2026-08-16" and out["steps"][1]["segment_to"] == "2026-08-31"
+
+
+def test_fixed_days_cycle_prorates_the_base(salary_tool):
+    """A ₹6,000 base on a 30-day cycle, computed over an exact 15-day segment, must come out to
+    exactly half — the same fixture verified live against the database and against
+    salary.ts's self-check this session."""
+    tool = salary_tool(_Client(
+        segments=[{
+            "segment_from": "2026-08-01", "segment_to": "2026-08-15",
+            "rules": [{"kind": "flat_base", "amount": 6000}],
+            "pay_cycle_type": "FIXED_DAYS", "pay_cycle_days": 30, "effective_from": "2026-08-01",
+        }],
+        earnings=[],
+    ))
+    out = tool("2026-08", _Ctx(**_state()))
+    assert out["total"] == "3000.00"
+
+
+def test_rule_gap_is_disclosed_and_excluded_never_silently_dropped(salary_tool):
+    """A rule closed with no successor covering part of the range — newly possible since
+    migration 039 — must be disclosed as a GAP, and the real work inside it must not be folded
+    into the total or silently vanish."""
+    tool = salary_tool(_Client(
+        segments=[{
+            "segment_from": "2026-08-10", "segment_to": "2026-08-31",
+            "rules": [{"kind": "flat_base", "amount": 5000}],
+            "pay_cycle_type": "NONE", "pay_cycle_days": None, "effective_from": "2026-08-10",
+        }],
+        earnings=[],
+    ))
+    out = tool("2026-08", _Ctx(**_state()))
+
+    assert out["ok"] is True
+    assert out["total"] == "5000"
+    assert out["rule_gap"]["gap_periods"] == [{"gap_from": "2026-08-01", "gap_to": "2026-08-09"}]
+    assert "2026-08-01 to 2026-08-09" in out["provenance"]
 
 
 def test_spoken_text_contains_only_computed_digits(salary_tool):
@@ -265,10 +372,13 @@ def test_no_recorded_services_still_pays_the_base(salary_tool):
 
 
 def test_rpcs_carry_no_user_id_parameter(salary_tool):
-    """get_my_earnings/get_my_salary_rules take dates only.
+    """get_my_earnings takes dates only; get_salary_rule_segments takes p_user_id explicitly
+    (it is RLS-scoped, not a self-only wrapper) — but that argument is always the CALLER's own
+    id (auth.uid() from state), never something the model could point elsewhere.
 
-    This is the structural half of "a stylist cannot ask about a colleague": there is no
-    argument to tamper with, so it cannot be pointed elsewhere even by a compromised client.
+    This is the structural half of "a stylist cannot ask about a colleague": get_my_earnings
+    has no argument to tamper with at all, so it cannot be pointed elsewhere even by a
+    compromised client.
     """
     client = _Client(
         rules={"rules": _RULES, "effective_from": "2026-08-01", "note": None},
@@ -276,9 +386,12 @@ def test_rpcs_carry_no_user_id_parameter(salary_tool):
     )
     salary_tool(client)("2026-08", _Ctx(**_state()))
 
-    assert {n for n, _ in client.rpc_calls} == {"get_my_salary_rules", "get_my_earnings"}
-    for _name, params in client.rpc_calls:
-        assert not any("user" in k for k in params), params
+    assert {n for n, _ in client.rpc_calls} == {"get_salary_rule_segments", "get_my_earnings"}
+    for name, params in client.rpc_calls:
+        if name == "get_my_earnings":
+            assert not any("user" in k for k in params), params
+        else:
+            assert params["p_user_id"] == "staff-1", params  # _state()'s default uid
 
 
 # ── Group tagging ───────────────────────────────────────────────────────────────────────

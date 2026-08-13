@@ -45,14 +45,15 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Optional
 
 from google.adk.tools import ToolContext
 
-from ..services.compute import ComputeError, compute_rules
+from ..services.compute import ComputeError, compute_rules, prorate_flat_base
 from ..supa import client_from_state, role_from_state
 from ._util import IST, inr
-from .salary import _tag_rows, _describe_rule
+from .salary import _describe_rule, _find_gaps, _tag_rows
 
 logger = logging.getLogger("hivance.orchestrator.tools.team_salary")
 
@@ -243,11 +244,30 @@ def _disclosure(client: Any, user_ids: list[str], start: date, end: date) -> dic
     return out
 
 
+def _summarize_rows(rows: list[dict]) -> tuple[list[dict], str]:
+    """What somebody actually did, whether or not anyone has said how they are paid — the half
+    the owner needs in order to state a rule in the first place. Shared by the no-rule-at-all
+    path and the normal per-span path so both describe recorded work identically."""
+    performed: dict[str, dict] = {}
+    for r in rows:
+        name = (r.get("item_name") or "Unknown service").strip()
+        e = performed.setdefault(name, {"count": 0, "value": 0.0})
+        e["count"] += int(float(r.get("quantity") or 0))
+        e["value"] += float(r.get("revenue") or 0)
+    breakdown = [
+        {"item_name": n, "count": v["count"], "value": round(v["value"], 2)}
+        for n, v in sorted(performed.items(), key=lambda kv: kv[1]["value"], reverse=True)
+    ]
+    summary = ", ".join(f"{b['count']} {b['item_name']}" for b in breakdown) or "nothing recorded"
+    return breakdown, summary
+
+
 def _assumptions(
     disc: dict,
     services_counted: int,
     unmatched: Optional[list[dict]] = None,
     unmatched_value: float = 0.0,
+    rule_gap: Optional[dict] = None,
 ) -> list[str]:
     """The caveats an owner needs in order to argue with the number.
 
@@ -266,6 +286,16 @@ def _assumptions(
             f"⚠ {len(unmatched)} service line(s) worth {inr(unmatched_value)} matched NO rule "
             f"and earned nothing: {named}. That may be correct, or the rule may be missing a "
             "service — say so and ask, rather than leaving it out of the answer."
+        ))
+    # Listed even before that — "no rule existed for part of this period" is a more severe
+    # version of the same problem unmatched work is (migration 039's anomalies.rule_gap).
+    if rule_gap and rule_gap.get("gap_periods"):
+        ranges = ", ".join(f"{g['gap_from']} to {g['gap_to']}" for g in rule_gap["gap_periods"])
+        notes.insert(0, (
+            f"⚠ No pay rule was on file at all for {ranges} — {inr(rule_gap.get('gap_value') or 0)} "
+            "of recorded work fell inside that gap and is NOT included in the figure below. That "
+            "may be correct (nobody had set a rule yet), or a rule may need to be backdated to "
+            "cover it — say so and ask, do not silently fold it into the total or drop it."
         ))
     if not disc:
         notes.append(
@@ -351,58 +381,89 @@ def validate_rules_override(raw: Any) -> tuple[list[dict], Optional[str]]:
 def _one_person(client: Any, person: dict, start: date, end: date,
                 disc_by_user: dict[str, dict],
                 rules_override: Optional[list[dict]] = None) -> dict:
-    """Rules x recorded facts for one person. Never returns a figure it cannot derive."""
-    uid = person["user_id"]
+    """Rules x recorded facts for one person, across every rule that actually applied inside
+    [start, end].
 
-    rules: list[dict] = []
-    effective_from = None
-    rule_source = "saved"
+    A saved rule is resolved via get_salary_rule_segments (migration 039) rather than a single
+    "rule as of the period end" lookup — a raise, or a change in pay cycle, mid-period is a
+    normal thing for an Indian salon to do, and applying only the latest rule to the whole span
+    would silently disagree with the real payslip (compute_payroll_core/compute_payroll, SQL,
+    migrations 033/034/039), which already segments this way. Each segment is computed under
+    its OWN rule and its OWN pay cycle, then summed — mirroring that SQL function step for step.
+
+    A what-if (rules_override) stays a single hypothetical rule over the whole range: it has no
+    saved interval or cycle to segment by, and nothing is saved regardless.
+
+    Never returns a figure it cannot derive.
+    """
+    uid = person["user_id"]
+    gap_periods: list[dict] = []
+    gap_value = Decimal(0)
 
     if rules_override:
         # A what-if. Nothing is saved, and the caller is told so in the payload — the model must
-        # not present a hypothetical as what somebody is owed.
-        rules = rules_override
+        # not present a hypothetical as what somebody is owed. No pay-cycle concept exists in
+        # the what-if schema, so it is never prorated.
+        spans = [{
+            "segment_from": start, "segment_to": end,
+            "rules": rules_override, "pay_cycle_type": "NONE", "pay_cycle_days": None,
+            "effective_from": None,
+        }]
         rule_source = "what_if"
     else:
+        rule_source = "saved"
         try:
             res = client.rpc(
-                "get_effective_salary_rules", {"p_user_id": uid, "p_as_of": end.isoformat()}
+                "get_salary_rule_segments",
+                {"p_user_id": uid, "p_from": start.isoformat(), "p_to": end.isoformat()},
             ).execute()
-            row = (res.data or [None])[0]
-            if row:
-                rules = row.get("rules") or []
-                effective_from = row.get("effective_from")
+            raw_segments = res.data or []
         except Exception:
-            logger.warning("Rule lookup failed for %s", uid, exc_info=True)
+            logger.warning("Segment lookup failed for %s", uid, exc_info=True)
+            raw_segments = []
 
-    try:
-        res = client.rpc(
-            "get_staff_earnings",
-            {"p_user_id": uid, "p_from": start.isoformat(), "p_to": end.isoformat()},
-        ).execute()
-        rows = res.data or []
-    except Exception as exc:
-        return {"name": person["name"], "ok": False, "reason": "read_failed",
-                "message": f"Could not read {person['name']}'s recorded services: {exc}"}
+        spans = [{
+            "segment_from": date.fromisoformat(str(s["segment_from"])),
+            "segment_to": date.fromisoformat(str(s["segment_to"])),
+            "rules": s.get("rules") or [],
+            "pay_cycle_type": s.get("pay_cycle_type") or "NONE",
+            "pay_cycle_days": s.get("pay_cycle_days"),
+            "effective_from": s.get("effective_from"),
+        } for s in raw_segments]
 
-    # What they actually did, whether or not anyone has said how they are paid. This is the half
-    # the owner needs in order to state a rule in the first place.
-    performed: dict[str, dict] = {}
-    for r in rows:
-        name = (r.get("item_name") or "Unknown service").strip()
-        e = performed.setdefault(name, {"count": 0, "value": 0.0})
-        e["count"] += int(float(r.get("quantity") or 0))
-        e["value"] += float(r.get("revenue") or 0)
-    breakdown = [
-        {"item_name": n, "count": v["count"], "value": round(v["value"], 2)}
-        for n, v in sorted(performed.items(), key=lambda kv: kv[1]["value"], reverse=True)
-    ]
-    summary = ", ".join(f"{b['count']} {b['item_name']}" for b in breakdown) or "nothing recorded"
-    disc = disc_by_user.get(uid, {})
+        # Gap detection: dates in [start, end] with no covering segment at all — newly possible
+        # now that a rule can be closed without an immediate successor (migration 039). Distinct
+        # from "no rule at all" below (zero spans) and from unmatched work below (a rule existed
+        # but a line matched none of its groups) — this is "no rule existed for this stretch."
+        if spans:
+            gap_periods = _find_gaps(start, end, spans)
+            for gp in gap_periods:
+                try:
+                    res = client.rpc(
+                        "get_staff_earnings",
+                        {"p_user_id": uid, "p_from": gp["gap_from"], "p_to": gp["gap_to"]},
+                    ).execute()
+                    gap_value += sum(
+                        Decimal(str(r.get("revenue") or 0)) for r in (res.data or [])
+                    )
+                except Exception:
+                    logger.warning("Gap earnings lookup failed for %s", uid, exc_info=True)
 
-    if not rules:
-        # The absence, never a zero. "No rule recorded" and "earned nothing" are different
-        # facts and only one of them is true (migration 028's header, tools/salary.py:198).
+    if not spans:
+        # No rule ever covered any part of this range. Fetch the whole range's work so the
+        # owner can see what to base a rule on — the absence, never a zero (migration 028's
+        # header, tools/salary.py:198).
+        try:
+            res = client.rpc(
+                "get_staff_earnings",
+                {"p_user_id": uid, "p_from": start.isoformat(), "p_to": end.isoformat()},
+            ).execute()
+            rows = res.data or []
+        except Exception as exc:
+            return {"name": person["name"], "ok": False, "reason": "read_failed",
+                    "message": f"Could not read {person['name']}'s recorded services: {exc}"}
+        breakdown, summary = _summarize_rows(rows)
+        disc = disc_by_user.get(uid, {})
         return {
             "name": person["name"],
             "role": person["role"],
@@ -420,82 +481,127 @@ def _one_person(client: Any, person: dict, start: date, end: date,
             ),
         }
 
-    try:
-        what_if = compute_rules(_tag_rows(rows, rules), rules)
-    except ComputeError as exc:
-        return {"name": person["name"], "ok": False, "reason": "bad_rule", "message": str(exc)}
+    # ── Per span: the rule that applied, the work inside that span, cycle proration ────────
+    multi_span = len(spans) > 1
+    all_rows: list[dict] = []
+    all_steps: list[dict] = []
+    all_groups: list[str] = []
+    gross = Decimal(0)
 
-    if what_if.total is None:
-        return {
-            "name": person["name"], "ok": False, "reason": "no_rule",
-            "services_performed": breakdown, "services_summary": summary,
-            "message": (
-                f"{person['name']}'s saved rule produced no steps, so there is no figure to "
-                "report. Do NOT say they earned zero."
-            ),
-        }
+    for sp in spans:
+        try:
+            res = client.rpc(
+                "get_staff_earnings",
+                {"p_user_id": uid, "p_from": sp["segment_from"].isoformat(),
+                 "p_to": sp["segment_to"].isoformat()},
+            ).execute()
+            rows = res.data or []
+        except Exception as exc:
+            return {"name": person["name"], "ok": False, "reason": "read_failed",
+                    "message": f"Could not read {person['name']}'s recorded services: {exc}"}
 
-    steps = [
-        {
-            "kind": s.kind,
-            "label": s.label,
-            "formula": s.result.formula,
-            "amount": str(s.result.value) if s.result.value is not None else None,
-            # Which rows fed this step, so "which 24 haircuts?" needs no second query.
-            "items": [
-                {"item_name": rows[i].get("item_name"),
-                 "quantity": rows[i].get("quantity"),
-                 "value": rows[i].get("revenue")}
-                for i in s.matched_row_indices if i < len(rows)
-            ],
-        }
-        for s in what_if.steps
-    ]
+        all_rows.extend(rows)
+        all_groups.extend(r.get("group") for r in sp["rules"] if r.get("group"))
 
-    # ── Work that NO rule covered ────────────────────────────────────────────────────────
+        try:
+            what_if = compute_rules(_tag_rows(rows, sp["rules"]), sp["rules"])
+        except ComputeError as exc:
+            return {"name": person["name"], "ok": False, "reason": "bad_rule", "message": str(exc)}
+
+        for s in what_if.steps:
+            amount = s.result.value
+            if s.kind == "flat_base" and amount is not None and sp["pay_cycle_type"] != "NONE":
+                amount = prorate_flat_base(
+                    amount, sp["segment_from"], sp["segment_to"],
+                    sp["pay_cycle_type"], sp["pay_cycle_days"],
+                )
+            step_out = {
+                "kind": s.kind,
+                "label": s.label,
+                "formula": s.result.formula,
+                "amount": str(amount) if amount is not None else None,
+                # Which rows fed this step, so "which 24 haircuts?" needs no second query.
+                # Resolved against THIS span's own rows — matched_row_indices are always local
+                # to whichever row list produced them (see commission_calc._original_index).
+                "items": [
+                    {"item_name": rows[i].get("item_name"),
+                     "quantity": rows[i].get("quantity"),
+                     "value": rows[i].get("revenue")}
+                    for i in s.matched_row_indices if i < len(rows)
+                ],
+            }
+            if multi_span:
+                step_out["segment_from"] = sp["segment_from"].isoformat()
+                step_out["segment_to"] = sp["segment_to"].isoformat()
+            all_steps.append(step_out)
+            if amount is not None:
+                gross += amount
+
+    breakdown, summary = _summarize_rows(all_rows)
+    disc = disc_by_user.get(uid, {})
+
+    # ── Work that NO rule (in any span) covered ─────────────────────────────────────────────
     # The first live run of this tool found it immediately: Rio's saved rule is
     # {flat_base 5000, per_item "haircut" 10}, and the only service recorded was a Beard Trim.
     # So ₹100 of real work matched nothing and earned nothing — correctly, per the rule as
     # written, but invisibly.
     #
-    # That is the same silent-under-payment shape migration 028 exists to prevent, and it is how
-    # a renamed catalog item ("Haircut" -> "Hair Styling") quietly drops out of a group forever.
-    # An unmatched line is not an error and must not be paid automatically; it is a decision only
-    # the owner can make, so it is reported rather than absorbed.
-    matched: set[int] = set()
-    for s in what_if.steps:
-        matched.update(s.matched_row_indices)
+    # Checked directly against every span's rule groups combined (the same case-insensitive
+    # substring test _tag_rows uses), rather than by re-assembling per-step matched indices
+    # across spans — a row is either covered by SOMETHING that applied during this period, or
+    # it is reported. This is also what compute_payroll_core (SQL, migration 039) does, so the
+    # AI's notion of "unmatched" and the real payslip's cannot diverge.
+    needles = [str(g).strip().lower() for g in all_groups if g]
     unmatched = [
-        {"item_name": rows[i].get("item_name"),
-         "quantity": rows[i].get("quantity"),
-         "value": rows[i].get("revenue")}
-        for i in range(len(rows)) if i not in matched
+        r for r in all_rows
+        if not any(n and n in str(r.get("service_group") or r.get("item_name") or "").lower()
+                   for n in needles)
+    ]
+    unmatched = [
+        {"item_name": r.get("item_name"), "quantity": r.get("quantity"), "value": r.get("revenue")}
+        for r in unmatched
     ]
     unmatched_value = round(sum(float(u["value"] or 0) for u in unmatched), 2)
 
-    return {
+    if gap_periods and float(gap_value) == 0 and gross == 0 and not all_steps:
+        # Every span produced nothing AND the range is entirely gaps — treat like no_rule.
+        return {
+            "name": person["name"], "ok": False, "reason": "no_rule",
+            "services_performed": breakdown, "services_summary": summary,
+            "message": f"{person['name']}'s saved rule produced no steps, so there is no figure "
+                       "to report. Do NOT say they earned zero.",
+        }
+
+    last_span = spans[-1]
+    result = {
         "name": person["name"],
         "role": person["role"],
         "ok": True,
-        "total": str(what_if.total),
-        "total_display": inr(float(what_if.total)),
+        "total": str(gross),
+        "total_display": inr(float(gross)),
         "rule_source": rule_source,
-        "rule_description": _describe_rule(rules),
-        "rule_effective_from": effective_from,
+        "rule_description": _describe_rule(last_span["rules"]),
+        "rule_effective_from": last_span["effective_from"],
         # Present only on a what-if. The CLIENT posts this back verbatim to
         # POST /api/ai/salary-rule/accept if the owner accepts it — the model proposes, the owner
         # confirms what they can see, and the server writes. The model never holds the write, so a
         # misparsed "₹20 per haircut" cannot become a saved 20%-of-revenue rule without somebody
         # seeing the derivation it produces first.
-        **({"pending_rule": {"staff_user_id": uid, "rules": rules}} if rules_override else {}),
-        "steps": steps,
+        **({"pending_rule": {"staff_user_id": uid, "rules": rules_override}} if rules_override else {}),
+        "steps": all_steps,
         "services_performed": breakdown,
         "services_summary": summary,
-        "services_counted": len(rows),
+        "services_counted": len(all_rows),
         "unmatched_services": unmatched,
         "unmatched_value": unmatched_value,
-        "assumptions": _assumptions(disc, len(rows), unmatched, unmatched_value),
     }
+    if gap_periods:
+        result["rule_gap"] = {
+            "gap_periods": gap_periods,
+            "gap_value": round(float(gap_value), 2),
+        }
+    result["assumptions"] = _assumptions(disc, len(all_rows), unmatched, unmatched_value, result.get("rule_gap"))
+    return result
 
 
 def get_staff_salary(
@@ -586,19 +692,47 @@ def get_staff_salary(
     unset = [r for r in results if r.get("reason") == "no_rule"]
     total = sum(float(r["total"]) for r in payable)
 
-    card_rows: list[dict] = []
-    for r in results[:_MAX_CARD_ROWS]:
-        if r.get("ok"):
-            card_rows.append({"label": r["name"], "value": r["total_display"],
-                              "detail": r.get("rule_description")})
-        else:
-            card_rows.append({"label": r["name"], "value": "no rule set",
-                              "detail": r.get("services_summary")})
-    if len(payable) > 1:
-        card_rows.append({"label": f"Total · {period_label}", "value": inr(total),
-                          "emphasis": True})
-    if not card_rows:
-        card_rows = [{"label": "Nobody to report on", "value": period_label}]
+    if len(results) == 1 and results[0].get("ok"):
+        # Exactly one named person: show the real per-step breakdown, the same shape
+        # get_my_salary's card already uses — not a single "person: total" row. That
+        # inconsistency was the whole reason "my own pay" looked more complete than "Rio's
+        # pay" for the identical question asked about someone else.
+        r = results[0]
+        card_rows = [
+            {"label": s["label"], "value": inr(float(s["amount"])) if s.get("amount") is not None else "—",
+             "detail": s.get("formula")}
+            for s in r.get("steps", [])
+        ]
+        card_rows.append({"label": f"Total · {period_label}", "value": r["total_display"], "emphasis": True})
+        if r.get("unmatched_services"):
+            named = ", ".join(
+                f"{u['quantity']}× {u['item_name']}" for u in r["unmatched_services"][:4] if u.get("item_name")
+            )
+            card_rows.append({"label": "Not covered by any rule",
+                              "value": inr(r["unmatched_value"]), "detail": named})
+        if r.get("rule_gap"):
+            ranges = ", ".join(f"{g['gap_from']} to {g['gap_to']}" for g in r["rule_gap"]["gap_periods"])
+            card_rows.append({"label": "No rule on file for part of this period",
+                              "value": inr(r["rule_gap"]["gap_value"]), "detail": ranges})
+    elif len(results) == 1:
+        r = results[0]
+        card_rows = [{"label": r["name"], "value": "no rule set", "detail": r.get("services_summary")}]
+    else:
+        # Everyone: a table of per-person totals — a row here is one person's total, so this
+        # stays a table rather than a derivation.
+        card_rows = []
+        for r in results[:_MAX_CARD_ROWS]:
+            if r.get("ok"):
+                card_rows.append({"label": r["name"], "value": r["total_display"],
+                                  "detail": r.get("rule_description")})
+            else:
+                card_rows.append({"label": r["name"], "value": "no rule set",
+                                  "detail": r.get("services_summary")})
+        if len(payable) > 1:
+            card_rows.append({"label": f"Total · {period_label}", "value": inr(total),
+                              "emphasis": True})
+        if not card_rows:
+            card_rows = [{"label": "Nobody to report on", "value": period_label}]
 
     # Pre-composed so the words and the card carry the same digits, and so tools/pay_guard.py has
     # a deterministic sentence to substitute if the model's own prose fails the digit check.

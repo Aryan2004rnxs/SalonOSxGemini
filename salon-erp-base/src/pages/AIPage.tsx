@@ -12,10 +12,17 @@ import type { CardRow } from '../components/chat/types';
 import './ai-page.css';
 import '../components/chat/chat.css';
 
+// The third suggestion used to be 'Commissions at ₹20 per haircut' — phrased for the old
+// calculate_commissions tool (a flat team-wide monthly rate), which is off the chat router now
+// (superseded by get_staff_salary's rules_override, which also handles a base and a percentage
+// and shows the derivation). It also required the model to guess who "per haircut" was for.
+// 'What do I owe the team this month?' is name-free, team-wide, and literally the master
+// prompt's own example phrasing for get_staff_salary — guaranteed to exercise a real,
+// already-supported path.
 const SUGGESTIONS = [
   "Analyze today's performance",
   'What is my salary this month?',
-  'Commissions at ₹20 per haircut',
+  'What do I owe the team this month?',
 ];
 
 /**

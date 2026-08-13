@@ -123,6 +123,26 @@ export function messageDateLabel(dateStr: string): string {
   });
 }
 
+/**
+ * A date split into the two pieces a headline needs — { weekday: 'Tue', dayMonth: '16 Sep' }.
+ *
+ * Exists because one screen sets the weekday and the date at different sizes: the rebooking
+ * suggestion card makes the date the largest thing in the sheet and the weekday a small label
+ * above it, so a single pre-joined string like messageDateLabel's "Tue, Sep 16" cannot be used.
+ *
+ * Lives here rather than in that component so the noon-UTC construction stays in the one file
+ * that explains why it matters. Splitting a formatted string in the component would work today
+ * and break the first time a locale puts the weekday last.
+ */
+export function dateHeadlineParts(dateStr: string): { weekday: string; dayMonth: string } {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d!, 12));
+  return {
+    weekday: dt.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }),
+    dayMonth: dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }),
+  };
+}
+
 /** 'HH:MM:SS' or 'HH:MM' → '2:30 PM'. Pure string parsing, no Date built. */
 export function formatTimeLabel(timeStr: string): string {
   const parts = timeStr.split(':');

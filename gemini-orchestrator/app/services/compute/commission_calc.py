@@ -81,6 +81,17 @@ def _group_key_default(row: dict) -> Any:
     return row.get("group")
 
 
+def _original_index(row: dict, fallback: int) -> int:
+    """The row's position in the caller's ORIGINAL (untagged) row list, if the caller recorded
+    one (`tools/salary.py::_tag_rows` stamps `_row_index` for exactly this). `rows` here is
+    routinely a filtered/reordered/duplicated view of what the caller actually has — one row
+    matching two groups is emitted twice, a non-matching row is dropped entirely — so this
+    function's own `enumerate(rows)` position is only ever correct by coincidence. Falls back
+    to that position for any caller/fixture that predates this field, which is no worse than
+    the behaviour before this existed."""
+    return row.get("_row_index", fallback)
+
+
 def compute_rules(
     rows: list[dict],
     rules: list[dict],
@@ -112,13 +123,26 @@ def compute_rules(
         elif kind == RULE_KIND_PER_ITEM:
             group, amount = rule["group"], rule["amount"]
             result = per_item_rate(rows, group, amount, group_key=group_key, quantity_key=quantity_key)
-            matched = [i for i, r in enumerate(rows) if _group_key_default(r) == group]
+            # Normalized independently of per_item_rate's own comparison above — this one does
+            # its own `==` check against the row tag, so it needs the same case/whitespace
+            # normalization or it silently reports zero matched rows even when the value came
+            # out non-zero. `label` keeps the rule's ORIGINAL casing (nicer in the card); only
+            # the value used for matching is normalized. Indices trace back to the CALLER's
+            # original row list via `_row_index`, not this list's own position (see
+            # `_original_index`) — this list is routinely filtered/reordered relative to it.
+            needle = str(group or "").strip().lower()
+            matched = [
+                _original_index(r, i) for i, r in enumerate(rows) if _group_key_default(r) == needle
+            ]
             steps.append(RuleStep(kind=kind, label=group, result=result, matched_row_indices=matched))
 
         elif kind == RULE_KIND_PERCENT_OF_VALUE:
             group, percent = rule["group"], rule["percent"]
             result = percent_of_value(rows, group, percent, group_key=group_key, value_key=value_key)
-            matched = [i for i, r in enumerate(rows) if _group_key_default(r) == group]
+            needle = str(group or "").strip().lower()
+            matched = [
+                _original_index(r, i) for i, r in enumerate(rows) if _group_key_default(r) == needle
+            ]
             steps.append(RuleStep(kind=kind, label=group, result=result, matched_row_indices=matched))
 
         else:

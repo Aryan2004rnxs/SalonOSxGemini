@@ -196,9 +196,22 @@ Non-negotiable:
 - Price basis stated
 - Every input row traceable — an owner asking "which 14 haircuts?" gets the list
 
-`calculate_commissions` (`commission.py:10`) already exists for the **recorded** model.
-The analyst adds the **what-if**: parameterised, nothing persisted, derivation shown. It
-extends that tool rather than duplicating it (rule R1).
+`get_staff_salary`/`get_my_salary` (`tools/team_salary.py`, `tools/salary.py`) are the
+fast-path tools for both the **recorded** model and the **what-if** — one tool, one call,
+either the saved rule (`rules_override=[]`) or a hypothetical (`rules_override=[...]`),
+always with the derivation shown. `calculate_commissions` (`commission.py:10`) predates
+these; it is off the chat router (`tools/__init__.py`) and kept importable only for the
+voice bridge (`live.py`) — a flat single-rate subset of what `rules_override` already
+covers. The analyst's own `compute_rules_tool`/`render_derivation_card` path exists
+for a question that genuinely needs a PLAN (a comparison, a service-group judgement
+call) rather than a single lookup — not for "what is Rahul's salary", which the fast
+path already answers correctly and more cheaply.
+
+The "every input row traceable" guarantee above depends on `matched_row_indices`
+tracing back to the ORIGINAL row list, not a filtered/reordered intermediate one — a
+real bug in `commission_calc.py` broke this for any partial match (some rows matching
+a rule, some not) until it was fixed; see `services/compute/commission_calc.py`'s
+`_original_index` and `tools/salary.py::_tag_rows`'s `_row_index` field.
 
 ---
 

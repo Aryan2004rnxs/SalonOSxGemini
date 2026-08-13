@@ -129,11 +129,13 @@ def _int_env(name: str, default: int) -> int:
 #
 #   Counter (₹199):  400 chat × ₹0.12  = ₹48
 #                     40 voice × ₹0.37 = ₹15
-#                      0 images        = ₹0     →  ~₹63   (32% of revenue)
+#                      0 images        = ₹0
+#                      0 rebooks       = ₹0     →  ~₹63   (32% of revenue)
 #
 #   Full (₹800):    2000 chat × ₹0.12  = ₹240
 #                    150 voice × ₹0.37 = ₹56
-#                     30 images × ₹3.43 = ₹103  →  ~₹399  (50% of revenue)
+#                     30 images × ₹3.43 = ₹103
+#                    400 rebooks × ₹0.12 = ₹48  →  ~₹446  (56% of revenue)
 #
 # Those use the TYPICAL voice session, and that is what test_ratelimit.py's 60%-of-revenue
 # assertion checks. THE 45-SECOND WORST CASE NO LONGER FITS INSIDE IT, and that is a real change
@@ -149,6 +151,15 @@ def _int_env(name: str, default: int) -> int:
 # The ORG MONTHLY number is the one doing the real work. A per-user daily cap multiplies by
 # headcount, so it bounds nothing on its own — and with AI restricted to OWNER/MANAGER that
 # multiplier is 1–2 rather than 6, which is what makes these numbers survivable at all.
+#
+# 'rebook_suggest' IS THE EXCEPTION TO THAT LAST SENTENCE, and it is the reason its ceilings look
+# conservative next to chat's. It is the one AI action a STYLIST can take (app/rebook.py explains
+# why: the feature happens at the chair, and the person at the chair is usually STAFF), so its
+# per-user daily cap really does multiply by headcount — 6 people × 30 = 180 possible presses a
+# day against an org month of 400. The ORG number is therefore the only one bounding this kind,
+# by design, and 400 is not a round number: it is the largest value that keeps
+# test_org_monthly_ceilings_stay_inside_plan_revenue under its 60% bar (680 would hit exactly
+# 60.0% and fail). Raising it is a pricing decision and that test is where it should be argued.
 _LIMITS: dict[str, dict[str, tuple[int, int]]] = {
     "BILLING_ONLY": {
         "chat":          (_int_env("AI_LIMIT_COUNTER_CHAT_DAY", 30),
@@ -158,6 +169,11 @@ _LIMITS: dict[str, dict[str, tuple[int, int]]] = {
         # Marketing images need campaigns and WhatsApp to send them through. A Counter salon has
         # neither, so this is 0 on capability grounds, not cost.
         "image":         (0, 0),
+        # Rebooking suggestions need appointments and customer history, and migration 027's
+        # RESTRICTIVE policy gives a Counter session zero rows from both. So this is 0 on
+        # capability grounds too — and it doubles as the plan gate: claim() turns a 0 into
+        # "That isn't included in your plan" before app/rebook.py reaches the model.
+        "rebook_suggest": (0, 0),
     },
     "FULL": {
         "chat":          (_int_env("AI_LIMIT_FULL_CHAT_DAY", 100),
@@ -166,6 +182,8 @@ _LIMITS: dict[str, dict[str, tuple[int, int]]] = {
                           _int_env("AI_LIMIT_FULL_VOICE_MONTH", 150)),
         "image":         (_int_env("AI_LIMIT_FULL_IMAGE_DAY", 10),
                           _int_env("AI_LIMIT_FULL_IMAGE_MONTH", 30)),
+        "rebook_suggest": (_int_env("AI_LIMIT_FULL_REBOOK_DAY", 30),
+                           _int_env("AI_LIMIT_FULL_REBOOK_MONTH", 400)),
     },
 }
 
@@ -180,6 +198,12 @@ _LIMITS: dict[str, dict[str, tuple[int, int]]] = {
 #   voice: a typical short exchange, ~8s in + ~12s out at 25 audio tok/s
 #          200 × $3.00/1M + 300 × $12.00/1M = $0.0042 ≈ ₹0.37 ≈ 37 paise
 #   image: $0.039 ≈ ₹3.43 ≈ 343 paise
+#   rebook_suggest: ~2,800 input tokens (history + service menu + open slots for 3 dates, and no
+#          tool declarations or conversation to carry) + ~120 output under a response_schema
+#          2800 × $0.30/1M + 120 × $2.50/1M = $0.0011 ≈ ₹0.10 — recorded as 12, the same as
+#          chat, because rounding a cost estimate DOWN is the wrong direction to be wrong in and
+#          the two run on the same model. If app/rebook.py ever stops sharing GEMINI_MODEL's
+#          price, this needs its own arithmetic rather than chat's number.
 #
 # The voice figure is DERIVED FROM _LIVE_MODEL's rates in app/live.py. Changing the model without
 # re-deriving this is how the ledger starts lying about which salons are expensive — the constant
@@ -188,6 +212,7 @@ _EST_COST_PAISE: dict[str, int] = {
     "chat": 12,
     "voice_session": 37,
     "image": 343,
+    "rebook_suggest": 12,
 }
 
 # What a voice session costs if it runs the FULL app/live.py deadline instead of the typical 20s.
@@ -201,6 +226,20 @@ _EST_COST_PAISE: dict[str, int] = {
 # ₹1.13 from the turn-by-turn table in this module's header, rounded UP. Re-derive it if
 # MAX_SESSION_SECONDS or the audio rates move — it does not scale linearly with either.
 _EST_MAX_SESSION_PAISE = 120
+
+# What to call each kind when telling an owner they have run out of it.
+#
+# This used to be inline in claim() as `"assistant" if kind == "chat" else "voice"`, which was
+# correct while there were exactly two metered routes and silently wrong the moment there were
+# three: a stylist over the rebooking cap would have been told they had reached "today's voice
+# limit", on a feature that never opens a microphone. A dict makes the omission visible — a kind
+# missing from here falls back to a generic noun rather than borrowing another feature's.
+_KIND_NOUNS: dict[str, str] = {
+    "chat": "assistant",
+    "voice_session": "voice",
+    "image": "image",
+    "rebook_suggest": "booking suggestion",
+}
 
 
 class RateLimitError(Exception):
@@ -276,7 +315,7 @@ def claim(auth: AuthContext, kind: str, *, fail_open: bool = True) -> dict:
         return {"allowed": True, "reason": "ledger_unavailable"}
 
     payload = res.data if isinstance(res.data, dict) else (res.data or [{}])[0]
-    return _interpret(payload, "assistant" if kind == "chat" else "voice")
+    return _interpret(payload, _KIND_NOUNS.get(kind, "AI"))
 
 
 def _interpret(payload: dict, kind: str) -> dict:

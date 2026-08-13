@@ -60,8 +60,13 @@ existing ambiguity documented at `app/tools/customers.py:1-15`.
 
 ## 3. Card kinds
 
-Closed enum. Every kind has a React renderer in
-`salon-erp-base/src/components/ai/cards/`.
+Closed enum. Every kind is rendered by
+`salon-erp-base/src/components/chat/messages/MessageRenderer.tsx`, which dispatches by
+**shape** rather than by the `kind` string itself — `derivation` needs
+`answer`+`steps[]`+`assumptions[]`+`groups[]`, `comparison` needs `periods[2]`+`delta`,
+and everything else that has at least `title`+`rows` (including `staff_pay` below) falls
+through to the generic title/rows `CardMessage.tsx`. Dispatching by shape rather than by
+tag is deliberate — see `derivation`'s note below.
 
 | Kind | Producer | Payload |
 |---|---|---|
@@ -69,7 +74,7 @@ Closed enum. Every kind has a React renderer in
 | `service_table` | `get_service_analytics` | rows of service, count, revenue |
 | `staff_breakdown` | `get_staff_service_breakdown` | staff, rows of service+count |
 | `stylist_metrics` | `get_stylist_metrics` | ranked rows |
-| `commission_table` | `calculate_commissions` | per-stylist payout |
+| `staff_pay` | `get_my_salary`, `get_staff_salary` | title/rows — see below |
 | `customer_list` | `get_customer_insights` | focus, rows |
 | `catalog_table` | `get_catalog_pricing` | items with price, duration, margin |
 | `derivation` | analyst | answer, steps[], assumptions[], exclusions[] |
@@ -77,9 +82,41 @@ Closed enum. Every kind has a React renderer in
 | `opportunity_list` | opportunity finder | proposal_id, rows, funnel, priority note |
 | `proposal_detail` | opportunity finder | plays, targets, message previews |
 
+`commission_table` (`calculate_commissions`) is **not reachable from the chat UI** —
+that tool was removed from the chat router (`app/tools/__init__.py`; superseded by
+`get_staff_salary`'s `rules_override`, which also handles a base and a percentage and
+shows the derivation) and is kept importable only for the voice bridge (`app/live.py`).
+Listed here for completeness, not as something the chat client will ever actually
+receive.
+
 **An unknown `kind` must render as a graceful fallback, never crash.** The PWA is a
 cached service-worker app, so an old client will receive new kinds for some time after
 deploy. Untested fallback = white screen for users mid-rollout.
+
+### `staff_pay` — a person's own pay, or a named colleague's/the team's
+
+```json
+{
+  "kind": "staff_pay",
+  "title": "Your pay · August 2026",
+  "rows": [
+    {"label": "Base", "value": "₹2,000", "detail": "flat 2000"},
+    {"label": "haircut", "value": "₹280", "detail": "20 × 14 (haircut)"},
+    {"label": "facial", "value": "₹3,200", "detail": "50% × 6400 (facial)"},
+    {"label": "Total · August 2026", "value": "₹5,480", "emphasis": true}
+  ],
+  "footer": "Set by the owner on 2026-08-01."
+}
+```
+
+One row per STEP when reporting on the caller's own pay, or on exactly one named
+colleague (`get_staff_salary` with a single match) — `label`/`detail`/`value` come
+straight from a `ComputeResult`, never composed by the model. Reporting on the whole
+team is a different shape: one row per PERSON (a table of totals), because a
+multi-person answer is not a derivation of one sum — forcing it into per-step rows
+would misname per-person totals as steps. A rule gap or unmatched work (below) appears
+as its own row, so the caveat is visible in the card itself, not only in the model's
+prose.
 
 ### `derivation` — the analyst's core card
 

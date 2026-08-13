@@ -81,7 +81,12 @@ export default function PureMoreScreen({ initialScreen = 'hub' }: Props) {
     case 'salary':
       // A staff member arriving from the "My pay" tab has nowhere to go back to, so the back
       // affordance is suppressed rather than pointing at a hub they didn't come from.
-      return <SalaryRulesScreen onBack={initialScreen === 'salary' ? undefined : back} />;
+      return (
+        <SalaryRulesScreen
+          onBack={initialScreen === 'salary' ? undefined : back}
+          onOpenPayroll={() => setScreen('payroll')}
+        />
+      );
     case 'payroll':
       return <PayrollScreen onBack={back} />;
     case 'invites':
