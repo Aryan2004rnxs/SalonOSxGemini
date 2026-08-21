@@ -1,4 +1,5 @@
 """Salon tools exposed to the agent. Each is RLS-scoped via the caller's JWT."""
+from .attendance import get_attendance_summary, get_late_mark_report, get_live_attendance_status
 from .catalog import get_catalog_pricing
 from .customers import get_customer_insights
 from .financial import get_financial_summary
@@ -36,6 +37,9 @@ ALL_TOOLS = [
     get_financial_summary,
     get_my_salary,
     get_staff_salary,
+    get_live_attendance_status,
+    get_attendance_summary,
+    get_late_mark_report,
     get_stylist_metrics,
     get_service_analytics,
     get_staff_service_breakdown,
@@ -50,6 +54,9 @@ __all__ = [
     "get_financial_summary",
     "get_my_salary",
     "get_staff_salary",
+    "get_live_attendance_status",
+    "get_attendance_summary",
+    "get_late_mark_report",
     "get_stylist_metrics",
     "get_service_analytics",
     "get_staff_service_breakdown",
@@ -57,6 +64,7 @@ __all__ = [
     "get_catalog_pricing",
     "manage_memory",
     "generate_or_edit_image",
+
     # Not on the router. Retained for live.py's voice allowlist and for direct testing.
     "calculate_commissions",
     "remember_preference",

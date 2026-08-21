@@ -15,7 +15,9 @@ import TestDemoPage from './pages/TestDemoPage';
 import ExternalRedirect from './pages/public/ExternalRedirect';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
 import BookingPortalRedirect from './pages/public/BookingPortalRedirect';
+import AttendancePage from './pages/Attendance/AttendancePage';
 import './App.css';
+
 
 // Public paths that do not require authentication
 const PUBLIC_PATHS = ['/pricing', '/terms', '/privacy', '/refunds', '/contact', '/booking'];
@@ -118,7 +120,10 @@ export default function App() {
                   : <Navigate to="/" replace />
               }
             />
+            <Route path="/attendance/*" element={<AttendancePage />} />
             <Route path="/test" element={<TestDemoPage />} />
+
+
             <Route
               path="/*"
               element={isCounterPlan(workspace?.planCode) ? <PureBillingShell /> : <Dashboard />}

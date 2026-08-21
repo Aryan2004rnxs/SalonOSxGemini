@@ -66,10 +66,14 @@ app = FastAPI(title="Hivance AI Orchestrator", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS", "PUT"],
+    allow_headers=["Authorization", "Content-Type", "X-Cron-Key"],
     max_age=3600,
 )
+
+from .attendance_router import router as attendance_router
+app.include_router(attendance_router)
+
 
 
 def _authenticate(authorization: Optional[str]) -> AuthContext:
