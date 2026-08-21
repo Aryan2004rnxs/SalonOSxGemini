@@ -1,15 +1,42 @@
 import { supabase } from '../lib/supabase';
 import type { AttendanceSettings, RosterMember } from '../types/attendance';
 
+async function getTenantContext() {
+  const { data: { session } } = await supabase.auth.getSession();
+  const user = session?.user;
+  let userId = user?.id;
+  let orgId = user?.app_metadata?.org_id;
+  let branchId = user?.app_metadata?.branch_id;
+
+  if (!orgId && userId) {
+    const { data: mem } = await supabase
+      .from('memberships')
+      .select('org_id')
+      .eq('user_id', userId)
+      .limit(1);
+    if (mem && mem[0]) orgId = mem[0].org_id;
+  }
+
+  if (!branchId && orgId) {
+    const { data: br } = await supabase
+      .from('branches')
+      .select('id')
+      .eq('org_id', orgId)
+      .limit(1);
+    if (br && br[0]) branchId = br[0].id;
+  }
+
+  return { userId, orgId, branchId };
+}
+
 export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; roster: RosterMember[] }> {
   const todayStr = new Date().toISOString().substring(0, 10);
+  const { orgId, branchId } = await getTenantContext();
 
   // 1. Fetch settings for shift times & grace period
-  const { data: setRows } = await supabase
-    .from('attendance_settings')
-    .select('*')
-    .eq('is_active', true)
-    .limit(1);
+  let setQuery = supabase.from('attendance_settings').select('*').eq('is_active', true);
+  if (branchId) setQuery = setQuery.eq('branch_id', branchId);
+  const { data: setRows } = await setQuery.limit(1);
 
   const settings = setRows && setRows[0] ? setRows[0] : {
     shift_start: '10:00',
@@ -17,10 +44,9 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
   };
 
   // 2. Fetch memberships for org staff members
-  const { data: mems, error: memErr } = await supabase
-    .from('memberships')
-    .select('user_id, role, is_active, users(id, full_name, phone_number)')
-    .eq('is_active', true);
+  let memQuery = supabase.from('memberships').select('user_id, role, is_active, users(id, full_name, phone_number)').eq('is_active', true);
+  if (orgId) memQuery = memQuery.eq('org_id', orgId);
+  const { data: mems, error: memErr } = await memQuery;
 
   if (memErr) {
     console.error('Error fetching memberships:', memErr);
@@ -46,11 +72,9 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
   }
 
   // 4. Fetch today's daily attendance rollups
-  const { data: attRows } = await supabase
-    .from('attendance')
-    .select('*')
-    .eq('attendance_date', todayStr)
-    .in('user_id', userIds);
+  let attQuery = supabase.from('attendance').select('*').eq('attendance_date', todayStr).in('user_id', userIds);
+  if (branchId) attQuery = attQuery.eq('branch_id', branchId);
+  const { data: attRows } = await attQuery;
 
   const attMap = new Map<string, any>();
   if (attRows) {
@@ -60,11 +84,9 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
   }
 
   // 5. Fetch open sessions
-  const { data: sessionRows } = await supabase
-    .from('attendance_sessions')
-    .select('*')
-    .eq('attendance_date', todayStr)
-    .is('out_time', null);
+  let sessQuery = supabase.from('attendance_sessions').select('*').eq('attendance_date', todayStr).is('out_time', null);
+  if (branchId) sessQuery = sessQuery.eq('branch_id', branchId);
+  const { data: sessionRows } = await sessQuery;
 
   const openSessionMap = new Map<string, any>();
   if (sessionRows) {
@@ -110,18 +132,16 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
       shift_start: settings.shift_start || '10:00',
       grace_period_minutes: settings.grace_period_minutes || 15,
     });
-
   }
 
   return { ok: true, date: todayStr, roster };
 }
 
 export async function fetchAttendanceSettings(): Promise<{ ok: boolean; settings: AttendanceSettings }> {
-  const { data } = await supabase
-    .from('attendance_settings')
-    .select('*')
-    .eq('is_active', true)
-    .limit(1);
+  const { branchId } = await getTenantContext();
+  let query = supabase.from('attendance_settings').select('*').eq('is_active', true);
+  if (branchId) query = query.eq('branch_id', branchId);
+  const { data } = await query.limit(1);
 
   if (data && data.length > 0) {
     return { ok: true, settings: data[0] as AttendanceSettings };
@@ -149,13 +169,21 @@ export async function fetchAttendanceSettings(): Promise<{ ok: boolean; settings
 }
 
 export async function updateAttendanceSettings(settings: Partial<AttendanceSettings>): Promise<{ ok: boolean; settings: AttendanceSettings }> {
+  const { orgId, branchId } = await getTenantContext();
   const { data: existing } = await supabase.from('attendance_settings').select('id').limit(1);
+
+  const payload = {
+    ...settings,
+    org_id: orgId,
+    branch_id: branchId,
+    is_active: true,
+  };
 
   let resData;
   if (existing && existing.length > 0) {
     const { data, error } = await supabase
       .from('attendance_settings')
-      .update(settings)
+      .update(payload)
       .eq('id', existing[0].id)
       .select();
     if (error) throw new Error(error.message);
@@ -163,7 +191,7 @@ export async function updateAttendanceSettings(settings: Partial<AttendanceSetti
   } else {
     const { data, error } = await supabase
       .from('attendance_settings')
-      .insert([settings])
+      .insert([payload])
       .select();
     if (error) throw new Error(error.message);
     resData = data[0];
@@ -173,24 +201,29 @@ export async function updateAttendanceSettings(settings: Partial<AttendanceSetti
 }
 
 export async function checkInStaff(
-  userId?: string,
+  targetUserId?: string,
   isManual = false,
   extra?: { in_photo_url?: string; in_lat?: number; in_lng?: number }
 ): Promise<{ ok: boolean; session: any }> {
-  const targetUser = userId || (await supabase.auth.getUser()).data.user?.id;
+  const { userId: currentUserId, orgId, branchId } = await getTenantContext();
+  const targetUser = targetUserId || currentUserId;
   if (!targetUser) throw new Error('User context missing');
 
   const todayStr = new Date().toISOString().substring(0, 10);
   const nowIso = new Date().toISOString();
+  const inMethod = isManual || targetUser !== currentUserId ? 'manual' : 'self';
 
-  // 1. Insert session
+  // 1. Insert session with org_id, branch_id & in_marked_by
   const { data: sess, error: sessErr } = await supabase
     .from('attendance_sessions')
     .insert([{
+      org_id: orgId,
+      branch_id: branchId,
       user_id: targetUser,
       attendance_date: todayStr,
       in_time: nowIso,
-      in_method: isManual ? 'manual' : 'self',
+      in_method: inMethod,
+      in_marked_by: currentUserId,
       in_photo_url: extra?.in_photo_url,
       in_lat: extra?.in_lat,
       in_lng: extra?.in_lng,
@@ -198,10 +231,11 @@ export async function checkInStaff(
     .select();
 
   if (sessErr) {
+    console.error('CheckIn Session Error:', sessErr);
     throw new Error(sessErr.message);
   }
 
-  // 2. Upsert daily attendance record
+  // 2. Upsert daily attendance record with org_id & branch_id
   const { data: existingAtt } = await supabase
     .from('attendance')
     .select('first_in_time')
@@ -211,28 +245,37 @@ export async function checkInStaff(
 
   const firstIn = existingAtt && existingAtt[0]?.first_in_time ? existingAtt[0].first_in_time : nowIso;
 
-  await supabase
+  const { error: attErr } = await supabase
     .from('attendance')
     .upsert({
+      org_id: orgId,
+      branch_id: branchId,
       user_id: targetUser,
       attendance_date: todayStr,
       status: 'present',
       first_in_time: firstIn,
     }, { onConflict: 'user_id,attendance_date' });
 
+  if (attErr) {
+    console.error('CheckIn Attendance Error:', attErr);
+    throw new Error(attErr.message);
+  }
+
   return { ok: true, session: sess ? sess[0] : null };
 }
 
 export async function checkOutStaff(
-  userId?: string,
+  targetUserId?: string,
   isManual = false,
   extra?: { out_photo_url?: string; out_lat?: number; out_lng?: number }
 ): Promise<{ ok: boolean; session: any }> {
-  const targetUser = userId || (await supabase.auth.getUser()).data.user?.id;
+  const { userId: currentUserId, orgId, branchId } = await getTenantContext();
+  const targetUser = targetUserId || currentUserId;
   if (!targetUser) throw new Error('User context missing');
 
   const todayStr = new Date().toISOString().substring(0, 10);
   const nowIso = new Date().toISOString();
+  const outMethod = isManual || targetUser !== currentUserId ? 'manual' : 'self';
 
   // Find open session
   const { data: openSess } = await supabase
@@ -250,7 +293,8 @@ export async function checkOutStaff(
       .from('attendance_sessions')
       .update({
         out_time: nowIso,
-        out_method: isManual ? 'manual' : 'self',
+        out_method: outMethod,
+        out_marked_by: currentUserId,
         out_photo_url: extra?.out_photo_url,
         out_lat: extra?.out_lat,
         out_lng: extra?.out_lng,
@@ -263,6 +307,8 @@ export async function checkOutStaff(
   await supabase
     .from('attendance')
     .upsert({
+      org_id: orgId,
+      branch_id: branchId,
       user_id: targetUser,
       attendance_date: todayStr,
       last_out_time: nowIso,
@@ -277,14 +323,15 @@ export async function submitAttendanceCorrection(
   _reason: string,
   updates: Record<string, any>
 ): Promise<{ ok: boolean; updated: any }> {
-
+  const { orgId, branchId } = await getTenantContext();
   const todayStr = new Date().toISOString().substring(0, 10);
   const reqUpdates = { ...updates, is_manually_corrected: true };
 
-  // Update attendance table by user_id & date if targetTable is attendance
   const { data, error } = await supabase
     .from('attendance')
     .upsert({
+      org_id: orgId,
+      branch_id: branchId,
       user_id: targetId,
       attendance_date: todayStr,
       ...reqUpdates,
@@ -296,10 +343,13 @@ export async function submitAttendanceCorrection(
 }
 
 export async function quickMarkStatus(userId: string, status: 'present' | 'absent' | 'half_day' | 'on_leave' | 'holiday' | 'week_off'): Promise<void> {
+  const { orgId, branchId } = await getTenantContext();
   const todayStr = new Date().toISOString().substring(0, 10);
   const { error } = await supabase
     .from('attendance')
     .upsert({
+      org_id: orgId,
+      branch_id: branchId,
       user_id: userId,
       attendance_date: todayStr,
       status: status,
@@ -309,7 +359,10 @@ export async function quickMarkStatus(userId: string, status: 'present' | 'absen
 }
 
 export async function fetchLeaveTypes(): Promise<{ ok: boolean; leave_types: any[] }> {
-  const { data } = await supabase.from('leave_types').select('*');
+  const { orgId } = await getTenantContext();
+  let query = supabase.from('leave_types').select('*');
+  if (orgId) query = query.eq('org_id', orgId);
+  const { data } = await query;
   return {
     ok: true,
     leave_types: data || [
@@ -320,24 +373,34 @@ export async function fetchLeaveTypes(): Promise<{ ok: boolean; leave_types: any
 }
 
 export async function fetchLeaveRequests(): Promise<{ ok: boolean; leave_requests: any[] }> {
-  const { data } = await supabase.from('leave_requests').select('*, leave_types(name)').order('created_at', { ascending: false });
+  const { branchId } = await getTenantContext();
+  let query = supabase.from('leave_requests').select('*, leave_types(name)').order('created_at', { ascending: false });
+  if (branchId) query = query.eq('branch_id', branchId);
+  const { data } = await query;
   return { ok: true, leave_requests: data || [] };
 }
 
 export async function createLeaveRequest(payload: { leave_type_id: string; start_date: string; end_date: string; reason?: string }): Promise<{ ok: boolean; request: any }> {
-  const user = (await supabase.auth.getUser()).data.user;
+  const { userId, orgId, branchId } = await getTenantContext();
   const { data, error } = await supabase
     .from('leave_requests')
-    .insert([{ ...payload, user_id: user?.id, status: 'pending' }])
+    .insert([{
+      ...payload,
+      org_id: orgId,
+      branch_id: branchId,
+      user_id: userId,
+      status: 'pending',
+    }])
     .select();
   if (error) throw new Error(error.message);
   return { ok: true, request: data[0] };
 }
 
 export async function updateLeaveRequestStatus(requestId: string, status: 'approved' | 'rejected'): Promise<{ ok: boolean; request: any }> {
+  const { userId } = await getTenantContext();
   const { data, error } = await supabase
     .from('leave_requests')
-    .update({ status })
+    .update({ status, approved_by: userId })
     .eq('id', requestId)
     .select();
   if (error) throw new Error(error.message);
@@ -345,12 +408,25 @@ export async function updateLeaveRequestStatus(requestId: string, status: 'appro
 }
 
 export async function fetchHolidays(): Promise<any[]> {
-  const { data } = await supabase.from('holidays').select('*').order('holiday_date', { ascending: true });
+  const { orgId } = await getTenantContext();
+  let query = supabase.from('holidays').select('*').order('holiday_date', { ascending: true });
+  if (orgId) query = query.eq('org_id', orgId);
+  const { data } = await query;
   return data || [];
 }
 
 export async function addHoliday(holiday_date: string, name: string): Promise<any> {
-  const { data, error } = await supabase.from('holidays').insert([{ holiday_date, name, is_recurring_yearly: true }]).select();
+  const { orgId, branchId } = await getTenantContext();
+  const { data, error } = await supabase
+    .from('holidays')
+    .insert([{
+      org_id: orgId,
+      branch_id: branchId,
+      holiday_date,
+      name,
+      is_recurring_yearly: true,
+    }])
+    .select();
   if (error) throw new Error(error.message);
   return data[0];
 }
