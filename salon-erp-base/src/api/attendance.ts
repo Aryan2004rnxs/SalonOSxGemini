@@ -250,6 +250,7 @@ export async function checkInStaff(
     attendance_date: todayStr,
     status: 'present',
     first_in_time: firstIn,
+    marked_by_user_id: currentUserId || targetUser,
   };
   if (orgId) attendancePayload.org_id = orgId;
   if (branchId) attendancePayload.branch_id = branchId;
@@ -308,6 +309,7 @@ export async function checkOutStaff(
     user_id: targetUser,
     attendance_date: todayStr,
     last_out_time: nowIso,
+    marked_by_user_id: currentUserId || targetUser,
   };
   if (orgId) attendancePayload.org_id = orgId;
   if (branchId) attendancePayload.branch_id = branchId;
@@ -325,13 +327,14 @@ export async function submitAttendanceCorrection(
   _reason: string,
   updates: Record<string, any>
 ): Promise<{ ok: boolean; updated: any }> {
-  const { orgId, branchId } = await getTenantContext();
+  const { userId: currentUserId, orgId, branchId } = await getTenantContext();
   const todayStr = new Date().toISOString().substring(0, 10);
   const reqUpdates = { ...updates, is_manually_corrected: true };
 
   const payload: Record<string, any> = {
     user_id: targetId,
     attendance_date: todayStr,
+    marked_by_user_id: currentUserId || targetId,
     ...reqUpdates,
   };
   if (orgId) payload.org_id = orgId;
@@ -347,13 +350,14 @@ export async function submitAttendanceCorrection(
 }
 
 export async function quickMarkStatus(userId: string, status: 'present' | 'absent' | 'half_day' | 'on_leave' | 'holiday' | 'week_off'): Promise<void> {
-  const { orgId, branchId } = await getTenantContext();
+  const { userId: currentUserId, orgId, branchId } = await getTenantContext();
   const todayStr = new Date().toISOString().substring(0, 10);
 
   const payload: Record<string, any> = {
     user_id: userId,
     attendance_date: todayStr,
     status: status,
+    marked_by_user_id: currentUserId || userId,
   };
   if (orgId) payload.org_id = orgId;
   if (branchId) payload.branch_id = branchId;
