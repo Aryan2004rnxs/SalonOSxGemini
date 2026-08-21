@@ -1,7 +1,15 @@
 import { supabase } from '../lib/supabase';
 import type { AttendanceSettings, RosterMember, ShiftDefinition } from '../types/attendance';
 
+// Cache tenant context for 5 minutes to avoid redundant DB roundtrips
+let cachedTenantCtx: { userId?: string; orgId?: string; branchId?: string; timestamp: number } | null = null;
+
 async function getTenantContext() {
+  const now = Date.now();
+  if (cachedTenantCtx && (now - cachedTenantCtx.timestamp < 300000)) {
+    return cachedTenantCtx;
+  }
+
   const { data: { session } } = await supabase.auth.getSession();
   const user = session?.user;
   let userId = user?.id;
@@ -26,18 +34,36 @@ async function getTenantContext() {
     if (br && br[0]) branchId = br[0].id;
   }
 
-  return { userId, orgId, branchId };
+  cachedTenantCtx = { userId, orgId, branchId, timestamp: now };
+  return cachedTenantCtx;
 }
 
 export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; roster: RosterMember[] }> {
   const todayStr = new Date().toISOString().substring(0, 10);
   const { orgId, branchId } = await getTenantContext();
 
-  // 1. Fetch settings for shift times & grace period & multi-shift mapping
+  // Run ALL 4 queries in PARALLEL in a single network wave!
   let setQuery = supabase.from('attendance_settings').select('*').eq('is_active', true);
   if (branchId) setQuery = setQuery.eq('branch_id', branchId);
-  const { data: setRows } = await setQuery.limit(1);
 
+  let memQuery = supabase.from('memberships').select('user_id, role, is_active, users(id, full_name, phone_number)').eq('is_active', true);
+  if (orgId) memQuery = memQuery.eq('org_id', orgId);
+
+  let attQuery = supabase.from('attendance').select('*').eq('attendance_date', todayStr);
+  if (branchId) attQuery = attQuery.eq('branch_id', branchId);
+
+  let sessQuery = supabase.from('attendance_sessions').select('*').eq('attendance_date', todayStr).is('out_time', null);
+  if (branchId) sessQuery = sessQuery.eq('branch_id', branchId);
+
+  const [setRes, memRes, attRes, sessRes] = await Promise.all([
+    setQuery.limit(1),
+    memQuery,
+    attQuery,
+    sessQuery,
+  ]);
+
+  // 1. Process settings
+  const setRows = setRes.data;
   const settings: AttendanceSettings = setRows && setRows[0] ? (setRows[0] as AttendanceSettings) : {
     shift_name: 'General Shift',
     shift_start: '10:00',
@@ -54,16 +80,8 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
   ];
   const staffShiftMap = settings.staff_shifts || {};
 
-  // 2. Fetch memberships for org staff members
-  let memQuery = supabase.from('memberships').select('user_id, role, is_active, users(id, full_name, phone_number)').eq('is_active', true);
-  if (orgId) memQuery = memQuery.eq('org_id', orgId);
-  const { data: mems, error: memErr } = await memQuery;
-
-  if (memErr) {
-    console.error('Error fetching memberships:', memErr);
-  }
-
-  // 3. Deduplicate by user_id
+  // 2. Process memberships & deduplicate by user_id
+  const mems = memRes.data;
   const userMap = new Map<string, { user_id: string; display_name: string; role: string }>();
   if (mems) {
     for (const m of mems) {
@@ -82,11 +100,8 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
     return { ok: true, date: todayStr, roster: [] };
   }
 
-  // 4. Fetch today's daily attendance rollups
-  let attQuery = supabase.from('attendance').select('*').eq('attendance_date', todayStr).in('user_id', userIds);
-  if (branchId) attQuery = attQuery.eq('branch_id', branchId);
-  const { data: attRows } = await attQuery;
-
+  // 3. Process attendance map
+  const attRows = attRes.data;
   const attMap = new Map<string, any>();
   if (attRows) {
     for (const a of attRows) {
@@ -94,11 +109,8 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
     }
   }
 
-  // 5. Fetch open sessions
-  let sessQuery = supabase.from('attendance_sessions').select('*').eq('attendance_date', todayStr).is('out_time', null);
-  if (branchId) sessQuery = sessQuery.eq('branch_id', branchId);
-  const { data: sessionRows } = await sessQuery;
-
+  // 4. Process open sessions map
+  const sessionRows = sessRes.data;
   const openSessionMap = new Map<string, any>();
   if (sessionRows) {
     for (const s of sessionRows) {
@@ -106,13 +118,12 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
     }
   }
 
-  // 6. Build roster array with per-staff assigned shift
+  // 5. Build roster array
   const roster: RosterMember[] = [];
   for (const [uId, uInfo] of userMap.entries()) {
     const att = attMap.get(uId) || {};
     const openSess = openSessionMap.get(uId);
 
-    // Resolve assigned shift
     const assignedShiftId = staffShiftMap[uId];
     const assignedShift = shiftsList.find((s) => s.id === assignedShiftId) || shiftsList[0] || {
       name: settings.shift_name || 'General Shift',
