@@ -26,6 +26,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MIGRATION_041 = ROOT / "salon-erp-base" / "docs" / "migrations" / "041_attendance_module.sql"
 MIGRATION_042 = ROOT / "salon-erp-base" / "docs" / "migrations" / "042_payroll_attendance_proration.sql"
+MIGRATION_043 = ROOT / "salon-erp-base" / "docs" / "migrations" / "043_fix_attendance_rls_policies.sql"
+
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
