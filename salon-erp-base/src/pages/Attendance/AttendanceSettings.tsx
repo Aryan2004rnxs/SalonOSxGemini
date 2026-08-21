@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { fetchAttendanceSettings, updateAttendanceSettings } from '../../api/attendance';
+import { fetchAttendanceSettings, updateAttendanceSettings, fetchHolidays, addHoliday, deleteHoliday } from '../../api/attendance';
 import type { AttendanceSettings } from '../../types/attendance';
 
 export const AttendanceSettingsView: React.FC = () => {
@@ -20,20 +20,34 @@ export const AttendanceSettingsView: React.FC = () => {
     week_off_days: [0],
   });
 
+  const [holidays, setHolidays] = useState<any[]>([]);
+  const [newHolidayName, setNewHolidayName] = useState<string>('');
+  const [newHolidayDate, setNewHolidayDate] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [msg, setMsg] = useState<string | null>(null);
 
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [setRes, holRes] = await Promise.all([
+        fetchAttendanceSettings(),
+        fetchHolidays().catch(() => []),
+      ]);
+      if (setRes.settings) setSettings(setRes.settings);
+      setHolidays(holRes || []);
+    } catch (err: any) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    fetchAttendanceSettings()
-      .then((res) => {
-        if (res.settings) setSettings(res.settings);
-      })
-      .catch((err) => console.error(err))
-      .finally(() => setLoading(false));
+    loadData();
   }, []);
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setMsg(null);
@@ -44,6 +58,30 @@ export const AttendanceSettingsView: React.FC = () => {
       setMsg(`Error: ${err.message}`);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleAddHoliday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newHolidayDate || !newHolidayName.trim()) return;
+    try {
+      await addHoliday(newHolidayDate, newHolidayName.trim());
+      setNewHolidayName('');
+      setNewHolidayDate('');
+      const holRes = await fetchHolidays();
+      setHolidays(holRes || []);
+    } catch (err: any) {
+      alert(err.message || 'Failed to add holiday');
+    }
+  };
+
+  const handleDeleteHoliday = async (id: string) => {
+    try {
+      await deleteHoliday(id);
+      const holRes = await fetchHolidays();
+      setHolidays(holRes || []);
+    } catch (err: any) {
+      alert(err.message || 'Failed to delete holiday');
     }
   };
 
@@ -66,7 +104,7 @@ export const AttendanceSettingsView: React.FC = () => {
       <div className="att-section-header">
         <div>
           <h1 className="att-h1">Attendance & Shift Settings</h1>
-          <p className="att-subtext">Configure shift schedules, grace periods, geofence & week-offs</p>
+          <p className="att-subtext">Configure shifts, grace periods, breaks, geofencing & holiday calendar</p>
         </div>
       </div>
 
@@ -76,7 +114,7 @@ export const AttendanceSettingsView: React.FC = () => {
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-6">
+      <form onSubmit={handleSaveSettings} className="space-y-6">
         {/* Shift Configurations */}
         <div className="att-card space-y-4">
           <h3 style={{ fontSize: '1rem', fontWeight: 700, borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
@@ -126,11 +164,24 @@ export const AttendanceSettingsView: React.FC = () => {
           </div>
         </div>
 
-        {/* Anti-Buddy Punching Controls */}
+        {/* Break & Session Tracking Options */}
         <div className="att-card space-y-4">
           <h3 style={{ fontSize: '1rem', fontWeight: 700, borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
-            Verification & Protections
+            Hour-Based Break & Session Tracking
           </h3>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.5rem 0' }}>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>Track Tea / Lunch Break Check-outs</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>Allows staff to punch out for breaks during their shift and punch back in</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.attendance_mode === 'session'}
+              onChange={(e) => setSettings({ ...settings, attendance_mode: e.target.checked ? 'session' : 'single' })}
+              style={{ width: '20px', height: '20px', accentColor: '#10b981' }}
+            />
+          </div>
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.5rem 0' }}>
             <div>
@@ -192,6 +243,83 @@ export const AttendanceSettingsView: React.FC = () => {
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        {/* Holiday Declarations Section */}
+        <div className="att-card space-y-4">
+          <h3 style={{ fontSize: '1rem', fontWeight: 700, borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
+            Official Salon Holiday Declarations
+          </h3>
+
+          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end' }}>
+            <div className="att-form-group" style={{ flex: 1, marginBottom: 0 }}>
+              <label className="att-label">Holiday Name</label>
+              <input
+                type="text"
+                placeholder="e.g. Diwali, Independence Day"
+                value={newHolidayName}
+                onChange={(e) => setNewHolidayName(e.target.value)}
+                className="att-input"
+              />
+            </div>
+            <div className="att-form-group" style={{ flex: 1, marginBottom: 0 }}>
+              <label className="att-label">Holiday Date</label>
+              <input
+                type="date"
+                value={newHolidayDate}
+                onChange={(e) => setNewHolidayDate(e.target.value)}
+                className="att-input"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleAddHoliday}
+              disabled={!newHolidayDate || !newHolidayName.trim()}
+              className="att-btn att-btn-emerald"
+              style={{ height: '42px' }}
+            >
+              + Add Holiday
+            </button>
+          </div>
+
+          <div className="att-table-box" style={{ marginTop: '1rem' }}>
+            <table className="att-table">
+              <thead>
+                <tr>
+                  <th className="att-th">Holiday Date</th>
+                  <th className="att-th">Holiday Name</th>
+                  <th className="att-th">Recurring Yearly</th>
+                  <th className="att-th" style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {holidays.map((h) => (
+                  <tr key={h.id} className="att-tr">
+                    <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{h.holiday_date}</td>
+                    <td className="att-td" style={{ fontWeight: 600 }}>{h.name}</td>
+                    <td className="att-td" style={{ fontSize: '0.75rem', color: '#10b981' }}>Yes (Yearly)</td>
+                    <td className="att-td" style={{ textAlign: 'right' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteHoliday(h.id)}
+                        className="att-btn att-btn-danger att-btn-sm"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+
+                {holidays.length === 0 && (
+                  <tr>
+                    <td colSpan={4} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-tertiary)' }}>
+                      No holiday declarations added yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
 

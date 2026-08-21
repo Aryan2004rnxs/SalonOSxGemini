@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { fetchTodayRoster, checkInStaff, checkOutStaff, submitAttendanceCorrection } from '../../api/attendance';
+import { fetchTodayRoster, checkInStaff, checkOutStaff, submitAttendanceCorrection, quickMarkStatus } from '../../api/attendance';
 import type { RosterMember } from '../../types/attendance';
 import { LiveStatusBadge } from '../../components/attendance/LiveStatusBadge';
-import { supabase } from '../../lib/supabase';
 
 export const AttendanceDashboard: React.FC = () => {
   const [roster, setRoster] = useState<RosterMember[]>([]);
@@ -18,59 +17,10 @@ export const AttendanceDashboard: React.FC = () => {
     setLoading(true);
     try {
       const res = await fetchTodayRoster();
-      if (res.roster && res.roster.length > 0) {
-        setRoster(res.roster);
-        setDateStr(res.date);
-      } else {
-        // Fallback: Query memberships table directly via Supabase client
-        const { data: mems } = await supabase
-          .from('memberships')
-          .select('user_id, role, users(id, full_name, phone_number)')
-          .eq('is_active', true);
-
-        if (mems && mems.length > 0) {
-          const fallbackRoster: RosterMember[] = mems.map((m: any) => ({
-            user_id: m.user_id,
-            display_name: m.users?.full_name || 'Staff',
-            role: m.role || 'STAFF',
-            status: 'pending',
-            badge: 'NOT_IN',
-            status_text: 'Not checked in',
-            first_in_time: null,
-            last_out_time: null,
-            is_late: false,
-            late_by_minutes: 0,
-          }));
-          setRoster(fallbackRoster);
-          setDateStr(new Date().toISOString().substring(0, 10));
-        } else {
-          setRoster([]);
-        }
-      }
+      setRoster(res.roster || []);
+      setDateStr(res.date);
     } catch (err: any) {
       console.error('Failed to load roster:', err);
-      // Extra fallback attempt on error
-      const { data: mems } = await supabase
-        .from('memberships')
-        .select('user_id, role, users(id, full_name, phone_number)')
-        .eq('is_active', true);
-
-      if (mems && mems.length > 0) {
-        const fallbackRoster: RosterMember[] = mems.map((m: any) => ({
-          user_id: m.user_id,
-          display_name: m.users?.full_name || 'Staff',
-          role: m.role || 'STAFF',
-          status: 'pending',
-          badge: 'NOT_IN',
-          status_text: 'Not checked in',
-          first_in_time: null,
-          last_out_time: null,
-          is_late: false,
-          late_by_minutes: 0,
-        }));
-        setRoster(fallbackRoster);
-        setDateStr(new Date().toISOString().substring(0, 10));
-      }
     } finally {
       setLoading(false);
     }
@@ -78,9 +28,26 @@ export const AttendanceDashboard: React.FC = () => {
 
   useEffect(() => {
     loadRoster();
+    const timer = setInterval(() => {
+      // Periodic refresh of live durations
+      setRoster((prev) => [...prev]);
+    }, 60000);
+    return () => clearInterval(timer);
   }, []);
 
-  const handleProxyCheckIn = async (user: RosterMember) => {
+  const handleQuickMark = async (userId: string, status: 'present' | 'absent') => {
+    setActionLoading(userId);
+    try {
+      await quickMarkStatus(userId, status);
+      await loadRoster();
+    } catch (err: any) {
+      alert(err.message || 'Failed to update status');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleCheckIn = async (user: RosterMember) => {
     setActionLoading(user.user_id);
     try {
       await checkInStaff(user.user_id, true);
@@ -92,7 +59,7 @@ export const AttendanceDashboard: React.FC = () => {
     }
   };
 
-  const handleProxyCheckOut = async (user: RosterMember) => {
+  const handleCheckOut = async (user: RosterMember) => {
     setActionLoading(user.user_id);
     try {
       await checkOutStaff(user.user_id, true);
@@ -122,15 +89,29 @@ export const AttendanceDashboard: React.FC = () => {
     }
   };
 
+  const calculateLateDetails = (firstIn: string | null, shiftStart = '10:00', graceMins = 15) => {
+    if (!firstIn) return { isLate: false, lateMins: 0, text: 'On Time' };
+    const inDate = new Date(firstIn);
+    const [sHours, sMins] = shiftStart.split(':').map(Number);
+    const expectedTime = new Date(inDate);
+    expectedTime.setHours(sHours, sMins + graceMins, 0, 0);
+
+    if (inDate > expectedTime) {
+      const diffMins = Math.round((inDate.getTime() - expectedTime.getTime()) / 60000);
+      return { isLate: true, lateMins: diffMins, text: `Late by ${diffMins} mins` };
+    }
+    return { isLate: false, lateMins: 0, text: 'On Time' };
+  };
+
   return (
     <div className="space-y-6">
       <div className="att-section-header">
         <div>
           <h1 className="att-h1">Today Floor Roster</h1>
-          <p className="att-subtext">Real-time attendance & proxy marking for {dateStr || 'Today'}</p>
+          <p className="att-subtext">Real-time attendance & 1-tap receptionist marking for {dateStr || 'Today'}</p>
         </div>
         <button onClick={loadRoster} className="att-btn att-btn-secondary">
-          Refresh Roster
+          🔄 Refresh Roster
         </button>
       </div>
 
@@ -142,64 +123,106 @@ export const AttendanceDashboard: React.FC = () => {
               <th className="att-th">Staff Member</th>
               <th className="att-th">Role</th>
               <th className="att-th">Status</th>
-              <th className="att-th">First In / Last Out</th>
-              <th className="att-th">Late Info</th>
-              <th className="att-th" style={{ textAlign: 'right' }}>Actions</th>
+              <th className="att-th">Check-In / Out Time</th>
+              <th className="att-th">Shift & Late Info</th>
+              <th className="att-th" style={{ textAlign: 'right' }}>Fast 1-Tap Marking</th>
             </tr>
           </thead>
           <tbody>
-            {roster.map((member) => (
-              <tr key={member.user_id} className="att-tr">
-                <td className="att-td" style={{ fontWeight: 600 }}>{member.display_name}</td>
-                <td className="att-td" style={{ color: 'var(--text-secondary)' }}>{member.role}</td>
-                <td className="att-td">
-                  <LiveStatusBadge status={member.status} badgeText={member.status_text} />
-                </td>
-                <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>
-                  {member.first_in_time ? `${member.first_in_time.substring(11, 16)}` : '--'}
-                  {member.last_out_time ? ` - ${member.last_out_time.substring(11, 16)}` : ''}
-                </td>
-                <td className="att-td">
-                  {member.is_late ? (
-                    <span style={{ color: '#ef4444', fontWeight: 600, fontSize: '0.75rem' }}>
-                      Late ({member.late_by_minutes}m)
-                    </span>
-                  ) : (
-                    <span style={{ color: 'var(--text-tertiary)', fontSize: '0.75rem' }}>On Time</span>
-                  )}
-                </td>
-                <td className="att-td" style={{ textAlign: 'right' }}>
-                  <div style={{ display: 'flex', gap: '0.375rem', justifyContent: 'flex-end' }}>
-                    {member.badge === 'IN' ? (
-                      <button
-                        onClick={() => handleProxyCheckOut(member)}
-                        disabled={actionLoading === member.user_id}
-                        className="att-btn att-btn-danger att-btn-sm"
-                      >
-                        Check Out
-                      </button>
+            {roster.map((member) => {
+              const lateInfo = calculateLateDetails(member.first_in_time || null, member.shift_start || '10:00', member.grace_period_minutes || 15);
+              const isCurrentlyIn = member.badge === 'IN';
+
+              return (
+                <tr key={member.user_id} className="att-tr">
+                  <td className="att-td" style={{ fontWeight: 700, fontSize: '0.875rem' }}>
+                    {member.display_name}
+                  </td>
+                  <td className="att-td" style={{ color: 'var(--text-secondary)', fontSize: '0.75rem', fontWeight: 600 }}>
+                    {member.role}
+                  </td>
+                  <td className="att-td">
+                    <LiveStatusBadge status={member.status} badgeText={member.status_text} />
+                  </td>
+                  <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>
+                    {member.first_in_time ? (
+                      <div>
+                        <div>IN: {new Date(member.first_in_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+                        {member.last_out_time && <div>OUT: {new Date(member.last_out_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>}
+                      </div>
                     ) : (
+                      <span style={{ color: 'var(--text-tertiary)' }}>--</span>
+                    )}
+                  </td>
+                  <td className="att-td">
+                    <div style={{ fontSize: '0.75rem' }}>
+                      <div style={{ color: 'var(--text-secondary)' }}>Shift: {member.shift_start || '10:00'} AM</div>
+                      {lateInfo.isLate ? (
+                        <span style={{ color: '#ef4444', fontWeight: 700 }}>⚠️ {lateInfo.text}</span>
+                      ) : (
+                        <span style={{ color: '#10b981', fontWeight: 600 }}>✓ On Time</span>
+                      )}
+                    </div>
+                  </td>
+                  <td className="att-td" style={{ textAlign: 'right' }}>
+                    <div style={{ display: 'flex', gap: '0.375rem', justifyContent: 'flex-end', alignItems: 'center' }}>
+                      {/* Fast 1-Tap Present Button */}
                       <button
-                        onClick={() => handleProxyCheckIn(member)}
+                        onClick={() => handleQuickMark(member.user_id, 'present')}
                         disabled={actionLoading === member.user_id}
                         className="att-btn att-btn-emerald att-btn-sm"
+                        title="1-Tap Mark Present"
                       >
-                        Check In
+                        ✓ Present
                       </button>
-                    )}
-                    <button
-                      onClick={() => {
-                        setCorrectingMember(member);
-                        setNewStatus(member.status || 'present');
-                      }}
-                      className="att-btn att-btn-secondary att-btn-sm"
-                    >
-                      Correct
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
+
+                      {/* Fast 1-Tap Absent Button */}
+                      <button
+                        onClick={() => handleQuickMark(member.user_id, 'absent')}
+                        disabled={actionLoading === member.user_id}
+                        className="att-btn att-btn-danger att-btn-sm"
+                        title="1-Tap Mark Absent"
+                      >
+                        ✗ Absent
+                      </button>
+
+                      {/* Punch In / Out / Break Button */}
+                      {isCurrentlyIn ? (
+                        <button
+                          onClick={() => handleCheckOut(member)}
+                          disabled={actionLoading === member.user_id}
+                          className="att-btn att-btn-secondary att-btn-sm"
+                          style={{ borderColor: '#f59e0b', color: '#d97706' }}
+                          title="Punch Out / Break Check-out"
+                        >
+                          ☕ Punch Out
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => handleCheckIn(member)}
+                          disabled={actionLoading === member.user_id}
+                          className="att-btn att-btn-secondary att-btn-sm"
+                          style={{ borderColor: '#10b981', color: '#059669' }}
+                          title="Punch In"
+                        >
+                          ⏱ Punch In
+                        </button>
+                      )}
+
+                      <button
+                        onClick={() => {
+                          setCorrectingMember(member);
+                          setNewStatus(member.status || 'present');
+                        }}
+                        className="att-btn att-btn-secondary att-btn-sm"
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
 
             {roster.length === 0 && !loading && (
               <tr>
