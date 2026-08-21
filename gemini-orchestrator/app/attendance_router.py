@@ -1,4 +1,4 @@
-"""FastAPI Attendance Module router (Phase 1 & Phase 2).
+"""FastAPI Attendance Module router (Phase 1 & Phase 2 & Phase 3).
 
 Deterministic REST routes for check-in, check-out, manual corrections, auto-absent processing,
 today's roster, branch shift settings, selfie/geofence validations, and structured leave workflows.
@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 import logging
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -103,12 +103,10 @@ async def checkin_endpoint(
     
     target_user = req.user_id if (req.user_id and req.in_method == "manual") else auth.user_id
     
-    # Permission check for proxy marking
     if req.in_method == "manual" and target_user != auth.user_id:
         if auth.role not in ("owner", "manager", "receptionist"):
             raise HTTPException(status_code=403, detail="Only owner, manager, or receptionist can mark attendance for others")
 
-    # Fetch branch settings to enforce selfie & geofence rules
     set_res = client.table("attendance_settings").select("*").eq("branch_id", auth.branch_id).eq("is_active", True).limit(1).execute()
     settings = set_res.data[0] if set_res.data else {}
 
@@ -127,12 +125,10 @@ async def checkin_endpoint(
                 if dist > radius:
                     raise HTTPException(status_code=400, detail=f"Location validation failed: {int(dist)}m away from salon (radius: {radius}m)")
 
-    # Check for active open session
     open_res = client.table("attendance_sessions").select("id").eq("user_id", target_user).is_("out_time", "null").execute()
     if open_res.data:
         raise HTTPException(status_code=400, detail="Staff member is already checked in with an open session")
 
-    # Determine session sequence for today
     today_str = date.today().isoformat()
     count_res = client.table("attendance_sessions").select("id", count="exact").eq("user_id", target_user).eq("attendance_date", today_str).execute()
     next_seq = (count_res.count or 0) + 1
@@ -154,7 +150,6 @@ async def checkin_endpoint(
     if not res.data:
         raise HTTPException(status_code=500, detail="Failed to create check-in session")
 
-    # Recalculate daily status
     client.rpc("compute_daily_attendance_status", {
         "p_user_id": target_user,
         "p_branch_id": auth.branch_id,
@@ -253,7 +248,17 @@ async def today_roster_endpoint(authorization: Optional[str] = Header(default=No
     client = tenant_client(auth.raw_jwt)
     today_str = date.today().isoformat()
 
-    staff_res = client.table("staff_branch_assignments").select("user_id, users(id, display_name, role_name)").eq("branch_id", auth.branch_id).execute()
+    staff_items = []
+    # 1. Try staff_branch_assignments first
+    branch_res = client.table("staff_branch_assignments").select("user_id, users(id, display_name, full_name, role_name)").eq("branch_id", auth.branch_id).execute()
+    if branch_res.data:
+        staff_items = branch_res.data
+    else:
+        # 2. Fallback to memberships for the organization
+        mem_res = client.table("memberships").select("user_id, role, users(id, display_name, full_name, role_name)").eq("org_id", auth.org_id).eq("is_active", True).execute()
+        if mem_res.data:
+            staff_items = mem_res.data
+
     att_res = client.table("attendance").select("*").eq("branch_id", auth.branch_id).eq("attendance_date", today_str).execute()
     att_map = {a["user_id"]: a for a in (att_res.data or [])}
 
@@ -261,11 +266,11 @@ async def today_roster_endpoint(authorization: Optional[str] = Header(default=No
     open_map = {s["user_id"]: s for s in (open_res.data or [])}
 
     roster = []
-    for item in (staff_res.data or []):
+    for item in staff_items:
         u = item.get("users") or {}
         u_id = u.get("id") or item.get("user_id")
-        name = u.get("display_name") or "Staff"
-        role = u.get("role_name") or "Staff"
+        name = u.get("display_name") or u.get("full_name") or "Staff"
+        role = u.get("role_name") or item.get("role") or "STAFF"
 
         att = att_map.get(u_id, {})
         open_sess = open_map.get(u_id)
@@ -363,15 +368,12 @@ async def update_settings_endpoint(
     return {"ok": True, "settings": res.data[0]}
 
 
-# ── Structured Leave Endpoints (Phase 2) ───────────────────────────────────────────────────
-
 @router.get("/leave-types")
 async def list_leave_types_endpoint(authorization: Optional[str] = Header(default=None)) -> dict:
     auth = _auth(authorization)
     client = tenant_client(auth.raw_jwt)
     res = client.table("leave_types").select("*").eq("org_id", auth.org_id).execute()
     if not res.data:
-        # Fallback default leave types
         return {
             "ok": True,
             "leave_types": [
@@ -386,7 +388,7 @@ async def list_leave_types_endpoint(authorization: Optional[str] = Header(defaul
 async def list_leave_requests_endpoint(authorization: Optional[str] = Header(default=None)) -> dict:
     auth = _auth(authorization)
     client = tenant_client(auth.raw_jwt)
-    res = client.table("leave_requests").select("*, users(display_name), leave_types(name)").eq("branch_id", auth.branch_id).order("created_at", desc=True).execute()
+    res = client.table("leave_requests").select("*, users(display_name, full_name), leave_types(name)").eq("branch_id", auth.branch_id).order("created_at", desc=True).execute()
     return {"ok": True, "leave_requests": res.data or []}
 
 
@@ -437,7 +439,6 @@ async def update_leave_status_endpoint(
 
     leave_req = res.data[0]
 
-    # If approved, recalculate daily status for requested date range
     if req.status == "approved":
         try:
             start_d = date.fromisoformat(leave_req["start_date"])

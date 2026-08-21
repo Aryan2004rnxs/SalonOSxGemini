@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { fetchTodayRoster, checkInStaff, checkOutStaff, submitAttendanceCorrection } from '../../api/attendance';
 import type { RosterMember } from '../../types/attendance';
 import { LiveStatusBadge } from '../../components/attendance/LiveStatusBadge';
+import { supabase } from '../../lib/supabase';
 
 export const AttendanceDashboard: React.FC = () => {
   const [roster, setRoster] = useState<RosterMember[]>([]);
@@ -17,10 +18,59 @@ export const AttendanceDashboard: React.FC = () => {
     setLoading(true);
     try {
       const res = await fetchTodayRoster();
-      setRoster(res.roster || []);
-      setDateStr(res.date);
+      if (res.roster && res.roster.length > 0) {
+        setRoster(res.roster);
+        setDateStr(res.date);
+      } else {
+        // Fallback: Query memberships table directly via Supabase client
+        const { data: mems } = await supabase
+          .from('memberships')
+          .select('user_id, role, users(id, full_name, phone_number)')
+          .eq('is_active', true);
+
+        if (mems && mems.length > 0) {
+          const fallbackRoster: RosterMember[] = mems.map((m: any) => ({
+            user_id: m.user_id,
+            display_name: m.users?.full_name || 'Staff',
+            role: m.role || 'STAFF',
+            status: 'pending',
+            badge: 'NOT_IN',
+            status_text: 'Not checked in',
+            first_in_time: null,
+            last_out_time: null,
+            is_late: false,
+            late_by_minutes: 0,
+          }));
+          setRoster(fallbackRoster);
+          setDateStr(new Date().toISOString().substring(0, 10));
+        } else {
+          setRoster([]);
+        }
+      }
     } catch (err: any) {
       console.error('Failed to load roster:', err);
+      // Extra fallback attempt on error
+      const { data: mems } = await supabase
+        .from('memberships')
+        .select('user_id, role, users(id, full_name, phone_number)')
+        .eq('is_active', true);
+
+      if (mems && mems.length > 0) {
+        const fallbackRoster: RosterMember[] = mems.map((m: any) => ({
+          user_id: m.user_id,
+          display_name: m.users?.full_name || 'Staff',
+          role: m.role || 'STAFF',
+          status: 'pending',
+          badge: 'NOT_IN',
+          status_text: 'Not checked in',
+          first_in_time: null,
+          last_out_time: null,
+          is_late: false,
+          late_by_minutes: 0,
+        }));
+        setRoster(fallbackRoster);
+        setDateStr(new Date().toISOString().substring(0, 10));
+      }
     } finally {
       setLoading(false);
     }
