@@ -199,7 +199,6 @@ export const AttendanceDashboard: React.FC = () => {
 
   useEffect(() => {
     loadRoster();
-    // Live ticking countdown every 10 seconds
     const timer = setInterval(() => {
       setTicker((t) => t + 1);
     }, 10000);
@@ -260,6 +259,8 @@ export const AttendanceDashboard: React.FC = () => {
     }
   };
 
+  const now = new Date();
+
   return (
     <div className="space-y-6">
       <div className="att-section-header">
@@ -297,7 +298,15 @@ export const AttendanceDashboard: React.FC = () => {
                 member.grace_period_minutes || 15
               );
 
-              const isCurrentlyIn = member.badge === 'IN';
+              // Robust check if currently in floor
+              const isCurrentlyIn = member.badge === 'IN' || !!member.open_session_id || (member.status === 'present' && !member.last_out_time);
+
+              // Check if shift is finished for today
+              const [eH, eM] = (member.shift_end || '19:00').split(':').map(Number);
+              const shiftEndTime = new Date();
+              shiftEndTime.setHours(eH, eM, 0, 0);
+
+              const isShiftEnded = now > shiftEndTime || (member.first_in_time != null && member.last_out_time != null);
 
               const countdown = calculateShiftCountdown(
                 member.first_in_time || null,
@@ -363,7 +372,7 @@ export const AttendanceDashboard: React.FC = () => {
                   </td>
                   <td className="att-td" style={{ textAlign: 'right' }}>
                     <div style={{ display: 'flex', gap: '0.375rem', justifyContent: 'flex-end', alignItems: 'center' }}>
-                      {/* Simple Intuitive Action Buttons */}
+                      {/* Smart Action Buttons */}
                       {isCurrentlyIn ? (
                         <button
                           onClick={() => handleCheckOut(member)}
@@ -374,6 +383,10 @@ export const AttendanceDashboard: React.FC = () => {
                         >
                           ☕ Break / Check Out
                         </button>
+                      ) : isShiftEnded || member.status === 'present' || member.status === 'absent' ? (
+                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-tertiary)', padding: '0.4rem 0.6rem' }}>
+                          ✓ Shift Completed
+                        </span>
                       ) : (
                         <>
                           <button
