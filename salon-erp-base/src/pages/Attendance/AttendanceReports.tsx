@@ -3,6 +3,30 @@ import { fetchTodayRoster } from '../../api/attendance';
 import type { RosterMember } from '../../types/attendance';
 import { exportToCSV } from '../../utils/export';
 
+function formatISTTime(isoStr: string | null): string {
+  if (!isoStr) return '--';
+  try {
+    const d = new Date(isoStr);
+    return d.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: 'Asia/Kolkata',
+    });
+  } catch {
+    return '--';
+  }
+}
+
+function formatMinutes(mins: number): string {
+  if (mins <= 0) return '0 mins';
+  if (mins < 60) return `${mins} mins`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (remMins === 0) return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'}`;
+  return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'} ${remMins} mins`;
+}
+
 export const AttendanceReports: React.FC = () => {
   const [roster, setRoster] = useState<RosterMember[]>([]);
 
@@ -15,28 +39,28 @@ export const AttendanceReports: React.FC = () => {
   const totalStaff = roster.length;
   const presentCount = roster.filter((r) => r.status === 'present' || r.badge === 'IN').length;
   const absentCount = roster.filter((r) => r.status === 'absent').length;
-  const lateCount = roster.filter((r) => r.is_late).length;
+  const lateCount = roster.filter((r) => r.is_late || (r.late_by_minutes && r.late_by_minutes > 0)).length;
 
   const handleExport = () => {
-    const headers = ['Staff Name', 'Role', 'Status', 'First In', 'Last Out', 'Is Late', 'Late Minutes'];
+    const headers = ['Staff Name', 'Role', 'Status', 'First In (IST)', 'Last Out (IST)', 'Is Late', 'Late Duration'];
     const rows = roster.map((r) => [
       r.display_name,
       r.role,
       r.status,
-      r.first_in_time ? r.first_in_time.substring(11, 16) : '--',
-      r.last_out_time ? r.last_out_time.substring(11, 16) : '--',
+      formatISTTime(r.first_in_time),
+      formatISTTime(r.last_out_time),
       r.is_late ? 'YES' : 'NO',
-      r.late_by_minutes,
+      formatMinutes(r.late_by_minutes || 0),
     ]);
-    exportToCSV(`Attendance_Report_${new Date().toISOString().substring(0, 10)}.csv`, headers, rows);
+    exportToCSV(`Attendance_Report_IST_${new Date().toISOString().substring(0, 10)}.csv`, headers, rows);
   };
 
   return (
     <div className="space-y-6">
       <div className="att-section-header">
         <div>
-          <h1 className="att-h1">Attendance Analytics & Reports</h1>
-          <p className="att-subtext">Summary statistics & CSV report export</p>
+          <h1 className="att-h1">Attendance Analytics & Reports (IST)</h1>
+          <p className="att-subtext">Summary statistics & CSV report export in Indian Standard Time</p>
         </div>
         <button onClick={handleExport} className="att-btn att-btn-emerald">
           ⬇ Export CSV Report
@@ -74,7 +98,9 @@ export const AttendanceReports: React.FC = () => {
               <th className="att-th">Staff Member</th>
               <th className="att-th">Role</th>
               <th className="att-th">Status</th>
-              <th className="att-th">Punctuality</th>
+              <th className="att-th">First In (IST)</th>
+              <th className="att-th">Last Out (IST)</th>
+              <th className="att-th">Punctuality Info</th>
             </tr>
           </thead>
           <tbody>
@@ -83,11 +109,13 @@ export const AttendanceReports: React.FC = () => {
                 <td className="att-td" style={{ fontWeight: 600 }}>{m.display_name}</td>
                 <td className="att-td" style={{ color: 'var(--text-secondary)' }}>{m.role}</td>
                 <td className="att-td" style={{ textTransform: 'uppercase', fontSize: '0.75rem', fontWeight: 600 }}>{m.status}</td>
+                <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{formatISTTime(m.first_in_time)}</td>
+                <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{formatISTTime(m.last_out_time)}</td>
                 <td className="att-td">
-                  {m.is_late ? (
-                    <span style={{ color: '#ef4444', fontWeight: 600, fontSize: '0.75rem' }}>Late ({m.late_by_minutes}m)</span>
+                  {m.is_late || (m.late_by_minutes && m.late_by_minutes > 0) ? (
+                    <span style={{ color: '#ef4444', fontWeight: 600, fontSize: '0.75rem' }}>Late by {formatMinutes(m.late_by_minutes || 0)}</span>
                   ) : (
-                    <span style={{ color: '#10b981', fontWeight: 600, fontSize: '0.75rem' }}>On Time</span>
+                    <span style={{ color: '#10b981', fontWeight: 600, fontSize: '0.75rem' }}>✓ On Time</span>
                   )}
                 </td>
               </tr>

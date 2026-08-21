@@ -3,6 +3,102 @@ import { fetchTodayRoster, checkInStaff, checkOutStaff, submitAttendanceCorrecti
 import type { RosterMember } from '../../types/attendance';
 import { LiveStatusBadge } from '../../components/attendance/LiveStatusBadge';
 
+function formatISTTime(isoStr: string | null): string {
+  if (!isoStr) return '--';
+  try {
+    const d = new Date(isoStr);
+    return d.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: 'Asia/Kolkata',
+    });
+  } catch {
+    return '--';
+  }
+}
+
+function formatMinutes(mins: number): string {
+  if (mins <= 0) return '0 mins';
+  if (mins < 60) return `${mins} mins`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (remMins === 0) return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'}`;
+  return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'} ${remMins} mins`;
+}
+
+function getPunctualityAndStatus(
+  firstIn: string | null,
+  lastOut: string | null,
+  currentStatus: string,
+  shiftStart = '10:00',
+  shiftEnd = '19:00',
+  graceMins = 15
+) {
+  const now = new Date();
+  
+  if (!firstIn) {
+    const [sH, sM] = shiftStart.split(':').map(Number);
+    const cutoff = new Date();
+    cutoff.setHours(sH, sM + graceMins, 0, 0);
+
+    if (now > cutoff && currentStatus === 'pending') {
+      return {
+        effectiveStatus: 'absent',
+        lateText: 'Auto Absent (No Show)',
+        isLate: false,
+        earlyText: '',
+        isEarly: false,
+      };
+    }
+    return {
+      effectiveStatus: currentStatus,
+      lateText: 'Not Checked In',
+      isLate: false,
+      earlyText: '',
+      isEarly: false,
+    };
+  }
+
+  // Calculate Late Arrival
+  const inDate = new Date(firstIn);
+  const [sH, sM] = shiftStart.split(':').map(Number);
+  const expectedIn = new Date(inDate);
+  expectedIn.setHours(sH, sM + graceMins, 0, 0);
+
+  let isLate = false;
+  let lateText = '✓ On Time';
+  if (inDate > expectedIn) {
+    isLate = true;
+    const diffMins = Math.round((inDate.getTime() - expectedIn.getTime()) / 60000);
+    lateText = `⚠️ Late by ${formatMinutes(diffMins)}`;
+  }
+
+  // Calculate Early Checkout if lastOut is set
+  let isEarly = false;
+  let earlyText = '';
+  if (lastOut && shiftEnd) {
+    const outDate = new Date(lastOut);
+    const [eH, eM] = shiftEnd.split(':').map(Number);
+    const expectedOut = new Date(outDate);
+    expectedOut.setHours(eH, eM, 0, 0);
+
+    if (outDate < expectedOut) {
+      isEarly = true;
+      const earlyMins = Math.round((expectedOut.getTime() - outDate.getTime()) / 60000);
+      earlyText = `⚠️ Left ${formatMinutes(earlyMins)} early`;
+    }
+  }
+
+  return {
+    effectiveStatus: currentStatus === 'pending' ? 'present' : currentStatus,
+    isLate,
+    lateText,
+    isEarly,
+    earlyText,
+  };
+}
+
 export const AttendanceDashboard: React.FC = () => {
   const [roster, setRoster] = useState<RosterMember[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -29,19 +125,18 @@ export const AttendanceDashboard: React.FC = () => {
   useEffect(() => {
     loadRoster();
     const timer = setInterval(() => {
-      // Periodic refresh of live durations
       setRoster((prev) => [...prev]);
     }, 60000);
     return () => clearInterval(timer);
   }, []);
 
-  const handleQuickMark = async (userId: string, status: 'present' | 'absent') => {
+  const handleQuickMarkAbsent = async (userId: string) => {
     setActionLoading(userId);
     try {
-      await quickMarkStatus(userId, status);
+      await quickMarkStatus(userId, 'absent');
       await loadRoster();
     } catch (err: any) {
-      alert(err.message || 'Failed to update status');
+      alert(err.message || 'Failed to mark absent');
     } finally {
       setActionLoading(null);
     }
@@ -89,33 +184,19 @@ export const AttendanceDashboard: React.FC = () => {
     }
   };
 
-  const calculateLateDetails = (firstIn: string | null, shiftStart = '10:00', graceMins = 15) => {
-    if (!firstIn) return { isLate: false, lateMins: 0, text: 'On Time' };
-    const inDate = new Date(firstIn);
-    const [sHours, sMins] = shiftStart.split(':').map(Number);
-    const expectedTime = new Date(inDate);
-    expectedTime.setHours(sHours, sMins + graceMins, 0, 0);
-
-    if (inDate > expectedTime) {
-      const diffMins = Math.round((inDate.getTime() - expectedTime.getTime()) / 60000);
-      return { isLate: true, lateMins: diffMins, text: `Late by ${diffMins} mins` };
-    }
-    return { isLate: false, lateMins: 0, text: 'On Time' };
-  };
-
   return (
     <div className="space-y-6">
       <div className="att-section-header">
         <div>
           <h1 className="att-h1">Today Floor Roster</h1>
-          <p className="att-subtext">Real-time attendance & 1-tap receptionist marking for {dateStr || 'Today'}</p>
+          <p className="att-subtext">Real-time IST attendance & 1-tap receptionist marking for {dateStr || 'Today'}</p>
         </div>
         <button onClick={loadRoster} className="att-btn att-btn-secondary">
-          🔄 Refresh Roster
+          🔄 Refresh
         </button>
       </div>
 
-      {/* Roster Table */}
+      {/* Simplified Clean Roster Table */}
       <div className="att-table-box">
         <table className="att-table">
           <thead>
@@ -123,14 +204,22 @@ export const AttendanceDashboard: React.FC = () => {
               <th className="att-th">Staff Member</th>
               <th className="att-th">Role</th>
               <th className="att-th">Status</th>
-              <th className="att-th">Check-In / Out Time</th>
+              <th className="att-th">Check-In / Out (IST)</th>
               <th className="att-th">Shift & Late Info</th>
-              <th className="att-th" style={{ textAlign: 'right' }}>Fast 1-Tap Marking</th>
+              <th className="att-th" style={{ textAlign: 'right' }}>Quick Actions</th>
             </tr>
           </thead>
           <tbody>
             {roster.map((member) => {
-              const lateInfo = calculateLateDetails(member.first_in_time || null, member.shift_start || '10:00', member.grace_period_minutes || 15);
+              const pInfo = getPunctualityAndStatus(
+                member.first_in_time || null,
+                member.last_out_time || null,
+                member.status,
+                member.shift_start || '10:00',
+                '19:00',
+                member.grace_period_minutes || 15
+              );
+
               const isCurrentlyIn = member.badge === 'IN';
 
               return (
@@ -142,13 +231,13 @@ export const AttendanceDashboard: React.FC = () => {
                     {member.role}
                   </td>
                   <td className="att-td">
-                    <LiveStatusBadge status={member.status} badgeText={member.status_text} />
+                    <LiveStatusBadge status={pInfo.effectiveStatus} badgeText={isCurrentlyIn ? 'IN FLOOR' : undefined} />
                   </td>
                   <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>
                     {member.first_in_time ? (
                       <div>
-                        <div>IN: {new Date(member.first_in_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
-                        {member.last_out_time && <div>OUT: {new Date(member.last_out_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>}
+                        <div>IN: {formatISTTime(member.first_in_time)}</div>
+                        {member.last_out_time && <div style={{ color: 'var(--text-secondary)' }}>OUT: {formatISTTime(member.last_out_time)}</div>}
                       </div>
                     ) : (
                       <span style={{ color: 'var(--text-tertiary)' }}>--</span>
@@ -157,56 +246,52 @@ export const AttendanceDashboard: React.FC = () => {
                   <td className="att-td">
                     <div style={{ fontSize: '0.75rem' }}>
                       <div style={{ color: 'var(--text-secondary)' }}>Shift: {member.shift_start || '10:00'} AM</div>
-                      {lateInfo.isLate ? (
-                        <span style={{ color: '#ef4444', fontWeight: 700 }}>⚠️ {lateInfo.text}</span>
+                      {pInfo.isLate ? (
+                        <span style={{ color: '#ef4444', fontWeight: 700 }}>{pInfo.lateText}</span>
                       ) : (
-                        <span style={{ color: '#10b981', fontWeight: 600 }}>✓ On Time</span>
+                        <span style={{ color: '#10b981', fontWeight: 600 }}>{pInfo.lateText}</span>
+                      )}
+                      {pInfo.isEarly && (
+                        <div style={{ color: '#f59e0b', fontWeight: 600, fontSize: '0.6875rem', marginTop: '2px' }}>
+                          {pInfo.earlyText}
+                        </div>
                       )}
                     </div>
                   </td>
                   <td className="att-td" style={{ textAlign: 'right' }}>
                     <div style={{ display: 'flex', gap: '0.375rem', justifyContent: 'flex-end', alignItems: 'center' }}>
-                      {/* Fast 1-Tap Present Button */}
-                      <button
-                        onClick={() => handleQuickMark(member.user_id, 'present')}
-                        disabled={actionLoading === member.user_id}
-                        className="att-btn att-btn-emerald att-btn-sm"
-                        title="1-Tap Mark Present"
-                      >
-                        ✓ Present
-                      </button>
-
-                      {/* Fast 1-Tap Absent Button */}
-                      <button
-                        onClick={() => handleQuickMark(member.user_id, 'absent')}
-                        disabled={actionLoading === member.user_id}
-                        className="att-btn att-btn-danger att-btn-sm"
-                        title="1-Tap Mark Absent"
-                      >
-                        ✗ Absent
-                      </button>
-
-                      {/* Punch In / Out / Break Button */}
+                      {/* Simple Intuitive Action Buttons */}
                       {isCurrentlyIn ? (
                         <button
                           onClick={() => handleCheckOut(member)}
                           disabled={actionLoading === member.user_id}
-                          className="att-btn att-btn-secondary att-btn-sm"
-                          style={{ borderColor: '#f59e0b', color: '#d97706' }}
-                          title="Punch Out / Break Check-out"
+                          className="att-btn att-btn-danger"
+                          style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem', borderRadius: 'var(--radius-md)' }}
+                          title="Punch Out or Take Break"
                         >
-                          ☕ Punch Out
+                          ☕ Break / Check Out
                         </button>
                       ) : (
-                        <button
-                          onClick={() => handleCheckIn(member)}
-                          disabled={actionLoading === member.user_id}
-                          className="att-btn att-btn-secondary att-btn-sm"
-                          style={{ borderColor: '#10b981', color: '#059669' }}
-                          title="Punch In"
-                        >
-                          ⏱ Punch In
-                        </button>
+                        <>
+                          <button
+                            onClick={() => handleCheckIn(member)}
+                            disabled={actionLoading === member.user_id}
+                            className="att-btn att-btn-emerald"
+                            style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem', borderRadius: 'var(--radius-md)' }}
+                            title="Check In Staff"
+                          >
+                            ⏱ Check In
+                          </button>
+                          <button
+                            onClick={() => handleQuickMarkAbsent(member.user_id)}
+                            disabled={actionLoading === member.user_id}
+                            className="att-btn att-btn-secondary"
+                            style={{ padding: '0.4rem 0.6rem', fontSize: '0.75rem', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.3)' }}
+                            title="Mark Absent"
+                          >
+                            ✗ Absent
+                          </button>
+                        </>
                       )}
 
                       <button
@@ -215,6 +300,7 @@ export const AttendanceDashboard: React.FC = () => {
                           setNewStatus(member.status || 'present');
                         }}
                         className="att-btn att-btn-secondary att-btn-sm"
+                        style={{ padding: '0.4rem 0.5rem', fontSize: '0.75rem' }}
                       >
                         Edit
                       </button>
