@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Hexagon, Scissors, Users, IndianRupee, ChevronRight, Settings, Plus, Building2, User, BarChart2, Bell, Sparkles, Calendar } from 'lucide-react';
+import { Hexagon, Scissors, Users, IndianRupee, ChevronRight, Settings, Plus, Building2, User, BarChart2, Bell, Sparkles, Calendar, Clock } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -10,6 +10,8 @@ import SettingsPage from './SettingsPage';
 import CustomersPage from './CustomersPage';
 import WhatsAppInboxPage from './WhatsAppInboxPage';
 import AppointmentsPage from './AppointmentsPage';
+import AttendancePage from './Attendance/AttendancePage';
+
 import NotificationCentre from '../components/NotificationCentre';
 import ArrivalPrompt from '../components/ArrivalPrompt';
 import BookingDetailSheet from '../components/BookingDetailSheet';
@@ -316,10 +318,20 @@ export default function Dashboard() {
           )}
           <button
             className="theme-toggle"
+            onClick={() => navigate('/attendance')}
+            aria-label="Staff Attendance"
+            title="Staff Attendance & Floor Roster"
+            style={{ position: 'relative' }}
+          >
+            <Clock size={18} />
+          </button>
+          <button
+            className="theme-toggle"
             onClick={() => setShowNotifications(true)}
             aria-label="Notifications"
             style={{ position: 'relative' }}
           >
+
             <Bell size={18} />
             {unreadCount > 0 && (
               <span style={{
@@ -461,6 +473,18 @@ export default function Dashboard() {
                 </div>
                 <ChevronRight size={18} style={{ color: 'var(--text-tertiary)' }} />
               </div>
+
+              <div className="glass-panel action-card" onClick={() => navigate('/attendance')} style={{ cursor: 'pointer', marginBottom: '0.5rem' }}>
+                <div className="action-icon" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10b981' }}>
+                  <Clock size={20} />
+                </div>
+                <div className="action-content" style={{ flex: 1 }}>
+                  <h3 className="h3">Staff Attendance & Floor Roster</h3>
+                  <p className="text-small">Check-in, proxy mark, view live floor status & leave</p>
+                </div>
+                <ChevronRight size={18} style={{ color: 'var(--text-tertiary)' }} />
+              </div>
+
 
               {isOwnerOrManager && (
                 <div

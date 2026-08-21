@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { UserPlus, Loader2, Copy, Check, X, Users, Clock, Building2, AlertCircle, ChevronRight } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -34,10 +35,13 @@ const ROLE_DESCRIPTIONS: Record<InviteRole, string> = {
 };
 
 export default function StaffPage() {
+  const navigate = useNavigate();
+
   const { workspace } = useAuth();
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [loadingStaff, setLoadingStaff] = useState(true);
   const [showInviteModal, setShowInviteModal] = useState(false);
+
   const [inviteForm, setInviteForm] = useState<InviteForm>({ fullName: '', phone: '', role: 'STAFF', branchIds: [] });
   const [inviteLoading, setInviteLoading] = useState(false);
   const [inviteError, setInviteError] = useState('');
@@ -153,12 +157,23 @@ export default function StaffPage() {
             {workspace?.orgName}{workspace?.branchName ? ` [${workspace.branchName}]` : ''}
           </p>
         </div>
-        {isOwnerOrManager && (
-          <button className="btn btn-primary btn-sm" onClick={() => setShowInviteModal(true)}>
-            <UserPlus size={16} />
-            Add
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => navigate('/attendance')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+          >
+            <Clock size={16} />
+            Attendance Center
           </button>
-        )}
+          {isOwnerOrManager && (
+            <button className="btn btn-primary btn-sm" onClick={() => setShowInviteModal(true)}>
+              <UserPlus size={16} />
+              Add
+            </button>
+          )}
+        </div>
+
       </div>
 
       {loadingStaff ? (
