@@ -1,3 +1,11 @@
+export interface ShiftDefinition {
+  id: string;
+  name: string;
+  start_time: string;
+  end_time: string;
+  grace_period_minutes: number;
+}
+
 export interface RosterMember {
   user_id: string;
   display_name: string;
@@ -11,7 +19,9 @@ export interface RosterMember {
   late_by_minutes: number;
   total_worked_minutes?: number;
   open_session_id?: string | null;
+  shift_name?: string;
   shift_start?: string;
+  shift_end?: string | null;
   grace_period_minutes?: number;
 }
 
@@ -33,6 +43,8 @@ export interface AttendanceSettings {
   geofence_lng?: number | null;
   geofence_radius_meters?: number | null;
   week_off_days?: number[];
+  shifts?: ShiftDefinition[];
+  staff_shifts?: Record<string, string>; // user_id -> shift_id
   is_active?: boolean;
 }
 

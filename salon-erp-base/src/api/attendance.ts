@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase';
-import type { AttendanceSettings, RosterMember } from '../types/attendance';
+import type { AttendanceSettings, RosterMember, ShiftDefinition } from '../types/attendance';
 
 async function getTenantContext() {
   const { data: { session } } = await supabase.auth.getSession();
@@ -33,15 +33,26 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
   const todayStr = new Date().toISOString().substring(0, 10);
   const { orgId, branchId } = await getTenantContext();
 
-  // 1. Fetch settings for shift times & grace period
+  // 1. Fetch settings for shift times & grace period & multi-shift mapping
   let setQuery = supabase.from('attendance_settings').select('*').eq('is_active', true);
   if (branchId) setQuery = setQuery.eq('branch_id', branchId);
   const { data: setRows } = await setQuery.limit(1);
 
-  const settings = setRows && setRows[0] ? setRows[0] : {
+  const settings: AttendanceSettings = setRows && setRows[0] ? (setRows[0] as AttendanceSettings) : {
+    shift_name: 'General Shift',
     shift_start: '10:00',
+    shift_end: '19:00',
     grace_period_minutes: 15,
+    shifts: [
+      { id: 'shift_general', name: 'General Shift', start_time: '10:00', end_time: '19:00', grace_period_minutes: 15 }
+    ],
+    staff_shifts: {},
   };
+
+  const shiftsList: ShiftDefinition[] = settings.shifts || [
+    { id: 'shift_general', name: settings.shift_name || 'General Shift', start_time: settings.shift_start || '10:00', end_time: settings.shift_end || '19:00', grace_period_minutes: settings.grace_period_minutes || 15 }
+  ];
+  const staffShiftMap = settings.staff_shifts || {};
 
   // 2. Fetch memberships for org staff members
   let memQuery = supabase.from('memberships').select('user_id, role, is_active, users(id, full_name, phone_number)').eq('is_active', true);
@@ -95,11 +106,20 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
     }
   }
 
-  // 6. Build roster array
+  // 6. Build roster array with per-staff assigned shift
   const roster: RosterMember[] = [];
   for (const [uId, uInfo] of userMap.entries()) {
     const att = attMap.get(uId) || {};
     const openSess = openSessionMap.get(uId);
+
+    // Resolve assigned shift
+    const assignedShiftId = staffShiftMap[uId];
+    const assignedShift = shiftsList.find((s) => s.id === assignedShiftId) || shiftsList[0] || {
+      name: settings.shift_name || 'General Shift',
+      start_time: settings.shift_start || '10:00',
+      end_time: settings.shift_end || '19:00',
+      grace_period_minutes: settings.grace_period_minutes || 15,
+    };
 
     let status = att.status || 'pending';
     let badge = 'NOT_IN';
@@ -129,8 +149,10 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
       late_by_minutes: att.late_by_minutes || 0,
       total_worked_minutes: att.total_worked_minutes || 0,
       open_session_id: openSess ? openSess.id : null,
-      shift_start: settings.shift_start || '10:00',
-      grace_period_minutes: settings.grace_period_minutes || 15,
+      shift_name: assignedShift.name,
+      shift_start: assignedShift.start_time,
+      shift_end: assignedShift.end_time,
+      grace_period_minutes: assignedShift.grace_period_minutes,
     });
   }
 
@@ -150,9 +172,9 @@ export async function fetchAttendanceSettings(): Promise<{ ok: boolean; settings
   return {
     ok: true,
     settings: {
-      shift_name: 'Default Shift',
+      shift_name: 'General Shift',
       shift_start: '10:00',
-      shift_end: '20:00',
+      shift_end: '19:00',
       grace_period_minutes: 15,
       half_day_threshold_minutes: 240,
       auto_absent_cutoff: '14:00',
@@ -164,6 +186,12 @@ export async function fetchAttendanceSettings(): Promise<{ ok: boolean; settings
       geofence_lng: 72.8777,
       geofence_radius_meters: 100,
       week_off_days: [0],
+      shifts: [
+        { id: 'shift_morning', name: 'Morning Shift', start_time: '09:00', end_time: '18:00', grace_period_minutes: 15 },
+        { id: 'shift_general', name: 'General Shift', start_time: '10:00', end_time: '19:00', grace_period_minutes: 15 },
+        { id: 'shift_evening', name: 'Evening Shift', start_time: '12:00', end_time: '21:00', grace_period_minutes: 15 },
+      ],
+      staff_shifts: {},
     },
   };
 }
@@ -213,7 +241,6 @@ export async function checkInStaff(
   const nowIso = new Date().toISOString();
   const inMethod = isManual || targetUser !== currentUserId ? 'manual' : 'self';
 
-  // Count existing sessions for today to compute next session_seq
   const { count } = await supabase
     .from('attendance_sessions')
     .select('id', { count: 'exact', head: true })

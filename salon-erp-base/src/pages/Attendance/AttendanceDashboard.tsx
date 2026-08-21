@@ -216,7 +216,7 @@ export const AttendanceDashboard: React.FC = () => {
                 member.last_out_time || null,
                 member.status,
                 member.shift_start || '10:00',
-                '19:00',
+                member.shift_end || '19:00',
                 member.grace_period_minutes || 15
               );
 
@@ -245,12 +245,14 @@ export const AttendanceDashboard: React.FC = () => {
                   </td>
                   <td className="att-td">
                     <div style={{ fontSize: '0.75rem' }}>
-                      <div style={{ color: 'var(--text-secondary)' }}>Shift: {member.shift_start || '10:00'} AM</div>
+                      <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{member.shift_name || 'General Shift'}</div>
+                      <div style={{ color: 'var(--text-secondary)', fontSize: '0.6875rem' }}>{member.shift_start || '10:00'} - {member.shift_end || '19:00'}</div>
                       {pInfo.isLate ? (
                         <span style={{ color: '#ef4444', fontWeight: 700 }}>{pInfo.lateText}</span>
                       ) : (
                         <span style={{ color: '#10b981', fontWeight: 600 }}>{pInfo.lateText}</span>
                       )}
+
                       {pInfo.isEarly && (
                         <div style={{ color: '#f59e0b', fontWeight: 600, fontSize: '0.6875rem', marginTop: '2px' }}>
                           {pInfo.earlyText}
