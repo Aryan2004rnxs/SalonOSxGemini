@@ -27,6 +27,80 @@ function formatMinutes(mins: number): string {
   return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'} ${remMins} mins`;
 }
 
+function calculateShiftCountdown(
+  firstIn: string | null,
+  _lastOut: string | null,
+  isCurrentlyIn: boolean,
+  shiftStart = '10:00',
+  shiftEnd = '19:00'
+): { label: string; text: string; color: string; isEndingSoon: boolean } {
+  const now = new Date();
+  const [sH, sM] = shiftStart.split(':').map(Number);
+  const [eH, eM] = shiftEnd.split(':').map(Number);
+
+  const startTime = new Date();
+  startTime.setHours(sH, sM, 0, 0);
+
+  const endTime = new Date();
+  endTime.setHours(eH, eM, 0, 0);
+
+  if (isCurrentlyIn) {
+    const remainingMs = endTime.getTime() - now.getTime();
+    if (remainingMs > 0) {
+      const remMins = Math.floor(remainingMs / 60000);
+      const hrs = Math.floor(remMins / 60);
+      const mins = remMins % 60;
+      const text = hrs > 0 ? `${hrs}h ${mins}m left` : `${mins}m left`;
+      const isEndingSoon = remMins <= 30;
+      return {
+        label: 'Shift Remaining',
+        text: `⏳ ${text}`,
+        color: isEndingSoon ? '#f59e0b' : '#10b981',
+        isEndingSoon,
+      };
+    } else {
+      const overMins = Math.floor((now.getTime() - endTime.getTime()) / 60000);
+      const hrs = Math.floor(overMins / 60);
+      const mins = overMins % 60;
+      const text = hrs > 0 ? `+${hrs}h ${mins}m overtime` : `+${mins}m overtime`;
+      return {
+        label: 'Shift Time Over',
+        text: `🔥 ${text}`,
+        color: '#ef4444',
+        isEndingSoon: true,
+      };
+    }
+  } else if (!firstIn) {
+    const untilStartMs = startTime.getTime() - now.getTime();
+    if (untilStartMs > 0) {
+      const startMins = Math.floor(untilStartMs / 60000);
+      const hrs = Math.floor(startMins / 60);
+      const mins = startMins % 60;
+      const text = hrs > 0 ? `Starts in ${hrs}h ${mins}m` : `Starts in ${mins}m`;
+      return {
+        label: 'Shift Countdown',
+        text: `⏱️ ${text}`,
+        color: '#3b82f6',
+        isEndingSoon: false,
+      };
+    } else {
+      return {
+        label: 'Shift Active',
+        text: `⚠️ Not checked in`,
+        color: '#ef4444',
+        isEndingSoon: true,
+      };
+    }
+  } else {
+    return {
+      label: 'Shift Complete',
+      text: `✓ Shift Done`,
+      color: 'var(--text-tertiary)',
+      isEndingSoon: false,
+    };
+  }
+}
+
 function getPunctualityAndStatus(
   firstIn: string | null,
   lastOut: string | null,
@@ -108,6 +182,7 @@ export const AttendanceDashboard: React.FC = () => {
   const [newStatus, setNewStatus] = useState<string>('present');
   const [submittingCorrection, setSubmittingCorrection] = useState<boolean>(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [_ticker, setTicker] = useState<number>(0);
 
   const loadRoster = async () => {
     setLoading(true);
@@ -124,9 +199,10 @@ export const AttendanceDashboard: React.FC = () => {
 
   useEffect(() => {
     loadRoster();
+    // Live ticking countdown every 10 seconds
     const timer = setInterval(() => {
-      setRoster((prev) => [...prev]);
-    }, 60000);
+      setTicker((t) => t + 1);
+    }, 10000);
     return () => clearInterval(timer);
   }, []);
 
@@ -189,7 +265,7 @@ export const AttendanceDashboard: React.FC = () => {
       <div className="att-section-header">
         <div>
           <h1 className="att-h1">Today Floor Roster</h1>
-          <p className="att-subtext">Real-time IST attendance & 1-tap receptionist marking for {dateStr || 'Today'}</p>
+          <p className="att-subtext">Real-time IST attendance & live shift countdown for {dateStr || 'Today'}</p>
         </div>
         <button onClick={loadRoster} className="att-btn att-btn-secondary">
           🔄 Refresh
@@ -205,7 +281,8 @@ export const AttendanceDashboard: React.FC = () => {
               <th className="att-th">Role</th>
               <th className="att-th">Status</th>
               <th className="att-th">Check-In / Out (IST)</th>
-              <th className="att-th">Shift & Late Info</th>
+              <th className="att-th">Shift Info</th>
+              <th className="att-th">Live Countdown</th>
               <th className="att-th" style={{ textAlign: 'right' }}>Quick Actions</th>
             </tr>
           </thead>
@@ -221,6 +298,14 @@ export const AttendanceDashboard: React.FC = () => {
               );
 
               const isCurrentlyIn = member.badge === 'IN';
+
+              const countdown = calculateShiftCountdown(
+                member.first_in_time || null,
+                member.last_out_time || null,
+                isCurrentlyIn,
+                member.shift_start || '10:00',
+                member.shift_end || '19:00'
+              );
 
               return (
                 <tr key={member.user_id} className="att-tr">
@@ -252,12 +337,28 @@ export const AttendanceDashboard: React.FC = () => {
                       ) : (
                         <span style={{ color: '#10b981', fontWeight: 600 }}>{pInfo.lateText}</span>
                       )}
-
                       {pInfo.isEarly && (
                         <div style={{ color: '#f59e0b', fontWeight: 600, fontSize: '0.6875rem', marginTop: '2px' }}>
                           {pInfo.earlyText}
                         </div>
                       )}
+                    </div>
+                  </td>
+                  {/* Live Shift Countdown Column */}
+                  <td className="att-td">
+                    <div style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      padding: '0.25rem 0.6rem',
+                      borderRadius: 'var(--radius-full)',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      backgroundColor: `${countdown.color}15`,
+                      color: countdown.color,
+                      border: `1px solid ${countdown.color}30`,
+                      fontFamily: 'monospace'
+                    }}>
+                      {countdown.text}
                     </div>
                   </td>
                   <td className="att-td" style={{ textAlign: 'right' }}>
@@ -314,7 +415,7 @@ export const AttendanceDashboard: React.FC = () => {
 
             {roster.length === 0 && !loading && (
               <tr>
-                <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-tertiary)' }}>
+                <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-tertiary)' }}>
                   No staff members assigned to this branch yet.
                 </td>
               </tr>
