@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { checkInStaff, checkOutStaff, fetchAttendanceSettings } from '../../api/attendance';
-import { AttendanceSettings } from '../../types/attendance';
+import type { AttendanceSettings } from '../../types/attendance';
 import { LiveStatusBadge } from '../../components/attendance/LiveStatusBadge';
 import { SelfieCaptureModal } from '../../components/attendance/SelfieCaptureModal';
 import { getCurrentPosition, calculateDistanceMeters } from '../../utils/geofence';
@@ -66,7 +66,6 @@ export const MyAttendance: React.FC = () => {
     try {
       let photoUrl: string | undefined;
       if (photoBlob) {
-        // Mock photo URL or blob reference
         photoUrl = `https://storage.salon/selfies/${Date.now()}.jpg`;
       }
 
@@ -90,52 +89,51 @@ export const MyAttendance: React.FC = () => {
   };
 
   if (loading) {
-    return <div className="p-8 text-center text-sm text-gray-500">Loading attendance portal...</div>;
+    return <div className="page-loader">Loading attendance portal...</div>;
   }
 
   const selfCheckinEnabled = settings?.self_checkin_enabled ?? false;
 
   return (
-    <div className="p-6 max-w-2xl mx-auto space-y-6">
-      <div className="border-b border-gray-200 pb-4">
-        <h1 className="text-2xl font-bold text-gray-900 tracking-tight">My Attendance</h1>
-        <p className="text-sm text-gray-500">Self-service check-in and attendance history</p>
+    <div className="space-y-6" style={{ maxWidth: '600px', margin: '0 auto' }}>
+      <div className="att-section-header">
+        <div>
+          <h1 className="att-h1">My Attendance</h1>
+          <p className="att-subtext">Self-service check-in and punch status</p>
+        </div>
       </div>
 
       {msg && (
-        <div className={`p-4 rounded-xl text-sm font-medium ${msg.startsWith('Error') ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>
+        <div className={`att-card ${msg.startsWith('Error') ? 'att-badge-absent' : 'att-badge-in'}`} style={{ padding: '1rem' }}>
           {msg}
         </div>
       )}
 
       {/* Check In Action Box */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-8 shadow-sm text-center space-y-4">
-        <div className="flex justify-center">
+      <div className="att-card" style={{ textAlign: 'center', padding: '2.5rem 1.5rem' }}>
+        <div style={{ marginBottom: '1.5rem', display: 'flex', justifyContent: 'center' }}>
           <LiveStatusBadge status={isCheckedIn ? 'present' : 'absent'} badgeText={isCheckedIn ? `IN FLOOR (since ${inTime})` : 'NOT CHECKED IN'} size="lg" />
         </div>
 
         {selfCheckinEnabled ? (
-          <div className="space-y-3 pt-2">
+          <div className="space-y-4">
             <button
               onClick={handleStartPunch}
               disabled={actionLoading}
-              className={`w-full py-4 text-base font-bold rounded-xl shadow-md transition-all ${
-                isCheckedIn
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-              } disabled:opacity-50`}
+              className={`att-btn ${isCheckedIn ? 'att-btn-danger' : 'att-btn-emerald'}`}
+              style={{ width: '100%', padding: '1rem', fontSize: '1rem', fontWeight: 700, borderRadius: 'var(--radius-lg)' }}
             >
-              {actionLoading ? 'Verifying & Processing...' : isCheckedIn ? 'CHECK OUT' : 'CHECK IN NOW'}
+              {actionLoading ? 'Verifying & Processing...' : isCheckedIn ? 'CHECK OUT NOW' : 'CHECK IN NOW'}
             </button>
             
-            <div className="flex justify-center gap-4 text-xs text-gray-400">
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '1rem', fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
               {settings?.require_geofence && <span>📍 Geofence Active</span>}
               {settings?.require_photo_on_checkin && <span>📷 Selfie Check Active</span>}
             </div>
           </div>
         ) : (
-          <div className="p-4 bg-amber-50 rounded-xl text-xs text-amber-800 border border-amber-200">
-            Self check-in is disabled for this branch. Please ask the receptionist or branch manager to mark your attendance.
+          <div style={{ padding: '1rem', background: 'var(--bg-tertiary)', borderRadius: 'var(--radius-md)', fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+            Self check-in is disabled for this branch. Please ask the receptionist or manager to mark your attendance.
           </div>
         )}
       </div>

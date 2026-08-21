@@ -10,7 +10,7 @@ import SettingsPage from './SettingsPage';
 import CustomersPage from './CustomersPage';
 import WhatsAppInboxPage from './WhatsAppInboxPage';
 import AppointmentsPage from './AppointmentsPage';
-import AttendancePage from './Attendance/AttendancePage';
+
 
 import NotificationCentre from '../components/NotificationCentre';
 import ArrivalPrompt from '../components/ArrivalPrompt';

@@ -69,107 +69,98 @@ export const LeaveManagement: React.FC = () => {
   };
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-gray-200 pb-4">
+    <div className="space-y-6">
+      <div className="att-section-header">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Structured Leave Management</h1>
-          <p className="text-sm text-gray-500">Submit leave applications & manage approval queue</p>
+          <h1 className="att-h1">Structured Leave Management</h1>
+          <p className="att-subtext">Submit leave applications & manage approval queue</p>
         </div>
-        <button
-          onClick={() => setShowApplyModal(true)}
-          className="px-4 py-2 bg-emerald-600 text-white font-semibold text-sm rounded-xl shadow-sm hover:bg-emerald-700"
-        >
+        <button onClick={() => setShowApplyModal(true)} className="att-btn att-btn-emerald">
           + Apply for Leave
         </button>
       </div>
 
       {/* Leave Requests Table */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-gray-600">
-            <thead className="bg-gray-50 text-xs font-semibold text-gray-500 uppercase tracking-wider border-b border-gray-200">
-              <tr>
-                <th className="px-6 py-3.5">Staff Member</th>
-                <th className="px-6 py-3.5">Leave Type</th>
-                <th className="px-6 py-3.5">Date Range</th>
-                <th className="px-6 py-3.5">Reason</th>
-                <th className="px-6 py-3.5">Status</th>
-                <th className="px-6 py-3.5 text-right">Actions</th>
+      <div className="att-table-box">
+        <table className="att-table">
+          <thead>
+            <tr>
+              <th className="att-th">Staff Member</th>
+              <th className="att-th">Leave Type</th>
+              <th className="att-th">Date Range</th>
+              <th className="att-th">Reason</th>
+              <th className="att-th">Status</th>
+              <th className="att-th" style={{ textAlign: 'right' }}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {requests.map((r) => (
+              <tr key={r.id} className="att-tr">
+                <td className="att-td" style={{ fontWeight: 600 }}>
+                  {(r.users && r.users.display_name) || 'Staff'}
+                </td>
+                <td className="att-td" style={{ fontSize: '0.75rem' }}>
+                  {(r.leave_types && r.leave_types.name) || 'Leave'}
+                </td>
+                <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>
+                  {r.start_date} to {r.end_date}
+                </td>
+                <td className="att-td" style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+                  {r.reason || '--'}
+                </td>
+                <td className="att-td">
+                  <span
+                    className={`att-badge ${
+                      r.status === 'approved' ? 'att-badge-in' : r.status === 'rejected' ? 'att-badge-absent' : 'att-badge-out'
+                    }`}
+                  >
+                    {r.status.toUpperCase()}
+                  </span>
+                </td>
+                <td className="att-td" style={{ textAlign: 'right' }}>
+                  {r.status === 'pending' && (
+                    <div style={{ display: 'flex', gap: '0.375rem', justifyContent: 'flex-end' }}>
+                      <button
+                        onClick={() => handleStatusChange(r.id, 'approved')}
+                        className="att-btn att-btn-emerald att-btn-sm"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        onClick={() => handleStatusChange(r.id, 'rejected')}
+                        className="att-btn att-btn-danger att-btn-sm"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {requests.map((r) => (
-                <tr key={r.id} className="hover:bg-gray-50/50">
-                  <td className="px-6 py-4 font-semibold text-gray-900">
-                    {(r.users && r.users.display_name) || 'Staff'}
-                  </td>
-                  <td className="px-6 py-4 text-xs font-medium text-gray-700">
-                    {(r.leave_types && r.leave_types.name) || 'Leave'}
-                  </td>
-                  <td className="px-6 py-4 text-xs font-mono text-gray-600">
-                    {r.start_date} to {r.end_date}
-                  </td>
-                  <td className="px-6 py-4 text-xs text-gray-500 max-w-xs truncate">
-                    {r.reason || '--'}
-                  </td>
-                  <td className="px-6 py-4">
-                    <span
-                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                        r.status === 'approved'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : r.status === 'rejected'
-                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                          : 'bg-amber-50 text-amber-700 border border-amber-200'
-                      }`}
-                    >
-                      {r.status.toUpperCase()}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 text-right space-x-2">
-                    {r.status === 'pending' && (
-                      <>
-                        <button
-                          onClick={() => handleStatusChange(r.id, 'approved')}
-                          className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700"
-                        >
-                          Approve
-                        </button>
-                        <button
-                          onClick={() => handleStatusChange(r.id, 'rejected')}
-                          className="px-2.5 py-1 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100"
-                        >
-                          Reject
-                        </button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              ))}
+            ))}
 
-              {requests.length === 0 && !loading && (
-                <tr>
-                  <td colSpan={6} className="px-6 py-8 text-center text-gray-400 text-sm">
-                    No leave requests found.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+            {requests.length === 0 && !loading && (
+              <tr>
+                <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-tertiary)' }}>
+                  No leave requests found.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
       </div>
 
       {/* Apply Leave Modal */}
       {showApplyModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <form onSubmit={handleApplyLeave} className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
-            <h3 className="text-lg font-bold text-gray-900">Apply for Leave</h3>
+        <div className="att-modal-backdrop">
+          <form onSubmit={handleApplyLeave} className="att-modal-box">
+            <h3 style={{ fontSize: '1.125rem', fontWeight: 700, marginBottom: '1rem' }}>Apply for Leave</h3>
 
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Leave Type</label>
+            <div className="att-form-group">
+              <label className="att-label">Leave Type</label>
               <select
                 value={leaveTypeId}
                 onChange={(e) => setLeaveTypeId(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500"
+                className="att-select"
               >
                 {leaveTypes.map((t) => (
                   <option key={t.id} value={t.id}>{t.name} ({t.is_paid ? 'Paid' : 'Unpaid'})</option>
@@ -178,52 +169,52 @@ export const LeaveManagement: React.FC = () => {
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Start Date</label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="att-form-group">
+                <label className="att-label">Start Date</label>
                 <input
                   type="date"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                   required
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                  className="att-input"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">End Date</label>
+              <div className="att-form-group">
+                <label className="att-label">End Date</label>
                 <input
                   type="date"
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
                   required
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                  className="att-input"
                 />
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Reason</label>
+            <div className="att-form-group">
+              <label className="att-label">Reason</label>
               <textarea
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 rows={3}
                 placeholder="State your leave reason..."
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                className="att-textarea"
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
               <button
                 type="button"
                 onClick={() => setShowApplyModal(false)}
-                className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-lg"
+                className="att-btn att-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-50"
+                className="att-btn att-btn-emerald"
               >
                 {submitting ? 'Submitting...' : 'Submit Application'}
               </button>

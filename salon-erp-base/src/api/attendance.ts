@@ -1,4 +1,4 @@
-import { AttendanceSettings, RosterMember, AttendanceRecord } from '../types/attendance';
+import type { AttendanceSettings, RosterMember } from '../types/attendance';
 
 const API_BASE = import.meta.env.VITE_ORCHESTRATOR_URL || 'http://localhost:8000';
 
