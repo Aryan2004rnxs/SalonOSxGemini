@@ -1,9 +1,12 @@
 -- ====================================================================================
--- MIGRATION 043 — FIX ATTENDANCE MODULE RLS POLICIES & ROLE MATCHING
+-- MIGRATION 043 — FIX ATTENDANCE MODULE RLS POLICIES & SCHEMA CONSTRAINTS
 -- ====================================================================================
--- Fixes 403 Forbidden (PostgREST error 42501) on public.attendance and
--- public.attendance_sessions by ensuring authenticated users can insert & update.
+-- Fixes 403 Forbidden (PostgREST error 42501) and session_seq NOT NULL errors on
+-- public.attendance and public.attendance_sessions.
 -- ====================================================================================
+
+-- 0. Set default on session_seq
+ALTER TABLE public.attendance_sessions ALTER COLUMN session_seq SET DEFAULT 1;
 
 -- 1. ATTENDANCE_SETTINGS
 ALTER TABLE public.attendance_settings ENABLE ROW LEVEL SECURITY;

@@ -213,9 +213,19 @@ export async function checkInStaff(
   const nowIso = new Date().toISOString();
   const inMethod = isManual || targetUser !== currentUserId ? 'manual' : 'self';
 
+  // Count existing sessions for today to compute next session_seq
+  const { count } = await supabase
+    .from('attendance_sessions')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', targetUser)
+    .eq('attendance_date', todayStr);
+
+  const sessionSeq = (count || 0) + 1;
+
   const sessionPayload: Record<string, any> = {
     user_id: targetUser,
     attendance_date: todayStr,
+    session_seq: sessionSeq,
     in_time: nowIso,
     in_method: inMethod,
     in_marked_by: currentUserId || targetUser,
