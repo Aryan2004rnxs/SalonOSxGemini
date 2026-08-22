@@ -1,7 +1,6 @@
 import { supabase } from '../lib/supabase';
 import type { AttendanceSettings, RosterMember, ShiftDefinition } from '../types/attendance';
 
-// Cache tenant context for 5 minutes to avoid redundant DB roundtrips
 let cachedTenantCtx: { userId?: string; orgId?: string; branchId?: string; timestamp: number } | null = null;
 
 async function getTenantContext() {
@@ -38,8 +37,10 @@ async function getTenantContext() {
   return cachedTenantCtx;
 }
 
-export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; roster: RosterMember[] }> {
+export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boolean; date: string; roster: RosterMember[] }> {
+  const selectedDateStr = targetDate || new Date().toISOString().substring(0, 10);
   const todayStr = new Date().toISOString().substring(0, 10);
+  const isPastDate = selectedDateStr < todayStr;
   const { orgId, branchId } = await getTenantContext();
 
   // Run ALL 4 queries in PARALLEL in a single network wave!
@@ -49,10 +50,10 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
   let memQuery = supabase.from('memberships').select('user_id, role, is_active, users(id, full_name, phone_number)').eq('is_active', true);
   if (orgId) memQuery = memQuery.eq('org_id', orgId);
 
-  let attQuery = supabase.from('attendance').select('*').eq('attendance_date', todayStr);
+  let attQuery = supabase.from('attendance').select('*').eq('attendance_date', selectedDateStr);
   if (branchId) attQuery = attQuery.eq('branch_id', branchId);
 
-  let sessQuery = supabase.from('attendance_sessions').select('*').eq('attendance_date', todayStr).is('out_time', null);
+  let sessQuery = supabase.from('attendance_sessions').select('*').eq('attendance_date', selectedDateStr);
   if (branchId) sessQuery = sessQuery.eq('branch_id', branchId);
 
   const [setRes, memRes, attRes, sessRes] = await Promise.all([
@@ -97,7 +98,7 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
 
   const userIds = Array.from(userMap.keys());
   if (userIds.length === 0) {
-    return { ok: true, date: todayStr, roster: [] };
+    return { ok: true, date: selectedDateStr, roster: [] };
   }
 
   // 3. Process attendance map
@@ -110,10 +111,10 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
   }
 
   // 4. Process open sessions map
-  const sessionRows = sessRes.data;
+  const sessionRows = sessRes.data || [];
   const openSessionMap = new Map<string, any>();
-  if (sessionRows) {
-    for (const s of sessionRows) {
+  for (const s of sessionRows) {
+    if (!s.out_time) {
       openSessionMap.set(s.user_id, s);
     }
   }
@@ -136,7 +137,13 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
     let badge = 'NOT_IN';
     let statusText = 'Not checked in';
 
-    if (openSess) {
+    // Auto-Present Rule: If staff checked in during day and date is past OR shift ended, auto-mark Present
+    const hasCheckedInToday = !!att.first_in_time || !!openSess;
+    if (hasCheckedInToday && (isPastDate || status === 'pending')) {
+      status = 'present';
+    }
+
+    if (openSess && !isPastDate) {
       badge = 'IN';
       const inTimeFormatted = openSess.in_time ? new Date(openSess.in_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
       statusText = `In since ${inTimeFormatted}`;
@@ -145,6 +152,10 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
       status = att.status;
       badge = att.status.toUpperCase();
       statusText = att.status.replace('_', ' ').toUpperCase();
+    } else if (hasCheckedInToday) {
+      status = 'present';
+      badge = 'PRESENT';
+      statusText = 'PRESENT';
     }
 
     roster.push({
@@ -167,8 +178,11 @@ export async function fetchTodayRoster(): Promise<{ ok: boolean; date: string; r
     });
   }
 
-  return { ok: true, date: todayStr, roster };
+  return { ok: true, date: selectedDateStr, roster };
 }
+
+// Backward compatibility alias for fetchTodayRoster
+export const fetchTodayRoster = () => fetchFloorRoster();
 
 export async function fetchAttendanceSettings(): Promise<{ ok: boolean; settings: AttendanceSettings }> {
   const { branchId } = await getTenantContext();
@@ -242,13 +256,13 @@ export async function updateAttendanceSettings(settings: Partial<AttendanceSetti
 export async function checkInStaff(
   targetUserId?: string,
   isManual = false,
-  extra?: { in_photo_url?: string; in_lat?: number; in_lng?: number }
+  extra?: { in_photo_url?: string; in_lat?: number; in_lng?: number; target_date?: string }
 ): Promise<{ ok: boolean; session: any }> {
   const { userId: currentUserId, orgId, branchId } = await getTenantContext();
   const targetUser = targetUserId || currentUserId;
   if (!targetUser) throw new Error('User context missing');
 
-  const todayStr = new Date().toISOString().substring(0, 10);
+  const selectedDateStr = extra?.target_date || new Date().toISOString().substring(0, 10);
   const nowIso = new Date().toISOString();
   const inMethod = isManual || targetUser !== currentUserId ? 'manual' : 'self';
 
@@ -256,13 +270,13 @@ export async function checkInStaff(
     .from('attendance_sessions')
     .select('id', { count: 'exact', head: true })
     .eq('user_id', targetUser)
-    .eq('attendance_date', todayStr);
+    .eq('attendance_date', selectedDateStr);
 
   const sessionSeq = (count || 0) + 1;
 
   const sessionPayload: Record<string, any> = {
     user_id: targetUser,
-    attendance_date: todayStr,
+    attendance_date: selectedDateStr,
     session_seq: sessionSeq,
     in_time: nowIso,
     in_method: inMethod,
@@ -288,14 +302,14 @@ export async function checkInStaff(
     .from('attendance')
     .select('first_in_time')
     .eq('user_id', targetUser)
-    .eq('attendance_date', todayStr)
+    .eq('attendance_date', selectedDateStr)
     .limit(1);
 
   const firstIn = existingAtt && existingAtt[0]?.first_in_time ? existingAtt[0].first_in_time : nowIso;
 
   const attendancePayload: Record<string, any> = {
     user_id: targetUser,
-    attendance_date: todayStr,
+    attendance_date: selectedDateStr,
     status: 'present',
     first_in_time: firstIn,
     marked_by_user_id: currentUserId || targetUser,
@@ -318,13 +332,13 @@ export async function checkInStaff(
 export async function checkOutStaff(
   targetUserId?: string,
   isManual = false,
-  extra?: { out_photo_url?: string; out_lat?: number; out_lng?: number }
+  extra?: { out_photo_url?: string; out_lat?: number; out_lng?: number; target_date?: string }
 ): Promise<{ ok: boolean; session: any }> {
   const { userId: currentUserId, orgId, branchId } = await getTenantContext();
   const targetUser = targetUserId || currentUserId;
   if (!targetUser) throw new Error('User context missing');
 
-  const todayStr = new Date().toISOString().substring(0, 10);
+  const selectedDateStr = extra?.target_date || new Date().toISOString().substring(0, 10);
   const nowIso = new Date().toISOString();
   const outMethod = isManual || targetUser !== currentUserId ? 'manual' : 'self';
 
@@ -332,6 +346,7 @@ export async function checkOutStaff(
     .from('attendance_sessions')
     .select('*')
     .eq('user_id', targetUser)
+    .eq('attendance_date', selectedDateStr)
     .is('out_time', null)
     .limit(1);
 
@@ -355,7 +370,7 @@ export async function checkOutStaff(
 
   const attendancePayload: Record<string, any> = {
     user_id: targetUser,
-    attendance_date: todayStr,
+    attendance_date: selectedDateStr,
     last_out_time: nowIso,
     marked_by_user_id: currentUserId || targetUser,
   };
@@ -373,15 +388,16 @@ export async function submitAttendanceCorrection(
   _targetTable: 'attendance' | 'attendance_sessions',
   targetId: string,
   _reason: string,
-  updates: Record<string, any>
+  updates: Record<string, any>,
+  targetDate?: string
 ): Promise<{ ok: boolean; updated: any }> {
   const { userId: currentUserId, orgId, branchId } = await getTenantContext();
-  const todayStr = new Date().toISOString().substring(0, 10);
+  const selectedDateStr = targetDate || new Date().toISOString().substring(0, 10);
   const reqUpdates = { ...updates, is_manually_corrected: true };
 
   const payload: Record<string, any> = {
     user_id: targetId,
-    attendance_date: todayStr,
+    attendance_date: selectedDateStr,
     marked_by_user_id: currentUserId || targetId,
     ...reqUpdates,
   };
@@ -397,13 +413,13 @@ export async function submitAttendanceCorrection(
   return { ok: true, updated: data ? data[0] : null };
 }
 
-export async function quickMarkStatus(userId: string, status: 'present' | 'absent' | 'half_day' | 'on_leave' | 'holiday' | 'week_off'): Promise<void> {
+export async function quickMarkStatus(userId: string, status: 'present' | 'absent' | 'half_day' | 'on_leave' | 'holiday' | 'week_off', targetDate?: string): Promise<void> {
   const { userId: currentUserId, orgId, branchId } = await getTenantContext();
-  const todayStr = new Date().toISOString().substring(0, 10);
+  const selectedDateStr = targetDate || new Date().toISOString().substring(0, 10);
 
   const payload: Record<string, any> = {
     user_id: userId,
-    attendance_date: todayStr,
+    attendance_date: selectedDateStr,
     status: status,
     marked_by_user_id: currentUserId || userId,
   };

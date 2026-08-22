@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { fetchTodayRoster } from '../../api/attendance';
+import { fetchFloorRoster } from '../../api/attendance';
 import type { RosterMember } from '../../types/attendance';
 import { exportToCSV } from '../../utils/export';
 
@@ -28,13 +28,41 @@ function formatMinutes(mins: number): string {
 }
 
 export const AttendanceReports: React.FC = () => {
+  const todayISO = new Date().toISOString().substring(0, 10);
+  const [selectedDate, setSelectedDate] = useState<string>(todayISO);
   const [roster, setRoster] = useState<RosterMember[]>([]);
+  const [loading, setLoading] = useState<boolean>(false);
+
+  const loadData = async (dStr: string) => {
+    setLoading(true);
+    try {
+      const res = await fetchFloorRoster(dStr);
+      setRoster(res.roster || []);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    fetchTodayRoster()
-      .then((res) => setRoster(res.roster || []))
-      .catch((err) => console.error(err));
-  }, []);
+    loadData(selectedDate);
+  }, [selectedDate]);
+
+  const handlePrevDay = () => {
+    const d = new Date(selectedDate);
+    d.setDate(d.getDate() - 1);
+    setSelectedDate(d.toISOString().substring(0, 10));
+  };
+
+  const handleNextDay = () => {
+    const d = new Date(selectedDate);
+    d.setDate(d.getDate() + 1);
+    const nextStr = d.toISOString().substring(0, 10);
+    if (nextStr <= todayISO) {
+      setSelectedDate(nextStr);
+    }
+  };
 
   const totalStaff = roster.length;
   const presentCount = roster.filter((r) => r.status === 'present' || r.badge === 'IN').length;
@@ -42,8 +70,9 @@ export const AttendanceReports: React.FC = () => {
   const lateCount = roster.filter((r) => r.is_late || (r.late_by_minutes && r.late_by_minutes > 0)).length;
 
   const handleExport = () => {
-    const headers = ['Staff Name', 'Role', 'Status', 'First In (IST)', 'Last Out (IST)', 'Is Late', 'Late Duration'];
+    const headers = ['Date', 'Staff Name', 'Role', 'Status', 'First In (IST)', 'Last Out (IST)', 'Is Late', 'Late Duration'];
     const rows = roster.map((r) => [
+      selectedDate,
       r.display_name,
       r.role,
       r.status,
@@ -52,19 +81,53 @@ export const AttendanceReports: React.FC = () => {
       r.is_late ? 'YES' : 'NO',
       formatMinutes(r.late_by_minutes || 0),
     ]);
-    exportToCSV(`Attendance_Report_IST_${new Date().toISOString().substring(0, 10)}.csv`, headers, rows);
+    exportToCSV(`Attendance_Report_IST_${selectedDate}.csv`, headers, rows);
   };
 
   return (
     <div className="space-y-6">
-      <div className="att-section-header">
+      <div className="att-section-header" style={{ flexWrap: 'wrap', gap: '1rem' }}>
         <div>
           <h1 className="att-h1">Attendance Analytics & Reports (IST)</h1>
-          <p className="att-subtext">Summary statistics & CSV report export in Indian Standard Time</p>
+          <p className="att-subtext">Summary statistics & CSV report export for {selectedDate}</p>
         </div>
-        <button onClick={handleExport} className="att-btn att-btn-emerald">
-          ⬇ Export CSV Report
-        </button>
+
+        {/* Controls */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', backgroundColor: 'var(--bg-secondary)', padding: '0.4rem 0.75rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)' }}>
+            <button onClick={handlePrevDay} className="att-btn att-btn-secondary att-btn-sm">
+              ◀ Prev
+            </button>
+            
+            <input
+              type="date"
+              max={todayISO}
+              value={selectedDate}
+              onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
+              style={{
+                padding: '0.3rem 0.5rem',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--border-color)',
+                backgroundColor: 'var(--bg-primary)',
+                color: 'var(--text-primary)',
+                fontWeight: 600,
+                fontSize: '0.875rem'
+              }}
+            />
+
+            <button
+              onClick={handleNextDay}
+              disabled={selectedDate >= todayISO}
+              className="att-btn att-btn-secondary att-btn-sm"
+            >
+              Next ▶
+            </button>
+          </div>
+
+          <button onClick={handleExport} className="att-btn att-btn-emerald">
+            ⬇ Export CSV Report
+          </button>
+        </div>
       </div>
 
       {/* Stats Overview Grid */}
@@ -75,12 +138,12 @@ export const AttendanceReports: React.FC = () => {
         </div>
 
         <div className="att-stat-card">
-          <div className="att-stat-lbl" style={{ color: '#10b981' }}>Present Today</div>
+          <div className="att-stat-lbl" style={{ color: '#10b981' }}>Present ({selectedDate})</div>
           <div className="att-stat-val" style={{ color: '#10b981' }}>{presentCount}</div>
         </div>
 
         <div className="att-stat-card">
-          <div className="att-stat-lbl" style={{ color: '#ef4444' }}>Absent Today</div>
+          <div className="att-stat-lbl" style={{ color: '#ef4444' }}>Absent ({selectedDate})</div>
           <div className="att-stat-val" style={{ color: '#ef4444' }}>{absentCount}</div>
         </div>
 
@@ -120,6 +183,14 @@ export const AttendanceReports: React.FC = () => {
                 </td>
               </tr>
             ))}
+
+            {roster.length === 0 && !loading && (
+              <tr>
+                <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-tertiary)' }}>
+                  No attendance records found for {selectedDate}.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

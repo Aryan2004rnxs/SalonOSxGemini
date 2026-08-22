@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { fetchTodayRoster, checkInStaff, checkOutStaff, submitAttendanceCorrection, quickMarkStatus } from '../../api/attendance';
+import { fetchFloorRoster, checkInStaff, checkOutStaff, submitAttendanceCorrection, quickMarkStatus } from '../../api/attendance';
 import type { RosterMember } from '../../types/attendance';
 import { LiveStatusBadge } from '../../components/attendance/LiveStatusBadge';
 
@@ -32,8 +32,18 @@ function calculateShiftCountdown(
   _lastOut: string | null,
   isCurrentlyIn: boolean,
   shiftStart = '10:00',
-  shiftEnd = '19:00'
+  shiftEnd = '19:00',
+  isPastDate = false
 ): { label: string; text: string; color: string; isEndingSoon: boolean } {
+  if (isPastDate) {
+    return {
+      label: 'Past Date',
+      text: `✓ Date Closed`,
+      color: 'var(--text-tertiary)',
+      isEndingSoon: false,
+    };
+  }
+
   const now = new Date();
   const [sH, sM] = shiftStart.split(':').map(Number);
   const [eH, eM] = shiftEnd.split(':').map(Number);
@@ -107,11 +117,22 @@ function getPunctualityAndStatus(
   currentStatus: string,
   shiftStart = '10:00',
   shiftEnd = '19:00',
-  graceMins = 15
+  graceMins = 15,
+  isPastDate = false
 ) {
   const now = new Date();
   
   if (!firstIn) {
+    if (isPastDate) {
+      return {
+        effectiveStatus: currentStatus === 'pending' ? 'absent' : currentStatus,
+        lateText: 'Absent (No Show)',
+        isLate: false,
+        earlyText: '',
+        isEarly: false,
+      };
+    }
+
     const [sH, sM] = shiftStart.split(':').map(Number);
     const cutoff = new Date();
     cutoff.setHours(sH, sM + graceMins, 0, 0);
@@ -165,7 +186,7 @@ function getPunctualityAndStatus(
   }
 
   return {
-    effectiveStatus: currentStatus === 'pending' ? 'present' : currentStatus,
+    effectiveStatus: 'present',
     isLate,
     lateText,
     isEarly,
@@ -174,9 +195,10 @@ function getPunctualityAndStatus(
 }
 
 export const AttendanceDashboard: React.FC = () => {
+  const todayISO = new Date().toISOString().substring(0, 10);
+  const [selectedDate, setSelectedDate] = useState<string>(todayISO);
   const [roster, setRoster] = useState<RosterMember[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [dateStr, setDateStr] = useState<string>('');
   const [correctingMember, setCorrectingMember] = useState<RosterMember | null>(null);
   const [correctionReason, setCorrectionReason] = useState<string>('');
   const [newStatus, setNewStatus] = useState<string>('present');
@@ -184,12 +206,13 @@ export const AttendanceDashboard: React.FC = () => {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [_ticker, setTicker] = useState<number>(0);
 
-  const loadRoster = async () => {
+  const isPastDate = selectedDate < todayISO;
+
+  const loadRosterForDate = async (dStr: string) => {
     setLoading(true);
     try {
-      const res = await fetchTodayRoster();
+      const res = await fetchFloorRoster(dStr);
       setRoster(res.roster || []);
-      setDateStr(res.date);
     } catch (err: any) {
       console.error('Failed to load roster:', err);
     } finally {
@@ -198,18 +221,37 @@ export const AttendanceDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    loadRoster();
+    loadRosterForDate(selectedDate);
     const timer = setInterval(() => {
       setTicker((t) => t + 1);
     }, 10000);
     return () => clearInterval(timer);
-  }, []);
+  }, [selectedDate]);
+
+  const handlePrevDay = () => {
+    const d = new Date(selectedDate);
+    d.setDate(d.getDate() - 1);
+    setSelectedDate(d.toISOString().substring(0, 10));
+  };
+
+  const handleNextDay = () => {
+    const d = new Date(selectedDate);
+    d.setDate(d.getDate() + 1);
+    const nextStr = d.toISOString().substring(0, 10);
+    if (nextStr <= todayISO) {
+      setSelectedDate(nextStr);
+    }
+  };
+
+  const handleToday = () => {
+    setSelectedDate(todayISO);
+  };
 
   const handleQuickMarkAbsent = async (userId: string) => {
     setActionLoading(userId);
     try {
-      await quickMarkStatus(userId, 'absent');
-      await loadRoster();
+      await quickMarkStatus(userId, 'absent', selectedDate);
+      await loadRosterForDate(selectedDate);
     } catch (err: any) {
       alert(err.message || 'Failed to mark absent');
     } finally {
@@ -220,8 +262,8 @@ export const AttendanceDashboard: React.FC = () => {
   const handleCheckIn = async (user: RosterMember) => {
     setActionLoading(user.user_id);
     try {
-      await checkInStaff(user.user_id, true);
-      await loadRoster();
+      await checkInStaff(user.user_id, true, { target_date: selectedDate });
+      await loadRosterForDate(selectedDate);
     } catch (err: any) {
       alert(err.message || 'Check-in failed');
     } finally {
@@ -232,8 +274,8 @@ export const AttendanceDashboard: React.FC = () => {
   const handleCheckOut = async (user: RosterMember) => {
     setActionLoading(user.user_id);
     try {
-      await checkOutStaff(user.user_id, true);
-      await loadRoster();
+      await checkOutStaff(user.user_id, true, { target_date: selectedDate });
+      await loadRosterForDate(selectedDate);
     } catch (err: any) {
       alert(err.message || 'Check-out failed');
     } finally {
@@ -248,10 +290,10 @@ export const AttendanceDashboard: React.FC = () => {
     try {
       await submitAttendanceCorrection('attendance', correctingMember.user_id, correctionReason.trim(), {
         status: newStatus,
-      });
+      }, selectedDate);
       setCorrectingMember(null);
       setCorrectionReason('');
-      await loadRoster();
+      await loadRosterForDate(selectedDate);
     } catch (err: any) {
       alert(err.message || 'Correction failed');
     } finally {
@@ -263,14 +305,53 @@ export const AttendanceDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="att-section-header">
+      {/* Date Selector Header Bar */}
+      <div className="att-section-header" style={{ flexWrap: 'wrap', gap: '1rem' }}>
         <div>
-          <h1 className="att-h1">Today Floor Roster</h1>
-          <p className="att-subtext">Real-time IST attendance & live shift countdown for {dateStr || 'Today'}</p>
+          <h1 className="att-h1">Attendance Floor Roster</h1>
+          <p className="att-subtext">Real-time IST attendance & historical logs for {selectedDate}</p>
         </div>
-        <button onClick={loadRoster} className="att-btn att-btn-secondary">
-          🔄 Refresh
-        </button>
+
+        {/* Date Selector Controls */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', backgroundColor: 'var(--bg-secondary)', padding: '0.4rem 0.75rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)' }}>
+          <button onClick={handlePrevDay} className="att-btn att-btn-secondary att-btn-sm">
+            ◀ Prev
+          </button>
+          
+          <input
+            type="date"
+            max={todayISO}
+            value={selectedDate}
+            onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
+            style={{
+              padding: '0.3rem 0.5rem',
+              borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--border-color)',
+              backgroundColor: 'var(--bg-primary)',
+              color: 'var(--text-primary)',
+              fontWeight: 600,
+              fontSize: '0.875rem'
+            }}
+          />
+
+          <button
+            onClick={handleNextDay}
+            disabled={selectedDate >= todayISO}
+            className="att-btn att-btn-secondary att-btn-sm"
+          >
+            Next ▶
+          </button>
+
+          {selectedDate !== todayISO && (
+            <button onClick={handleToday} className="att-btn att-btn-emerald att-btn-sm">
+              Today
+            </button>
+          )}
+
+          <button onClick={() => loadRosterForDate(selectedDate)} className="att-btn att-btn-secondary att-btn-sm">
+            🔄 Refresh
+          </button>
+        </div>
       </div>
 
       {/* Simplified Clean Roster Table */}
@@ -283,7 +364,7 @@ export const AttendanceDashboard: React.FC = () => {
               <th className="att-th">Status</th>
               <th className="att-th">Check-In / Out (IST)</th>
               <th className="att-th">Shift Info</th>
-              <th className="att-th">Live Countdown</th>
+              <th className="att-th">Shift Timer</th>
               <th className="att-th" style={{ textAlign: 'right' }}>Quick Actions</th>
             </tr>
           </thead>
@@ -295,25 +376,34 @@ export const AttendanceDashboard: React.FC = () => {
                 member.status,
                 member.shift_start || '10:00',
                 member.shift_end || '19:00',
-                member.grace_period_minutes || 15
+                member.grace_period_minutes || 15,
+                isPastDate
               );
 
-              // Robust check if currently in floor
-              const isCurrentlyIn = member.badge === 'IN' || !!member.open_session_id || (member.status === 'present' && !member.last_out_time);
+              // Robust check if currently in floor (only applicable for today)
+              const isCurrentlyIn = !isPastDate && (member.badge === 'IN' || !!member.open_session_id || (member.status === 'present' && !member.last_out_time));
+
+              // Check pre-shift window (30 mins before shift start)
+              const [sH, sM] = (member.shift_start || '10:00').split(':').map(Number);
+              const preWindowTime = new Date();
+              preWindowTime.setHours(sH, sM - 30, 0, 0);
+
+              const isPreWindowOpen = isPastDate || now >= preWindowTime;
 
               // Check if shift is finished for today
               const [eH, eM] = (member.shift_end || '19:00').split(':').map(Number);
               const shiftEndTime = new Date();
               shiftEndTime.setHours(eH, eM, 0, 0);
 
-              const isShiftEnded = now > shiftEndTime || (member.first_in_time != null && member.last_out_time != null);
+              const isShiftEnded = isPastDate || now > shiftEndTime || (member.first_in_time != null && member.last_out_time != null);
 
               const countdown = calculateShiftCountdown(
                 member.first_in_time || null,
                 member.last_out_time || null,
                 isCurrentlyIn,
                 member.shift_start || '10:00',
-                member.shift_end || '19:00'
+                member.shift_end || '19:00',
+                isPastDate
               );
 
               return (
@@ -387,6 +477,10 @@ export const AttendanceDashboard: React.FC = () => {
                         <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-tertiary)', padding: '0.4rem 0.6rem' }}>
                           ✓ Shift Completed
                         </span>
+                      ) : !isPreWindowOpen ? (
+                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#3b82f6', padding: '0.4rem 0.6rem' }}>
+                          Check-in opens {formatISTTime(preWindowTime.toISOString())}
+                        </span>
                       ) : (
                         <>
                           <button
@@ -442,7 +536,7 @@ export const AttendanceDashboard: React.FC = () => {
         <div className="att-modal-backdrop">
           <form onSubmit={handleCorrectionSubmit} className="att-modal-box">
             <h3 style={{ fontSize: '1.125rem', fontWeight: 700, marginBottom: '1rem' }}>
-              Attendance Correction for {correctingMember.display_name}
+              Attendance Correction for {correctingMember.display_name} ({selectedDate})
             </h3>
 
             <div className="att-form-group">
