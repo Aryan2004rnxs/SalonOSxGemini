@@ -151,6 +151,21 @@ export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boole
       statusText = 'PRESENT';
     }
 
+    // Dynamic Late Calculation Fallback
+    let isLate = att.is_late || false;
+    let lateByMins = att.late_by_minutes || 0;
+    if (att.first_in_time && (!isLate || lateByMins === 0)) {
+      const inDate = new Date(att.first_in_time);
+      const [sH, sM] = (assignedShift.start_time || '10:00').split(':').map(Number);
+      const expectedIn = new Date(inDate);
+      expectedIn.setHours(sH, sM + (assignedShift.grace_period_minutes || 15), 0, 0);
+
+      if (inDate > expectedIn) {
+        isLate = true;
+        lateByMins = Math.round((inDate.getTime() - expectedIn.getTime()) / 60000);
+      }
+    }
+
     roster.push({
       user_id: uId,
       display_name: uInfo.display_name,
@@ -160,8 +175,8 @@ export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boole
       status_text: statusText,
       first_in_time: att.first_in_time || (openSess ? openSess.in_time : null),
       last_out_time: att.last_out_time || null,
-      is_late: att.is_late || false,
-      late_by_minutes: att.late_by_minutes || 0,
+      is_late: isLate,
+      late_by_minutes: lateByMins,
       total_worked_minutes: att.total_worked_minutes || 0,
       open_session_id: openSess ? openSess.id : null,
       shift_name: assignedShift.name,
@@ -245,7 +260,6 @@ export async function updateAttendanceSettings(settings: Partial<AttendanceSetti
   return { ok: true, settings: resData as AttendanceSettings };
 }
 
-// Safe helper to write to attendance table without failing PostgREST on_conflict constraint checks
 async function safeWriteAttendance(
   userId: string,
   attendanceDate: string,
@@ -265,7 +279,6 @@ async function safeWriteAttendance(
       .eq('id', existing[0].id)
       .select();
     if (error) {
-      console.warn('Update fallback to upsert due to:', error.message);
       await supabase.from('attendance').upsert({ user_id: userId, attendance_date: attendanceDate, ...payload }, { onConflict: 'user_id,attendance_date' });
     }
     return data ? data[0] : null;
@@ -275,7 +288,6 @@ async function safeWriteAttendance(
       .insert([{ user_id: userId, attendance_date: attendanceDate, ...payload }])
       .select();
     if (error) {
-      console.warn('Insert fallback to upsert due to:', error.message);
       await supabase.from('attendance').upsert({ user_id: userId, attendance_date: attendanceDate, ...payload }, { onConflict: 'user_id,attendance_date' });
     }
     return data ? data[0] : null;
@@ -336,9 +348,30 @@ export async function checkInStaff(
 
   const firstIn = existingAtt && existingAtt[0]?.first_in_time ? existingAtt[0].first_in_time : nowIso;
 
+  // Calculate Late Arrival
+  const { settings } = await fetchAttendanceSettings();
+  const staffShiftMap = settings.staff_shifts || {};
+  const shiftsList = settings.shifts || [];
+  const assignedShiftId = staffShiftMap[targetUser];
+  const assignedShift = shiftsList.find((s) => s.id === assignedShiftId) || shiftsList[0] || { start_time: '10:00', grace_period_minutes: 15 };
+
+  const inDate = new Date(firstIn);
+  const [sH, sM] = (assignedShift.start_time || '10:00').split(':').map(Number);
+  const expectedIn = new Date(inDate);
+  expectedIn.setHours(sH, sM + (assignedShift.grace_period_minutes || 15), 0, 0);
+
+  let isLate = false;
+  let lateByMinutes = 0;
+  if (inDate > expectedIn) {
+    isLate = true;
+    lateByMinutes = Math.round((inDate.getTime() - expectedIn.getTime()) / 60000);
+  }
+
   const attendancePayload: Record<string, any> = {
     status: 'present',
     first_in_time: firstIn,
+    is_late: isLate,
+    late_by_minutes: lateByMinutes,
     marked_by_user_id: currentUserId || targetUser,
   };
   if (orgId) attendancePayload.org_id = orgId;
@@ -352,7 +385,7 @@ export async function checkInStaff(
 export async function checkOutStaff(
   targetUserId?: string,
   isManual = false,
-  extra?: { out_photo_url?: string; out_lat?: number; out_lng?: number; target_date?: string }
+  extra?: { out_photo_url?: string; out_lat?: number; out_lng?: number; target_date?: string; is_break?: boolean }
 ): Promise<{ ok: boolean; session: any }> {
   const { userId: currentUserId, orgId, branchId } = await getTenantContext();
   const targetUser = targetUserId || currentUserId;
@@ -389,10 +422,13 @@ export async function checkOutStaff(
   }
 
   const attendancePayload: Record<string, any> = {
-    last_out_time: nowIso,
     marked_by_user_id: currentUserId || targetUser,
     status: 'present',
   };
+  if (!extra?.is_break) {
+    attendancePayload.last_out_time = nowIso;
+  }
+
   if (orgId) attendancePayload.org_id = orgId;
   if (branchId) attendancePayload.branch_id = branchId;
 

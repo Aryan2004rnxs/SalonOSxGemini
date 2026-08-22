@@ -27,11 +27,96 @@ function formatMinutes(mins: number): string {
   return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'} ${remMins} mins`;
 }
 
+function getPunctualityAndStatus(
+  firstIn: string | null,
+  lastOut: string | null,
+  currentStatus: string,
+  shiftStart = '10:00',
+  shiftEnd = '19:00',
+  graceMins = 15,
+  isPastDate = false
+) {
+  const now = new Date();
+  
+  if (!firstIn) {
+    if (isPastDate) {
+      return {
+        effectiveStatus: currentStatus === 'pending' ? 'absent' : currentStatus,
+        lateText: 'Absent (No Show)',
+        isLate: false,
+        earlyText: '',
+        isEarly: false,
+      };
+    }
+
+    const [sH, sM] = shiftStart.split(':').map(Number);
+    const cutoff = new Date();
+    cutoff.setHours(sH, sM + graceMins, 0, 0);
+
+    if (now > cutoff && currentStatus === 'pending') {
+      return {
+        effectiveStatus: 'absent',
+        lateText: 'Auto Absent (No Show)',
+        isLate: false,
+        earlyText: '',
+        isEarly: false,
+      };
+    }
+    return {
+      effectiveStatus: currentStatus,
+      lateText: 'Not Checked In',
+      isLate: false,
+      earlyText: '',
+      isEarly: false,
+    };
+  }
+
+  // Calculate Late Arrival
+  const inDate = new Date(firstIn);
+  const [sH, sM] = shiftStart.split(':').map(Number);
+  const expectedIn = new Date(inDate);
+  expectedIn.setHours(sH, sM + graceMins, 0, 0);
+
+  let isLate = false;
+  let lateText = '✓ On Time';
+  if (inDate > expectedIn) {
+    isLate = true;
+    const diffMins = Math.round((inDate.getTime() - expectedIn.getTime()) / 60000);
+    lateText = `⚠️ Late by ${formatMinutes(diffMins)}`;
+  }
+
+  // Calculate Early Checkout if lastOut is set
+  let isEarly = false;
+  let earlyText = '';
+  if (lastOut && shiftEnd) {
+    const outDate = new Date(lastOut);
+    const [eH, eM] = shiftEnd.split(':').map(Number);
+    const expectedOut = new Date(outDate);
+    expectedOut.setHours(eH, eM, 0, 0);
+
+    if (outDate < expectedOut) {
+      isEarly = true;
+      const earlyMins = Math.round((expectedOut.getTime() - outDate.getTime()) / 60000);
+      earlyText = `⚠️ Left ${formatMinutes(earlyMins)} early`;
+    }
+  }
+
+  return {
+    effectiveStatus: 'present',
+    isLate,
+    lateText,
+    isEarly,
+    earlyText,
+  };
+}
+
 export const AttendanceReports: React.FC = () => {
   const todayISO = new Date().toISOString().substring(0, 10);
   const [selectedDate, setSelectedDate] = useState<string>(todayISO);
   const [roster, setRoster] = useState<RosterMember[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
+
+  const isPastDate = selectedDate < todayISO;
 
   const loadData = async (dStr: string) => {
     setLoading(true);
@@ -65,27 +150,32 @@ export const AttendanceReports: React.FC = () => {
   };
 
   const totalStaff = roster.length;
-  const presentCount = roster.filter((r) => r.status === 'present' || r.badge === 'IN').length;
-  const absentCount = roster.filter((r) => r.status === 'absent').length;
-  const lateCount = roster.filter((r) => r.is_late || (r.late_by_minutes && r.late_by_minutes > 0)).length;
+  const presentCount = roster.filter((r) => r.status === 'present' || r.badge === 'IN' || !!r.first_in_time).length;
+  const absentCount = roster.filter((r) => r.status === 'absent' || (!r.first_in_time && isPastDate)).length;
+  const lateCount = roster.filter((r) => {
+    const p = getPunctualityAndStatus(r.first_in_time || null, r.last_out_time || null, r.status, r.shift_start || '10:00', r.shift_end || '19:00', r.grace_period_minutes || 15, isPastDate);
+    return p.isLate;
+  }).length;
 
   const handleExport = () => {
-    const headers = ['Date', 'Staff Name', 'Role', 'Status', 'First In (IST)', 'Last Out (IST)', 'Is Late', 'Late Duration'];
-    const rows = roster.map((r) => [
-      selectedDate,
-      r.display_name,
-      r.role,
-      r.status,
-      formatISTTime(r.first_in_time),
-      formatISTTime(r.last_out_time),
-      r.is_late ? 'YES' : 'NO',
-      formatMinutes(r.late_by_minutes || 0),
-    ]);
+    const headers = ['Date', 'Staff Name', 'Role', 'Status', 'First In (IST)', 'Last Out (IST)', 'Punctuality Info'];
+    const rows = roster.map((r) => {
+      const p = getPunctualityAndStatus(r.first_in_time || null, r.last_out_time || null, r.status, r.shift_start || '10:00', r.shift_end || '19:00', r.grace_period_minutes || 15, isPastDate);
+      return [
+        selectedDate,
+        r.display_name,
+        r.role,
+        r.first_in_time ? 'PRESENT' : 'ABSENT',
+        formatISTTime(r.first_in_time),
+        formatISTTime(r.last_out_time),
+        p.lateText,
+      ];
+    });
     exportToCSV(`Attendance_Report_IST_${selectedDate}.csv`, headers, rows);
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 att-mobile-container">
       <div className="att-section-header" style={{ flexWrap: 'wrap', gap: '1rem' }}>
         <div>
           <h1 className="att-h1">Attendance Analytics & Reports (IST)</h1>
@@ -154,7 +244,7 @@ export const AttendanceReports: React.FC = () => {
       </div>
 
       {/* Summary Table */}
-      <div className="att-table-box">
+      <div className="att-table-box" style={{ overflowX: 'auto' }}>
         <table className="att-table">
           <thead>
             <tr>
@@ -167,22 +257,30 @@ export const AttendanceReports: React.FC = () => {
             </tr>
           </thead>
           <tbody>
-            {roster.map((m) => (
-              <tr key={m.user_id} className="att-tr">
-                <td className="att-td" style={{ fontWeight: 600 }}>{m.display_name}</td>
-                <td className="att-td" style={{ color: 'var(--text-secondary)' }}>{m.role}</td>
-                <td className="att-td" style={{ textTransform: 'uppercase', fontSize: '0.75rem', fontWeight: 600 }}>{m.status}</td>
-                <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{formatISTTime(m.first_in_time)}</td>
-                <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{formatISTTime(m.last_out_time)}</td>
-                <td className="att-td">
-                  {m.is_late || (m.late_by_minutes && m.late_by_minutes > 0) ? (
-                    <span style={{ color: '#ef4444', fontWeight: 600, fontSize: '0.75rem' }}>Late by {formatMinutes(m.late_by_minutes || 0)}</span>
-                  ) : (
-                    <span style={{ color: '#10b981', fontWeight: 600, fontSize: '0.75rem' }}>✓ On Time</span>
-                  )}
-                </td>
-              </tr>
-            ))}
+            {roster.map((m) => {
+              const p = getPunctualityAndStatus(m.first_in_time || null, m.last_out_time || null, m.status, m.shift_start || '10:00', m.shift_end || '19:00', m.grace_period_minutes || 15, isPastDate);
+              const isPresent = !!m.first_in_time;
+              return (
+                <tr key={m.user_id} className="att-tr">
+                  <td className="att-td" style={{ fontWeight: 600 }}>{m.display_name}</td>
+                  <td className="att-td" style={{ color: 'var(--text-secondary)' }}>{m.role}</td>
+                  <td className="att-td" style={{ textTransform: 'uppercase', fontSize: '0.75rem', fontWeight: 700, color: isPresent ? '#10b981' : '#ef4444' }}>
+                    {isPresent ? 'PRESENT' : 'ABSENT'}
+                  </td>
+                  <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{formatISTTime(m.first_in_time)}</td>
+                  <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{formatISTTime(m.last_out_time)}</td>
+                  <td className="att-td">
+                    {p.isLate ? (
+                      <span style={{ color: '#ef4444', fontWeight: 700, fontSize: '0.75rem' }}>{p.lateText}</span>
+                    ) : isPresent ? (
+                      <span style={{ color: '#10b981', fontWeight: 600, fontSize: '0.75rem' }}>✓ On Time</span>
+                    ) : (
+                      <span style={{ color: 'var(--text-tertiary)', fontSize: '0.75rem' }}>--</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
 
             {roster.length === 0 && !loading && (
               <tr>
