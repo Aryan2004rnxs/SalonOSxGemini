@@ -316,9 +316,9 @@ export const AttendanceDashboard: React.FC = () => {
   const now = new Date();
 
   return (
-    <div className="space-y-6 att-mobile-container">
+    <div className="space-y-6">
       {/* Date Selector Header Bar */}
-      <div className="att-section-header" style={{ flexWrap: 'wrap', gap: '1rem' }}>
+      <div className="att-section-header">
         <div>
           <h1 className="att-h1">Attendance Floor Roster</h1>
           <p className="att-subtext">Real-time IST attendance & historical logs for {selectedDate}</p>
@@ -366,194 +366,335 @@ export const AttendanceDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* Roster Table Container */}
-      <div className="att-table-box" style={{ overflowX: 'auto' }}>
-        <table className="att-table">
-          <thead>
-            <tr>
-              <th className="att-th">Staff Member</th>
-              <th className="att-th">Role</th>
-              <th className="att-th">Status</th>
-              <th className="att-th">Check-In / Out (IST)</th>
-              <th className="att-th">Shift Info</th>
-              <th className="att-th">Shift Timer</th>
-              <th className="att-th" style={{ textAlign: 'right' }}>Quick Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {roster.map((member) => {
-              const pInfo = getPunctualityAndStatus(
-                member.first_in_time || null,
-                member.last_out_time || null,
-                member.status,
-                member.shift_start || '10:00',
-                member.shift_end || '19:00',
-                member.grace_period_minutes || 15,
-                isPastDate
-              );
+      {/* 1. DESKTOP VIEW: Table View (> 768px) */}
+      <div className="att-desktop-table">
+        <div className="att-table-box">
+          <table className="att-table">
+            <thead>
+              <tr>
+                <th className="att-th">Staff Member</th>
+                <th className="att-th">Role</th>
+                <th className="att-th">Status</th>
+                <th className="att-th">Check-In / Out (IST)</th>
+                <th className="att-th">Shift Info</th>
+                <th className="att-th">Shift Timer</th>
+                <th className="att-th" style={{ textAlign: 'right' }}>Quick Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {roster.map((member) => {
+                const pInfo = getPunctualityAndStatus(
+                  member.first_in_time || null,
+                  member.last_out_time || null,
+                  member.status,
+                  member.shift_start || '10:00',
+                  member.shift_end || '19:00',
+                  member.grace_period_minutes || 15,
+                  isPastDate
+                );
 
-              // Check if currently on floor (has open session)
-              const isCurrentlyIn = !isPastDate && (member.badge === 'IN' || !!member.open_session_id);
+                const isCurrentlyIn = !isPastDate && (member.badge === 'IN' || !!member.open_session_id);
 
-              // Check pre-shift window (30 mins before shift start)
-              const [sH, sM] = (member.shift_start || '10:00').split(':').map(Number);
-              const preWindowTime = new Date();
-              preWindowTime.setHours(sH, sM - 30, 0, 0);
+                const [sH, sM] = (member.shift_start || '10:00').split(':').map(Number);
+                const preWindowTime = new Date();
+                preWindowTime.setHours(sH, sM - 30, 0, 0);
 
-              const isPreWindowOpen = isPastDate || now >= preWindowTime;
+                const isPreWindowOpen = isPastDate || now >= preWindowTime;
 
-              // Check if shift is finished for today
-              const [eH, eM] = (member.shift_end || '19:00').split(':').map(Number);
-              const shiftEndTime = new Date();
-              shiftEndTime.setHours(eH, eM, 0, 0);
+                const [eH, eM] = (member.shift_end || '19:00').split(':').map(Number);
+                const shiftEndTime = new Date();
+                shiftEndTime.setHours(eH, eM, 0, 0);
 
-              const isShiftEnded = isPastDate || (member.first_in_time != null && member.last_out_time != null) || (!isCurrentlyIn && now > shiftEndTime && member.first_in_time != null);
+                const isShiftEnded = isPastDate || (member.first_in_time != null && member.last_out_time != null) || (!isCurrentlyIn && now > shiftEndTime && member.first_in_time != null);
 
-              const countdown = calculateShiftCountdown(
-                member.first_in_time || null,
-                member.last_out_time || null,
-                isCurrentlyIn,
-                member.shift_start || '10:00',
-                member.shift_end || '19:00',
-                isPastDate
-              );
+                const countdown = calculateShiftCountdown(
+                  member.first_in_time || null,
+                  member.last_out_time || null,
+                  isCurrentlyIn,
+                  member.shift_start || '10:00',
+                  member.shift_end || '19:00',
+                  isPastDate
+                );
 
-              return (
-                <tr key={member.user_id} className="att-tr">
-                  <td className="att-td" style={{ fontWeight: 700, fontSize: '0.875rem' }}>
-                    {member.display_name}
-                  </td>
-                  <td className="att-td" style={{ color: 'var(--text-secondary)', fontSize: '0.75rem', fontWeight: 600 }}>
-                    {member.role}
-                  </td>
-                  <td className="att-td">
-                    <LiveStatusBadge status={pInfo.effectiveStatus} badgeText={isCurrentlyIn ? 'IN FLOOR' : member.first_in_time && !isCurrentlyIn && !member.last_out_time ? 'ON BREAK' : undefined} />
-                  </td>
-                  <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>
-                    {member.first_in_time ? (
-                      <div>
-                        <div>IN: {formatISTTime(member.first_in_time)}</div>
-                        {member.last_out_time && <div style={{ color: 'var(--text-secondary)' }}>OUT: {formatISTTime(member.last_out_time)}</div>}
-                      </div>
-                    ) : (
-                      <span style={{ color: 'var(--text-tertiary)' }}>--</span>
-                    )}
-                  </td>
-                  <td className="att-td">
-                    <div style={{ fontSize: '0.75rem' }}>
-                      <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{member.shift_name || 'General Shift'}</div>
-                      <div style={{ color: 'var(--text-secondary)', fontSize: '0.6875rem' }}>{member.shift_start || '10:00'} - {member.shift_end || '19:00'}</div>
-                      {pInfo.isLate ? (
-                        <span style={{ color: '#ef4444', fontWeight: 700 }}>{pInfo.lateText}</span>
-                      ) : (
-                        <span style={{ color: '#10b981', fontWeight: 600 }}>{pInfo.lateText}</span>
-                      )}
-                      {pInfo.isEarly && (
-                        <div style={{ color: '#f59e0b', fontWeight: 600, fontSize: '0.6875rem', marginTop: '2px' }}>
-                          {pInfo.earlyText}
+                return (
+                  <tr key={member.user_id} className="att-tr">
+                    <td className="att-td" style={{ fontWeight: 700, fontSize: '0.875rem' }}>
+                      {member.display_name}
+                    </td>
+                    <td className="att-td" style={{ color: 'var(--text-secondary)', fontSize: '0.75rem', fontWeight: 600 }}>
+                      {member.role}
+                    </td>
+                    <td className="att-td">
+                      <LiveStatusBadge status={pInfo.effectiveStatus} badgeText={isCurrentlyIn ? 'IN FLOOR' : member.first_in_time && !isCurrentlyIn && !member.last_out_time ? 'ON BREAK' : undefined} />
+                    </td>
+                    <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>
+                      {member.first_in_time ? (
+                        <div>
+                          <div>IN: {formatISTTime(member.first_in_time)}</div>
+                          {member.last_out_time && <div style={{ color: 'var(--text-secondary)' }}>OUT: {formatISTTime(member.last_out_time)}</div>}
                         </div>
-                      )}
-                    </div>
-                  </td>
-                  {/* Live Shift Countdown Column */}
-                  <td className="att-td">
-                    <div style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      padding: '0.25rem 0.6rem',
-                      borderRadius: 'var(--radius-full)',
-                      fontSize: '0.75rem',
-                      fontWeight: 700,
-                      backgroundColor: `${countdown.color}15`,
-                      color: countdown.color,
-                      border: `1px solid ${countdown.color}30`,
-                      fontFamily: 'monospace'
-                    }}>
-                      {countdown.text}
-                    </div>
-                  </td>
-                  <td className="att-td" style={{ textAlign: 'right' }}>
-                    <div style={{ display: 'flex', gap: '0.375rem', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap' }}>
-                      {/* Smart Action Buttons */}
-                      {isCurrentlyIn ? (
-                        <>
-                          <button
-                            onClick={() => handleTakeBreak(member)}
-                            disabled={actionLoading === member.user_id}
-                            className="att-btn att-btn-warning"
-                            style={{ padding: '0.4rem 0.7rem', fontSize: '0.75rem', borderRadius: 'var(--radius-md)', backgroundColor: '#f59e0b', color: '#fff' }}
-                            title="Take Break (Lunch / Tea)"
-                          >
-                            ☕ Take Break
-                          </button>
-                          <button
-                            onClick={() => handleEndShift(member)}
-                            disabled={actionLoading === member.user_id}
-                            className="att-btn att-btn-danger"
-                            style={{ padding: '0.4rem 0.7rem', fontSize: '0.75rem', borderRadius: 'var(--radius-md)' }}
-                            title="End Shift for Today"
-                          >
-                            🚪 End Shift
-                          </button>
-                        </>
-                      ) : isShiftEnded || member.status === 'absent' ? (
-                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-tertiary)', padding: '0.4rem 0.6rem' }}>
-                          ✓ Shift Completed
-                        </span>
-                      ) : !isPreWindowOpen ? (
-                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#3b82f6', padding: '0.4rem 0.6rem' }}>
-                          Check-in opens {formatISTTime(preWindowTime.toISOString())}
-                        </span>
                       ) : (
-                        <>
-                          <button
-                            onClick={() => handleCheckIn(member)}
-                            disabled={actionLoading === member.user_id}
-                            className="att-btn att-btn-emerald"
-                            style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem', borderRadius: 'var(--radius-md)' }}
-                            title="Check In / Return from Break"
-                          >
-                            {member.first_in_time ? '⏱️ Return from Break' : '⏱️ Check In'}
-                          </button>
-                          {!member.first_in_time && (
-                            <button
-                              onClick={() => handleQuickMarkAbsent(member.user_id)}
-                              disabled={actionLoading === member.user_id}
-                              className="att-btn att-btn-secondary"
-                              style={{ padding: '0.4rem 0.6rem', fontSize: '0.75rem', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.3)' }}
-                              title="Mark Absent"
-                            >
-                              ✗ Absent
-                            </button>
-                          )}
-                        </>
+                        <span style={{ color: 'var(--text-tertiary)' }}>--</span>
                       )}
+                    </td>
+                    <td className="att-td">
+                      <div style={{ fontSize: '0.75rem' }}>
+                        <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{member.shift_name || 'General Shift'}</div>
+                        <div style={{ color: 'var(--text-secondary)', fontSize: '0.6875rem' }}>{member.shift_start || '10:00'} - {member.shift_end || '19:00'}</div>
+                        {pInfo.isLate ? (
+                          <span style={{ color: '#ef4444', fontWeight: 700 }}>{pInfo.lateText}</span>
+                        ) : (
+                          <span style={{ color: '#10b981', fontWeight: 600 }}>{pInfo.lateText}</span>
+                        )}
+                        {pInfo.isEarly && (
+                          <div style={{ color: '#f59e0b', fontWeight: 600, fontSize: '0.6875rem', marginTop: '2px' }}>
+                            {pInfo.earlyText}
+                          </div>
+                        )}
+                      </div>
+                    </td>
+                    <td className="att-td">
+                      <div style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        padding: '0.25rem 0.6rem',
+                        borderRadius: 'var(--radius-full)',
+                        fontSize: '0.75rem',
+                        fontWeight: 700,
+                        backgroundColor: `${countdown.color}15`,
+                        color: countdown.color,
+                        border: `1px solid ${countdown.color}30`,
+                        fontFamily: 'monospace'
+                      }}>
+                        {countdown.text}
+                      </div>
+                    </td>
+                    <td className="att-td" style={{ textAlign: 'right' }}>
+                      <div style={{ display: 'flex', gap: '0.375rem', justifyContent: 'flex-end', alignItems: 'center' }}>
+                        {isCurrentlyIn ? (
+                          <>
+                            <button
+                              onClick={() => handleTakeBreak(member)}
+                              disabled={actionLoading === member.user_id}
+                              className="att-btn att-btn-warning"
+                              style={{ padding: '0.4rem 0.7rem', fontSize: '0.75rem' }}
+                            >
+                              ☕ Take Break
+                            </button>
+                            <button
+                              onClick={() => handleEndShift(member)}
+                              disabled={actionLoading === member.user_id}
+                              className="att-btn att-btn-danger"
+                              style={{ padding: '0.4rem 0.7rem', fontSize: '0.75rem' }}
+                            >
+                              🚪 End Shift
+                            </button>
+                          </>
+                        ) : isShiftEnded || member.status === 'absent' ? (
+                          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-tertiary)', padding: '0.4rem 0.6rem' }}>
+                            ✓ Shift Completed
+                          </span>
+                        ) : !isPreWindowOpen ? (
+                          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#3b82f6', padding: '0.4rem 0.6rem' }}>
+                            Check-in opens {formatISTTime(preWindowTime.toISOString())}
+                          </span>
+                        ) : (
+                          <>
+                            <button
+                              onClick={() => handleCheckIn(member)}
+                              disabled={actionLoading === member.user_id}
+                              className="att-btn att-btn-emerald"
+                              style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem' }}
+                            >
+                              {member.first_in_time ? '⏱️ Return from Break' : '⏱️ Check In'}
+                            </button>
+                            {!member.first_in_time && (
+                              <button
+                                onClick={() => handleQuickMarkAbsent(member.user_id)}
+                                disabled={actionLoading === member.user_id}
+                                className="att-btn att-btn-secondary"
+                                style={{ padding: '0.4rem 0.6rem', fontSize: '0.75rem', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.3)' }}
+                              >
+                                ✗ Absent
+                              </button>
+                            )}
+                          </>
+                        )}
 
-                      <button
-                        onClick={() => {
-                          setCorrectingMember(member);
-                          setNewStatus(member.status || 'present');
-                        }}
-                        className="att-btn att-btn-secondary att-btn-sm"
-                        style={{ padding: '0.4rem 0.5rem', fontSize: '0.75rem' }}
-                      >
-                        Edit
-                      </button>
-                    </div>
+                        <button
+                          onClick={() => {
+                            setCorrectingMember(member);
+                            setNewStatus(member.status || 'present');
+                          }}
+                          className="att-btn att-btn-secondary att-btn-sm"
+                          style={{ padding: '0.4rem 0.5rem', fontSize: '0.75rem' }}
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {roster.length === 0 && !loading && (
+                <tr>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-tertiary)' }}>
+                    No staff members assigned to this branch yet.
                   </td>
                 </tr>
-              );
-            })}
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
-            {roster.length === 0 && !loading && (
-              <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-tertiary)' }}>
-                  No staff members assigned to this branch yet.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+      {/* 2. MOBILE VIEW: Native Mobile Cards System (< 768px) */}
+      <div className="att-mobile-cards">
+        {roster.map((member) => {
+          const pInfo = getPunctualityAndStatus(
+            member.first_in_time || null,
+            member.last_out_time || null,
+            member.status,
+            member.shift_start || '10:00',
+            member.shift_end || '19:00',
+            member.grace_period_minutes || 15,
+            isPastDate
+          );
+
+          const isCurrentlyIn = !isPastDate && (member.badge === 'IN' || !!member.open_session_id);
+
+          const [sH, sM] = (member.shift_start || '10:00').split(':').map(Number);
+          const preWindowTime = new Date();
+          preWindowTime.setHours(sH, sM - 30, 0, 0);
+
+          const isPreWindowOpen = isPastDate || now >= preWindowTime;
+
+          const [eH, eM] = (member.shift_end || '19:00').split(':').map(Number);
+          const shiftEndTime = new Date();
+          shiftEndTime.setHours(eH, eM, 0, 0);
+
+          const isShiftEnded = isPastDate || (member.first_in_time != null && member.last_out_time != null) || (!isCurrentlyIn && now > shiftEndTime && member.first_in_time != null);
+
+          const countdown = calculateShiftCountdown(
+            member.first_in_time || null,
+            member.last_out_time || null,
+            isCurrentlyIn,
+            member.shift_start || '10:00',
+            member.shift_end || '19:00',
+            isPastDate
+          );
+
+          return (
+            <div key={member.user_id} className="att-mobile-card">
+              <div className="att-mobile-card-header">
+                <div>
+                  <div className="att-mobile-staff-name">{member.display_name}</div>
+                  <div className="att-mobile-staff-role">{member.role}</div>
+                </div>
+                <LiveStatusBadge status={pInfo.effectiveStatus} badgeText={isCurrentlyIn ? 'IN FLOOR' : member.first_in_time && !isCurrentlyIn && !member.last_out_time ? 'ON BREAK' : undefined} />
+              </div>
+
+              <div className="att-mobile-card-body">
+                <div className="att-mobile-info-row">
+                  <span className="att-mobile-lbl">Shift Info:</span>
+                  <span style={{ fontWeight: 600 }}>{member.shift_name || 'General Shift'} ({member.shift_start || '10:00'} - {member.shift_end || '19:00'})</span>
+                </div>
+
+                <div className="att-mobile-info-row">
+                  <span className="att-mobile-lbl">Check-In (IST):</span>
+                  <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{formatISTTime(member.first_in_time)}</span>
+                </div>
+
+                {member.last_out_time && (
+                  <div className="att-mobile-info-row">
+                    <span className="att-mobile-lbl">Check-Out (IST):</span>
+                    <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{formatISTTime(member.last_out_time)}</span>
+                  </div>
+                )}
+
+                {pInfo.isLate && (
+                  <div className="att-mobile-late-badge">
+                    {pInfo.lateText}
+                  </div>
+                )}
+
+                <div className="att-mobile-info-row" style={{ marginTop: '0.25rem' }}>
+                  <span className="att-mobile-lbl">Shift Timer:</span>
+                  <span className="att-mobile-timer-pill" style={{ backgroundColor: `${countdown.color}15`, color: countdown.color, border: `1px solid ${countdown.color}30` }}>
+                    {countdown.text}
+                  </span>
+                </div>
+              </div>
+
+              <div className="att-mobile-card-actions">
+                {isCurrentlyIn ? (
+                  <>
+                    <button
+                      onClick={() => handleTakeBreak(member)}
+                      disabled={actionLoading === member.user_id}
+                      className="att-btn att-btn-warning"
+                    >
+                      ☕ Break
+                    </button>
+                    <button
+                      onClick={() => handleEndShift(member)}
+                      disabled={actionLoading === member.user_id}
+                      className="att-btn att-btn-danger"
+                    >
+                      🚪 End Shift
+                    </button>
+                  </>
+                ) : isShiftEnded || member.status === 'absent' ? (
+                  <div style={{ flex: 1, textAlign: 'center', fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-tertiary)', padding: '0.5rem' }}>
+                    ✓ Shift Completed
+                  </div>
+                ) : !isPreWindowOpen ? (
+                  <div style={{ flex: 1, textAlign: 'center', fontSize: '0.8125rem', fontWeight: 700, color: '#3b82f6', padding: '0.5rem' }}>
+                    Check-in opens {formatISTTime(preWindowTime.toISOString())}
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => handleCheckIn(member)}
+                      disabled={actionLoading === member.user_id}
+                      className="att-btn att-btn-emerald"
+                    >
+                      {member.first_in_time ? '⏱️ Return' : '⏱️ Check In'}
+                    </button>
+                    {!member.first_in_time && (
+                      <button
+                        onClick={() => handleQuickMarkAbsent(member.user_id)}
+                        disabled={actionLoading === member.user_id}
+                        className="att-btn att-btn-secondary"
+                        style={{ color: '#ef4444' }}
+                      >
+                        ✗ Absent
+                      </button>
+                    )}
+                  </>
+                )}
+
+                <button
+                  onClick={() => {
+                    setCorrectingMember(member);
+                    setNewStatus(member.status || 'present');
+                  }}
+                  className="att-btn att-btn-secondary"
+                  style={{ flex: '0 0 auto', padding: '0.6rem 0.8rem' }}
+                >
+                  Edit
+                </button>
+              </div>
+            </div>
+          );
+        })}
+
+        {roster.length === 0 && !loading && (
+          <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-tertiary)', background: 'var(--bg-primary)', borderRadius: '0.75rem', border: '1px solid var(--border-color)' }}>
+            No staff members assigned to this branch yet.
+          </div>
+        )}
       </div>
 
       {/* Correction Modal */}

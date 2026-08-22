@@ -175,8 +175,8 @@ export const AttendanceReports: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 att-mobile-container">
-      <div className="att-section-header" style={{ flexWrap: 'wrap', gap: '1rem' }}>
+    <div className="space-y-6">
+      <div className="att-section-header">
         <div>
           <h1 className="att-h1">Attendance Analytics & Reports (IST)</h1>
           <p className="att-subtext">Summary statistics & CSV report export for {selectedDate}</p>
@@ -243,54 +243,106 @@ export const AttendanceReports: React.FC = () => {
         </div>
       </div>
 
-      {/* Summary Table */}
-      <div className="att-table-box" style={{ overflowX: 'auto' }}>
-        <table className="att-table">
-          <thead>
-            <tr>
-              <th className="att-th">Staff Member</th>
-              <th className="att-th">Role</th>
-              <th className="att-th">Status</th>
-              <th className="att-th">First In (IST)</th>
-              <th className="att-th">Last Out (IST)</th>
-              <th className="att-th">Punctuality Info</th>
-            </tr>
-          </thead>
-          <tbody>
-            {roster.map((m) => {
-              const p = getPunctualityAndStatus(m.first_in_time || null, m.last_out_time || null, m.status, m.shift_start || '10:00', m.shift_end || '19:00', m.grace_period_minutes || 15, isPastDate);
-              const isPresent = !!m.first_in_time;
-              return (
-                <tr key={m.user_id} className="att-tr">
-                  <td className="att-td" style={{ fontWeight: 600 }}>{m.display_name}</td>
-                  <td className="att-td" style={{ color: 'var(--text-secondary)' }}>{m.role}</td>
-                  <td className="att-td" style={{ textTransform: 'uppercase', fontSize: '0.75rem', fontWeight: 700, color: isPresent ? '#10b981' : '#ef4444' }}>
-                    {isPresent ? 'PRESENT' : 'ABSENT'}
-                  </td>
-                  <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{formatISTTime(m.first_in_time)}</td>
-                  <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{formatISTTime(m.last_out_time)}</td>
-                  <td className="att-td">
-                    {p.isLate ? (
-                      <span style={{ color: '#ef4444', fontWeight: 700, fontSize: '0.75rem' }}>{p.lateText}</span>
-                    ) : isPresent ? (
-                      <span style={{ color: '#10b981', fontWeight: 600, fontSize: '0.75rem' }}>✓ On Time</span>
-                    ) : (
-                      <span style={{ color: 'var(--text-tertiary)', fontSize: '0.75rem' }}>--</span>
-                    )}
+      {/* 1. DESKTOP VIEW: Table (> 768px) */}
+      <div className="att-desktop-table">
+        <div className="att-table-box">
+          <table className="att-table">
+            <thead>
+              <tr>
+                <th className="att-th">Staff Member</th>
+                <th className="att-th">Role</th>
+                <th className="att-th">Status</th>
+                <th className="att-th">First In (IST)</th>
+                <th className="att-th">Last Out (IST)</th>
+                <th className="att-th">Punctuality Info</th>
+              </tr>
+            </thead>
+            <tbody>
+              {roster.map((m) => {
+                const p = getPunctualityAndStatus(m.first_in_time || null, m.last_out_time || null, m.status, m.shift_start || '10:00', m.shift_end || '19:00', m.grace_period_minutes || 15, isPastDate);
+                const isPresent = !!m.first_in_time;
+                return (
+                  <tr key={m.user_id} className="att-tr">
+                    <td className="att-td" style={{ fontWeight: 600 }}>{m.display_name}</td>
+                    <td className="att-td" style={{ color: 'var(--text-secondary)' }}>{m.role}</td>
+                    <td className="att-td" style={{ textTransform: 'uppercase', fontSize: '0.75rem', fontWeight: 700, color: isPresent ? '#10b981' : '#ef4444' }}>
+                      {isPresent ? 'PRESENT' : 'ABSENT'}
+                    </td>
+                    <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{formatISTTime(m.first_in_time)}</td>
+                    <td className="att-td" style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{formatISTTime(m.last_out_time)}</td>
+                    <td className="att-td">
+                      {p.isLate ? (
+                        <span style={{ color: '#ef4444', fontWeight: 700, fontSize: '0.75rem' }}>{p.lateText}</span>
+                      ) : isPresent ? (
+                        <span style={{ color: '#10b981', fontWeight: 600, fontSize: '0.75rem' }}>✓ On Time</span>
+                      ) : (
+                        <span style={{ color: 'var(--text-tertiary)', fontSize: '0.75rem' }}>--</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {roster.length === 0 && !loading && (
+                <tr>
+                  <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-tertiary)' }}>
+                    No attendance records found for {selectedDate}.
                   </td>
                 </tr>
-              );
-            })}
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
-            {roster.length === 0 && !loading && (
-              <tr>
-                <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-tertiary)' }}>
-                  No attendance records found for {selectedDate}.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+      {/* 2. MOBILE VIEW: Mobile Native Cards (< 768px) */}
+      <div className="att-mobile-cards">
+        {roster.map((m) => {
+          const p = getPunctualityAndStatus(m.first_in_time || null, m.last_out_time || null, m.status, m.shift_start || '10:00', m.shift_end || '19:00', m.grace_period_minutes || 15, isPastDate);
+          const isPresent = !!m.first_in_time;
+          return (
+            <div key={m.user_id} className="att-mobile-card">
+              <div className="att-mobile-card-header">
+                <div>
+                  <div className="att-mobile-staff-name">{m.display_name}</div>
+                  <div className="att-mobile-staff-role">{m.role}</div>
+                </div>
+                <span className={`att-badge-${isPresent ? 'in' : 'absent'}`}>
+                  {isPresent ? 'PRESENT' : 'ABSENT'}
+                </span>
+              </div>
+
+              <div className="att-mobile-card-body">
+                <div className="att-mobile-info-row">
+                  <span className="att-mobile-lbl">First In (IST):</span>
+                  <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{formatISTTime(m.first_in_time)}</span>
+                </div>
+
+                <div className="att-mobile-info-row">
+                  <span className="att-mobile-lbl">Last Out (IST):</span>
+                  <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{formatISTTime(m.last_out_time)}</span>
+                </div>
+
+                <div className="att-mobile-info-row">
+                  <span className="att-mobile-lbl">Punctuality:</span>
+                  {p.isLate ? (
+                    <span style={{ color: '#ef4444', fontWeight: 700 }}>{p.lateText}</span>
+                  ) : isPresent ? (
+                    <span style={{ color: '#10b981', fontWeight: 600 }}>✓ On Time</span>
+                  ) : (
+                    <span style={{ color: 'var(--text-tertiary)' }}>--</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
+        {roster.length === 0 && !loading && (
+          <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-tertiary)', background: 'var(--bg-primary)', borderRadius: '0.75rem', border: '1px solid var(--border-color)' }}>
+            No attendance records found for {selectedDate}.
+          </div>
+        )}
       </div>
     </div>
   );
