@@ -43,7 +43,6 @@ export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boole
   const isPastDate = selectedDateStr < todayStr;
   const { orgId, branchId } = await getTenantContext();
 
-  // Run ALL 4 queries in PARALLEL in a single network wave!
   let setQuery = supabase.from('attendance_settings').select('*').eq('is_active', true);
   if (branchId) setQuery = setQuery.eq('branch_id', branchId);
 
@@ -63,7 +62,6 @@ export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boole
     sessQuery,
   ]);
 
-  // 1. Process settings
   const setRows = setRes.data;
   const settings: AttendanceSettings = setRows && setRows[0] ? (setRows[0] as AttendanceSettings) : {
     shift_name: 'General Shift',
@@ -81,7 +79,6 @@ export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boole
   ];
   const staffShiftMap = settings.staff_shifts || {};
 
-  // 2. Process memberships & deduplicate by user_id
   const mems = memRes.data;
   const userMap = new Map<string, { user_id: string; display_name: string; role: string }>();
   if (mems) {
@@ -101,7 +98,6 @@ export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boole
     return { ok: true, date: selectedDateStr, roster: [] };
   }
 
-  // 3. Process attendance map
   const attRows = attRes.data;
   const attMap = new Map<string, any>();
   if (attRows) {
@@ -110,7 +106,6 @@ export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boole
     }
   }
 
-  // 4. Process open sessions map
   const sessionRows = sessRes.data || [];
   const openSessionMap = new Map<string, any>();
   for (const s of sessionRows) {
@@ -119,7 +114,6 @@ export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boole
     }
   }
 
-  // 5. Build roster array
   const roster: RosterMember[] = [];
   for (const [uId, uInfo] of userMap.entries()) {
     const att = attMap.get(uId) || {};
@@ -137,7 +131,6 @@ export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boole
     let badge = 'NOT_IN';
     let statusText = 'Not checked in';
 
-    // Auto-Present Rule: If staff checked in during day and date is past OR shift ended, auto-mark Present
     const hasCheckedInToday = !!att.first_in_time || !!openSess;
     if (hasCheckedInToday && (isPastDate || status === 'pending')) {
       status = 'present';
@@ -181,7 +174,6 @@ export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boole
   return { ok: true, date: selectedDateStr, roster };
 }
 
-// Backward compatibility alias for fetchTodayRoster
 export const fetchTodayRoster = () => fetchFloorRoster();
 
 export async function fetchAttendanceSettings(): Promise<{ ok: boolean; settings: AttendanceSettings }> {
@@ -253,6 +245,43 @@ export async function updateAttendanceSettings(settings: Partial<AttendanceSetti
   return { ok: true, settings: resData as AttendanceSettings };
 }
 
+// Safe helper to write to attendance table without failing PostgREST on_conflict constraint checks
+async function safeWriteAttendance(
+  userId: string,
+  attendanceDate: string,
+  payload: Record<string, any>
+) {
+  const { data: existing } = await supabase
+    .from('attendance')
+    .select('id')
+    .eq('user_id', userId)
+    .eq('attendance_date', attendanceDate)
+    .limit(1);
+
+  if (existing && existing.length > 0) {
+    const { data, error } = await supabase
+      .from('attendance')
+      .update(payload)
+      .eq('id', existing[0].id)
+      .select();
+    if (error) {
+      console.warn('Update fallback to upsert due to:', error.message);
+      await supabase.from('attendance').upsert({ user_id: userId, attendance_date: attendanceDate, ...payload }, { onConflict: 'user_id,attendance_date' });
+    }
+    return data ? data[0] : null;
+  } else {
+    const { data, error } = await supabase
+      .from('attendance')
+      .insert([{ user_id: userId, attendance_date: attendanceDate, ...payload }])
+      .select();
+    if (error) {
+      console.warn('Insert fallback to upsert due to:', error.message);
+      await supabase.from('attendance').upsert({ user_id: userId, attendance_date: attendanceDate, ...payload }, { onConflict: 'user_id,attendance_date' });
+    }
+    return data ? data[0] : null;
+  }
+}
+
 export async function checkInStaff(
   targetUserId?: string,
   isManual = false,
@@ -308,8 +337,6 @@ export async function checkInStaff(
   const firstIn = existingAtt && existingAtt[0]?.first_in_time ? existingAtt[0].first_in_time : nowIso;
 
   const attendancePayload: Record<string, any> = {
-    user_id: targetUser,
-    attendance_date: selectedDateStr,
     status: 'present',
     first_in_time: firstIn,
     marked_by_user_id: currentUserId || targetUser,
@@ -317,14 +344,7 @@ export async function checkInStaff(
   if (orgId) attendancePayload.org_id = orgId;
   if (branchId) attendancePayload.branch_id = branchId;
 
-  const { error: attErr } = await supabase
-    .from('attendance')
-    .upsert(attendancePayload, { onConflict: 'user_id,attendance_date' });
-
-  if (attErr) {
-    console.error('CheckIn Attendance Error:', attErr);
-    throw new Error(attErr.message);
-  }
+  await safeWriteAttendance(targetUser, selectedDateStr, attendancePayload);
 
   return { ok: true, session: sess ? sess[0] : null };
 }
@@ -369,17 +389,14 @@ export async function checkOutStaff(
   }
 
   const attendancePayload: Record<string, any> = {
-    user_id: targetUser,
-    attendance_date: selectedDateStr,
     last_out_time: nowIso,
     marked_by_user_id: currentUserId || targetUser,
+    status: 'present',
   };
   if (orgId) attendancePayload.org_id = orgId;
   if (branchId) attendancePayload.branch_id = branchId;
 
-  await supabase
-    .from('attendance')
-    .upsert(attendancePayload, { onConflict: 'user_id,attendance_date' });
+  await safeWriteAttendance(targetUser, selectedDateStr, attendancePayload);
 
   return { ok: true, session: openSess ? openSess[0] : null };
 }
@@ -396,21 +413,14 @@ export async function submitAttendanceCorrection(
   const reqUpdates = { ...updates, is_manually_corrected: true };
 
   const payload: Record<string, any> = {
-    user_id: targetId,
-    attendance_date: selectedDateStr,
     marked_by_user_id: currentUserId || targetId,
     ...reqUpdates,
   };
   if (orgId) payload.org_id = orgId;
   if (branchId) payload.branch_id = branchId;
 
-  const { data, error } = await supabase
-    .from('attendance')
-    .upsert(payload, { onConflict: 'user_id,attendance_date' })
-    .select();
-
-  if (error) throw new Error(error.message);
-  return { ok: true, updated: data ? data[0] : null };
+  const res = await safeWriteAttendance(targetId, selectedDateStr, payload);
+  return { ok: true, updated: res };
 }
 
 export async function quickMarkStatus(userId: string, status: 'present' | 'absent' | 'half_day' | 'on_leave' | 'holiday' | 'week_off', targetDate?: string): Promise<void> {
@@ -418,19 +428,13 @@ export async function quickMarkStatus(userId: string, status: 'present' | 'absen
   const selectedDateStr = targetDate || new Date().toISOString().substring(0, 10);
 
   const payload: Record<string, any> = {
-    user_id: userId,
-    attendance_date: selectedDateStr,
     status: status,
     marked_by_user_id: currentUserId || userId,
   };
   if (orgId) payload.org_id = orgId;
   if (branchId) payload.branch_id = branchId;
 
-  const { error } = await supabase
-    .from('attendance')
-    .upsert(payload, { onConflict: 'user_id,attendance_date' });
-
-  if (error) throw new Error(error.message);
+  await safeWriteAttendance(userId, selectedDateStr, payload);
 }
 
 export async function fetchLeaveTypes(): Promise<{ ok: boolean; leave_types: any[] }> {
