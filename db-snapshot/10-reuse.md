@@ -32,6 +32,7 @@ _None — no two functions share a normalised body._
 - **booking + token** — `create_booking_preview_token`, `issue_booking_manage_token`, `resolve_booking_manage_token`, `resolve_booking_preview_token`
 - **branch + closure** — `cancel_branch_closure`, `create_branch_closure`
 - **branch + slug** — `auto_assign_branch_slug`, `regenerate_branch_slug`
+- **cap + desk + discount** — `desk_discount_cap_percent`, `enforce_desk_discount_cap`, `enforce_desk_line_discount_cap`
 - **code + plan** — `current_plan_code`, `guard_branch_plan_code`
 - **customer + walkin** — `get_walkin_customer_detail`, `get_walkin_customer_retention`, `search_walkin_customer`, `upsert_walkin_customer`
 - **data + google** — `expire_stale_google_data`, `is_google_data_stale`, `mark_google_data_fresh`

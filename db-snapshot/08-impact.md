@@ -258,7 +258,7 @@ runtime is invisible to it.
 ### `current_seat_role`
 
 - **calls:** `current_org_id`
-- **called by functions:** `current_customer_scope`, `current_finance_scope`, `desk_history_horizon`, `enforce_desk_discount_cap`, `may_reach_customer_records`
+- **called by functions:** `current_customer_scope`, `current_finance_scope`, `desk_history_horizon`, `enforce_desk_discount_cap`, `enforce_desk_line_discount_cap`, `may_reach_customer_records`
 - **used by policies:** `public.memberships :: Desk_Reads_Branch_Roster`
 - **tables touched:** `memberships`
 
@@ -278,11 +278,15 @@ runtime is invisible to it.
 - **tables touched:** `branches`
 - **app source:** `services/whatsapp-bridge/services/dbService.js`
 
+### `desk_discount_cap_percent`
+
+- **called by functions:** `enforce_desk_discount_cap`, `enforce_desk_line_discount_cap`
+
 ### `desk_history_horizon`
 
 - **calls:** `branch_day_start`, `current_finance_scope`, `current_seat_role`
 - **called by functions:** `get_my_bill_feed`
-- **used by policies:** `public.invoice_line_items :: Desk_Read_Horizon_Lines`, `public.invoice_payments :: Desk_Read_Horizon_Payments`, `public.invoices :: Desk_Read_Horizon`, `public.invoices :: Desk_Write_Horizon`
+- **used by policies:** `public.invoice_line_items :: Desk_Delete_Horizon_Lines`, `public.invoice_line_items :: Desk_Read_Horizon_Lines`, `public.invoice_line_items :: Desk_Update_Horizon_Lines`, `public.invoice_payments :: Desk_Delete_Horizon_Payments`, `public.invoice_payments :: Desk_Read_Horizon_Payments`, `public.invoice_payments :: Desk_Update_Horizon_Payments`, `public.invoices :: Desk_Read_Horizon`, `public.invoices :: Desk_Write_Horizon`
 
 ### `enforce_appointment_status_transition`
 
@@ -297,8 +301,13 @@ runtime is invisible to it.
 
 ### `enforce_desk_discount_cap`
 
-- **calls:** `current_seat_role`
+- **calls:** `current_seat_role`, `desk_discount_cap_percent`
 - **used by triggers:** `public.invoices :: trg_desk_discount_cap`
+
+### `enforce_desk_line_discount_cap`
+
+- **calls:** `current_seat_role`, `desk_discount_cap_percent`
+- **used by triggers:** `public.invoice_line_items :: trg_desk_line_discount_cap`
 
 ### `enforce_slug_namespace`
 
@@ -752,7 +761,7 @@ runtime is invisible to it.
 
 - **calls:** `current_org_id`, `is_current_org_owner`
 - **tables touched:** `memberships`, `users`
-- **app source:** `salon-erp-base/src/pages/StaffProfilePanel.tsx`
+- **app source:** `salon-erp-base/src/pages/StaffAccessPage.tsx`
 
 ### `set_payroll_adjustments`
 
@@ -1135,15 +1144,15 @@ runtime is invisible to it.
 
 ### `invoice_line_items`
 
-- **policies:** `Line_Items_Delete`, `Line_Items_Insert`, `Desk_Read_Horizon_Lines`, `Line_Items_Select`, `Line_Items_Update`
-- **triggers:** `trg_reapportion_lines_del`, `trg_reapportion_lines_ins`, `trg_reapportion_lines_upd`
+- **policies:** `Desk_Delete_Horizon_Lines`, `Line_Items_Delete`, `Line_Items_Insert`, `Desk_Read_Horizon_Lines`, `Line_Items_Select`, `Desk_Update_Horizon_Lines`, `Line_Items_Update`
+- **triggers:** `trg_desk_line_discount_cap`, `trg_reapportion_lines_del`, `trg_reapportion_lines_ins`, `trg_reapportion_lines_upd`
 - **functions touching:** `auto_apply_approved_invoice_edit`, `check_in_appointment`, `create_walkin_bill`, `get_my_bill_feed`, `get_rebook_ai_context`, `get_recall_context`, `get_staff_earnings`, `reapportion_invoice`, `recompute_customer_lifecycle`, `resolve_receipt_token`
 - **FKs out:** `public.catalog_items`, `public.invoices`, `public.users`
 - **app source:** `gemini-orchestrator/app/tools/commission.py`, `gemini-orchestrator/app/tools/services.py`, `gemini-orchestrator/app/tools/stylist.py`, `salon-erp-base/src/pages/NewWalkInPage.tsx`, `salon-erp-base/src/pages/StaffProfilePanel.tsx`, `salon-erp-base/src/pages/pure-billing/PureBillPage.tsx`, `scripts/probe_invoice_edit_path.py`, `scripts/validate_migration_032.py`, `scripts/verify_migrations.mjs`
 
 ### `invoice_payments`
 
-- **policies:** `Payments_Delete`, `Payments_Insert`, `Desk_Read_Horizon_Payments`, `Payments_Select`, `Payments_Update`
+- **policies:** `Desk_Delete_Horizon_Payments`, `Payments_Delete`, `Payments_Insert`, `Desk_Read_Horizon_Payments`, `Payments_Select`, `Desk_Update_Horizon_Payments`, `Payments_Update`
 - **functions touching:** `auto_apply_approved_invoice_edit`, `create_walkin_bill`, `get_desk_drawer_summary`, `get_my_bill_feed`, `resolve_receipt_token`
 - **FKs out:** `public.invoices`
 - **app source:** `gemini-orchestrator/app/tools/financial.py`, `salon-erp-base/src/pages/NewWalkInPage.tsx`, `scripts/probe_invoice_edit_path.py`, `scripts/verify_migrations.mjs`
@@ -1181,7 +1190,7 @@ runtime is invisible to it.
 - **policies:** `Desk_Reads_Branch_Roster`, `Role Based Membership Viewing`
 - **functions touching:** `check_in_appointment`, `compute_payroll_core`, `create_new_salon`, `create_new_salon_v2`, `create_salary_rule`, `create_walkin_bill`, `current_customer_scope`, `current_finance_scope`, `current_seat_role`, `customer_reschedule_booking`, `get_staff_earnings`, `is_current_org_owner`, `notify_new_appointment`, `payroll_coverage`, `set_membership_access`, `set_user_context`, `switch_org_context`, `trigger_invoice_edit_notifications`, `verify_and_accept_invite`
 - **FKs out:** `public.organizations`, `public.users`
-- **app source:** `gemini-orchestrator/_probe_s4d.py`, `gemini-orchestrator/app/attendance_router.py`, `gemini-orchestrator/app/tools/team_salary.py`, `gemini-orchestrator/tests/test_team_salary.py`, `salon-erp-base/src/api/attendance.ts`, `salon-erp-base/src/contexts/AuthContext.tsx`, `salon-erp-base/src/pages/NewWalkInPage.tsx`, `salon-erp-base/src/pages/StaffPage.tsx`, `salon-erp-base/src/pages/StaffProfilePanel.tsx`, `salon-erp-base/src/pages/pure-billing/PureBillPage.tsx`, `salon-erp-base/src/pages/pure-billing/SalaryRulesScreen.tsx`, `salon-erp-base/src/pages/pure-billing/WorkspaceSwitcher.tsx`, `salon-erp-base/src/pages/settings/BranchesScreen.tsx`, `salon-erp-base/src/pages/settings/useSettingsSummary.ts`, `salon-erp-base/src/services/invoiceEditService.ts`, `scripts/audit_billing_data.py`, `scripts/inspect_orgs2.cjs`, `scripts/inspect_owner.cjs`, `scripts/inspect_schema_extra.cjs`, `scripts/seed_texture_salon.cjs`
+- **app source:** `gemini-orchestrator/_probe_s4d.py`, `gemini-orchestrator/app/attendance_router.py`, `gemini-orchestrator/app/tools/team_salary.py`, `gemini-orchestrator/tests/test_team_salary.py`, `salon-erp-base/src/api/attendance.ts`, `salon-erp-base/src/contexts/AuthContext.tsx`, `salon-erp-base/src/pages/NewWalkInPage.tsx`, `salon-erp-base/src/pages/StaffAccessPage.tsx`, `salon-erp-base/src/pages/StaffPage.tsx`, `salon-erp-base/src/pages/pure-billing/PureBillPage.tsx`, `salon-erp-base/src/pages/pure-billing/SalaryRulesScreen.tsx`, `salon-erp-base/src/pages/pure-billing/WorkspaceSwitcher.tsx`, `salon-erp-base/src/pages/settings/BranchesScreen.tsx`, `salon-erp-base/src/pages/settings/useSettingsSummary.ts`, `salon-erp-base/src/services/invoiceEditService.ts`, `scripts/audit_billing_data.py`, `scripts/inspect_orgs2.cjs`, `scripts/inspect_owner.cjs`, `scripts/inspect_schema_extra.cjs`, `scripts/seed_texture_salon.cjs`
 
 ### `offer_catalog`
 
@@ -1317,7 +1326,7 @@ runtime is invisible to it.
 - **policies:** `Users can view relevant branch assignments`
 - **functions touching:** `compute_payroll_core`, `customer_reschedule_booking`, `get_staff_earnings`, `notify_new_appointment`, `payroll_branch_for`, `process_auto_absent_attendance`, `set_user_context`, `switch_org_context`, `trigger_invoice_edit_notifications`, `verify_and_accept_invite`
 - **FKs out:** `public.branches`, `public.users`
-- **app source:** `gemini-orchestrator/app/attendance_router.py`, `gemini-orchestrator/app/tools/attendance.py`, `salon-erp-base/src/pages/pure-billing/WorkspaceSwitcher.tsx`, `salon-erp-base/src/pages/settings/BranchesScreen.tsx`, `scripts/inspect_owner.cjs`, `scripts/seed_texture_salon.cjs`, `scripts/verify_texture.cjs`
+- **app source:** `gemini-orchestrator/app/attendance_router.py`, `gemini-orchestrator/app/tools/attendance.py`, `salon-erp-base/src/pages/StaffAccessPage.tsx`, `salon-erp-base/src/pages/pure-billing/WorkspaceSwitcher.tsx`, `salon-erp-base/src/pages/settings/BranchesScreen.tsx`, `scripts/inspect_owner.cjs`, `scripts/seed_texture_salon.cjs`, `scripts/verify_texture.cjs`
 
 ### `staff_salary_rules`
 

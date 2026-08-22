@@ -832,10 +832,7 @@ Names: `RECEPTIONIST` · absent: `OWNER`, `MANAGER`, `STAFF`, `APPRENTICE`
 **not enumerated, so not granted (fails closed)**
 
 ```sql
-SET search_path TO 'public', 'pg_temp'
-AS $function$
-DECLARE
-    v_cap_percent CONSTANT NUMERIC := 10;
+v_cap_percent NUMERIC := public.desk_discount_cap_percent();   -- migration 046: was `CONSTANT NUMERIC := 10`
     v_allowed     NUMERIC;
 BEGIN
     IF public.current_seat_role() IS DISTINCT FROM 'RECEPTIONIST'::public.user_role THEN
@@ -847,6 +844,26 @@ BEGIN
     END IF;
 
     v_allowed := round(COALESCE(NEW.subtotal_amount, 0) * v_cap_percent / 100, 2);
+```
+
+### `public.enforce_desk_line_discount_cap` — `GRANT_POSITIVE` · SECDEF
+
+Names: `RECEPTIONIST` · absent: `OWNER`, `MANAGER`, `STAFF`, `APPRENTICE`
+
+**not enumerated, so not granted (fails closed)**
+
+```sql
+-- Every other role passes straight through, and so does the service role. Shaped as an
+    -- early return on inequality so a future role is never accidentally constrained.
+    IF public.current_seat_role() IS DISTINCT FROM 'RECEPTIONIST'::public.user_role THEN
+        RETURN NEW;
+    END IF;
+
+    IF COALESCE(NEW.line_discount_amount, 0) <= 0 THEN
+        RETURN NEW;
+    END IF;
+
+    -- Gross for THIS line, before any discount — the number the cap is a percentage of. Using
 ```
 
 ### `public.generate_desk_invite` — `GRANT_POSITIVE` · SECDEF

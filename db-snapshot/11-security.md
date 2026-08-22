@@ -127,6 +127,8 @@ _None — anon holds no table privileges._
 - `public.enforce_apprentice_invoice_limit()` → `PUBLIC`
 - `public.enforce_desk_discount_cap()` → `anon`
 - `public.enforce_desk_discount_cap()` → `PUBLIC`
+- `public.enforce_desk_line_discount_cap()` → `anon`
+- `public.enforce_desk_line_discount_cap()` → `PUBLIC`
 - `public.enforce_slug_namespace()` → `anon`
 - `public.enforce_slug_namespace()` → `PUBLIC`
 - `public.generate_booking_reference()` → `anon`

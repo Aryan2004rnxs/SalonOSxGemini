@@ -13,7 +13,7 @@ that bucket is the argument for adding a real ledger.
 | Verdict | Files |
 |---|---:|
 | `CONFIRMED_ABSENT` | 1 |
-| `CONFIRMED_PRESENT` | 61 |
+| `CONFIRMED_PRESENT` | 62 |
 | `PARTIAL` | 6 |
 | `UNDETECTABLE` | 5 |
 
@@ -79,6 +79,7 @@ migration targeting `storage.objects` is not misreported as unapplied.
 | `salon-erp-base/docs/migrations/043_receptionist_seat.sql` | `CONFIRMED_PRESENT` | 26 |  |
 | `salon-erp-base/docs/migrations/044_receptionist_function_widening.sql` | `CONFIRMED_PRESENT` | 9 |  |
 | `salon-erp-base/docs/migrations/045_invoice_indexes.sql` | `UNDETECTABLE` | 0 |  |
+| `salon-erp-base/docs/migrations/046_receptionist_audit_fixes.sql` | `CONFIRMED_PRESENT` | 8 |  |
 | `salon-erp-base/docs/migrations/ai/ai_01_schema_and_roles.sql` | `UNDETECTABLE` | 0 |  |
 | `salon-erp-base/docs/migrations/ai/ai_02_catalog_and_rulebook.sql` | `CONFIRMED_PRESENT` | 11 |  |
 | `salon-erp-base/docs/migrations/ai/ai_03_capabilities.sql` | `CONFIRMED_PRESENT` | 9 |  |

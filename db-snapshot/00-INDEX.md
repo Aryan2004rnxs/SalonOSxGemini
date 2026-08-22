@@ -17,10 +17,10 @@ history: they record what was *attempted*, not what is *there*. See
 | Database | `postgres` |
 | Postgres | PostgreSQL 17.6 |
 | Tables | 74 |
-| RLS policies | 167 |
-| **Functions, hand-written** | **165** |
+| RLS policies | 171 |
+| **Functions, hand-written** | **167** |
 | Functions, extension-owned | 223 |
-| Triggers | 37 |
+| Triggers | 38 |
 | Views | 3 |
 | Enum types | 30 |
 

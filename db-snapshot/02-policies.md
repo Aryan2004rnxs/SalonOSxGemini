@@ -1380,7 +1380,18 @@ USING
 ((org_id = (((auth.jwt() -> 'app_metadata'::text) ->> 'org_id'::text))::uuid) AND ((((auth.jwt() -> 'app_metadata'::text) ->> 'role'::text) = 'OWNER'::text) OR ((((auth.jwt() -> 'app_metadata'::text) ->> 'role'::text) = 'MANAGER'::text) AND (branch_id = (((auth.jwt() -> 'app_metadata'::text) ->> 'branch_id'::text))::uuid))))
 ```
 
-## `public.invoice_line_items` — 5 policies
+## `public.invoice_line_items` — 7 policies
+
+### Desk_Delete_Horizon_Lines
+
+`DELETE` · **RESTRICTIVE** · roles: `authenticated`
+
+USING
+```sql
+((( SELECT desk_history_horizon() AS desk_history_horizon) IS NULL) OR (EXISTS ( SELECT 1
+   FROM invoices i
+  WHERE ((i.id = invoice_line_items.invoice_id) AND (i.created_at >= ( SELECT desk_history_horizon() AS desk_history_horizon))))))
+```
 
 ### Line_Items_Delete
 
@@ -1420,6 +1431,17 @@ USING
 can_write_invoice_children(invoice_id)
 ```
 
+### Desk_Update_Horizon_Lines
+
+`UPDATE` · **RESTRICTIVE** · roles: `authenticated`
+
+USING
+```sql
+((( SELECT desk_history_horizon() AS desk_history_horizon) IS NULL) OR (EXISTS ( SELECT 1
+   FROM invoices i
+  WHERE ((i.id = invoice_line_items.invoice_id) AND (i.created_at >= ( SELECT desk_history_horizon() AS desk_history_horizon))))))
+```
+
 ### Line_Items_Update
 
 `UPDATE` · **PERMISSIVE** · roles: `public`
@@ -1434,7 +1456,18 @@ WITH CHECK
 can_write_invoice_children(invoice_id)
 ```
 
-## `public.invoice_payments` — 5 policies
+## `public.invoice_payments` — 7 policies
+
+### Desk_Delete_Horizon_Payments
+
+`DELETE` · **RESTRICTIVE** · roles: `authenticated`
+
+USING
+```sql
+((( SELECT desk_history_horizon() AS desk_history_horizon) IS NULL) OR (EXISTS ( SELECT 1
+   FROM invoices i
+  WHERE ((i.id = invoice_payments.invoice_id) AND (i.created_at >= ( SELECT desk_history_horizon() AS desk_history_horizon))))))
+```
 
 ### Payments_Delete
 
@@ -1472,6 +1505,17 @@ USING
 USING
 ```sql
 can_write_invoice_children(invoice_id)
+```
+
+### Desk_Update_Horizon_Payments
+
+`UPDATE` · **RESTRICTIVE** · roles: `authenticated`
+
+USING
+```sql
+((( SELECT desk_history_horizon() AS desk_history_horizon) IS NULL) OR (EXISTS ( SELECT 1
+   FROM invoices i
+  WHERE ((i.id = invoice_payments.invoice_id) AND (i.created_at >= ( SELECT desk_history_horizon() AS desk_history_horizon))))))
 ```
 
 ### Payments_Update

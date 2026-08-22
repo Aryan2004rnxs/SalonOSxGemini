@@ -3,7 +3,7 @@
      Generation time and git SHA live in manifest.json, kept out of this file so
      the diff shows schema changes only. -->
 
-# Triggers — 37
+# Triggers — 38
 
 A trigger runs on every matching write, including writes from
 `SECURITY DEFINER` functions that bypass RLS.
@@ -32,6 +32,7 @@ A trigger runs on every matching write, including writes from
 | `public.invoice_edit_requests` | `01_intercept_admin_invoice_requests` | `public.auto_approve_admin_requests` | enabled |
 | `public.invoice_edit_requests` | `02_apply_approved_invoice_changes` | `public.auto_apply_approved_invoice_edit` | enabled |
 | `public.invoice_edit_requests` | `on_invoice_edit_request_created` | `public.trigger_invoice_edit_notifications` | enabled |
+| `public.invoice_line_items` | `trg_desk_line_discount_cap` | `public.enforce_desk_line_discount_cap` | enabled |
 | `public.invoice_line_items` | `trg_reapportion_lines_del` | `public.tg_reapportion_invoice_lines` | enabled |
 | `public.invoice_line_items` | `trg_reapportion_lines_ins` | `public.tg_reapportion_invoice_lines` | enabled |
 | `public.invoice_line_items` | `trg_reapportion_lines_upd` | `public.tg_reapportion_invoice_lines` | enabled |
@@ -180,6 +181,12 @@ CREATE TRIGGER "02_apply_approved_invoice_changes" BEFORE INSERT OR UPDATE ON pu
 
 ```sql
 CREATE TRIGGER on_invoice_edit_request_created AFTER INSERT ON public.invoice_edit_requests FOR EACH ROW EXECUTE FUNCTION trigger_invoice_edit_notifications()
+```
+
+### `trg_desk_line_discount_cap` on `public.invoice_line_items`
+
+```sql
+CREATE TRIGGER trg_desk_line_discount_cap BEFORE INSERT OR UPDATE OF line_discount_amount, unit_price, quantity ON public.invoice_line_items FOR EACH ROW EXECUTE FUNCTION enforce_desk_line_discount_cap()
 ```
 
 ### `trg_reapportion_lines_del` on `public.invoice_line_items`

@@ -3,7 +3,7 @@
      Generation time and git SHA live in manifest.json, kept out of this file so
      the diff shows schema changes only. -->
 
-# Functions — 165 hand-written
+# Functions — 167 hand-written
 
 Extension-owned functions are excluded; see `00-INDEX.md` for their counts.
 Bodies are in `03b-function-bodies.sql` — grep that file rather than trusting
@@ -66,14 +66,16 @@ must authorize its own callers.
 | `public.current_org_id()` | `uuid` | sql | STABLE | no | — | 78 |  |
 | `public.current_plan_code()` | `plan_code` | sql | STABLE | **yes** | pinned | 10 | `branches` |
 | `public.current_role_name()` | `text` | sql | STABLE | no | — | 60 |  |
-| `public.current_seat_role()` | `user_role` | sql | STABLE | **yes** | pinned | 6 | `memberships` |
+| `public.current_seat_role()` | `user_role` | sql | STABLE | **yes** | pinned | 7 | `memberships` |
 | `public.customer_cancel_booking(p_token text, p_reason text)` | `TABLE(out_success boolean, out_error_code text, out_error_message text)` | plpgsql | VOLATILE | **yes** | pinned | 1 | `appointments`, `booking_manage_tokens`, `branch_booking_settings`, `salon_profiles` |
 | `public.customer_reschedule_booking(p_token text, p_date date, p_start_time time without time zone)` | `TABLE(out_success boolean, out_error_code text, out_error_message text, out_end_time time without time zone)` | plpgsql | VOLATILE | **yes** | pinned | 1 | `app_notifications`, `appointments`, `booking_manage_tokens`, `branch_booking_settings`, `memberships`, `salon_profiles` |
 | `public.decrement_message_wallet(p_branch_id uuid, p_count integer)` | `boolean` | plpgsql | VOLATILE | **yes** | pinned | 1 | `branches` |
-| `public.desk_history_horizon()` | `timestamp with time zone` | sql | STABLE | **yes** | pinned | 5 |  |
+| `public.desk_discount_cap_percent()` | `numeric` | sql | IMMUTABLE | no | pinned | 2 |  |
+| `public.desk_history_horizon()` | `timestamp with time zone` | sql | STABLE | **yes** | pinned | 9 |  |
 | `public.enforce_appointment_status_transition()` | `trigger` | plpgsql | VOLATILE | no | pinned | 1 |  |
 | `public.enforce_apprentice_invoice_limit()` | `trigger` | plpgsql | VOLATILE | **yes** | pinned | 1 | `invoices`, `salon_profiles` |
 | `public.enforce_desk_discount_cap()` | `trigger` | plpgsql | VOLATILE | **yes** | pinned | 1 |  |
+| `public.enforce_desk_line_discount_cap()` | `trigger` | plpgsql | VOLATILE | **yes** | pinned | 1 |  |
 | `public.enforce_slug_namespace()` | `trigger` | plpgsql | VOLATILE | no | — | 2 | `branches`, `organizations`, `reserved_slugs` |
 | `public.evaluate_salary_rules(p_rules jsonb, p_lines jsonb)` | `jsonb` | plpgsql | IMMUTABLE | no | pinned | 1 |  |
 | `public.expire_stale_google_data()` | `integer` | plpgsql | VOLATILE | no | — | 0 | `salon_profiles` |
@@ -246,6 +248,8 @@ must authorize its own callers.
 
 **`decrement_message_wallet`** — Atomically debit a branch message wallet. FALSE means nothing was deducted (insufficient balance or unknown branch).
 
+**`desk_discount_cap_percent`** — The maximum percentage a RECEPTIONIST may discount, read by both enforce_desk_discount_cap (the bill) and enforce_desk_line_discount_cap (each line). A function rather than two plpgsql constants because the two triggers must agree and a constant inside a function body cannot be read from outside it. Migration 046.
+
 **`desk_history_horizon`** — The earliest bill the current session may read: start of today for a DRAWER/NONE receptionist, NULL (no limit) for everyone else including the service role. The single definition behind four restrictive policies and get_my_bill_feed. Call it as (SELECT public.desk_history_horizon()) so it is evaluated once per statement. Migration 043.
 
 **`enforce_appointment_status_transition`** — Role gate for appointments.status transitions. RLS controls which rows are reachable; this controls which transitions are legal, which needs OLD vs NEW. See migration 011.
@@ -253,6 +257,8 @@ must authorize its own callers.
 **`enforce_apprentice_invoice_limit`** — Caps how many invoices an APPRENTICE can open per salon-local day. The enforceable half of the apprentice limit — the client-side cap is a UX affordance and is bypassable.
 
 **`enforce_desk_discount_cap`** — Caps a RECEPTIONIST-raised bill's discount at 10% of subtotal, pointing anything larger at invoice_edit_requests. A trigger rather than a policy so it also binds create_walkin_bill, which is SECURITY DEFINER and bypasses RLS but not triggers. Constant by design — see enforce_apprentice_invoice_limit. Migration 043.
+
+**`enforce_desk_line_discount_cap`** — Caps line_discount_amount at desk_discount_cap_percent() of the line's gross for a RECEPTIONIST-raised bill. Exists because enforce_desk_discount_cap inspects only the BILL discount, while create_walkin_bill computes subtotal as SUM(qty*price - line_discount_amount) — so a line discount landed before the cap and a ₹1000 service could be sold for ₹100 with the bill-level cap reporting no discount at all. A trigger rather than a policy so it binds create_walkin_bill, which is SECURITY DEFINER and bypasses RLS but not triggers. Migration 046.
 
 **`evaluate_salary_rules`** — Pure rule arithmetic: flat_base / per_item / percent_of_value over [{item_name, quantity, value}]. Group membership is case-insensitive substring, matching salary.py:_tag_rows and salary.ts:rowsInGroup. Returns {steps, total}; total is NULL when there were no rules. Verified against the same Rs.5,480 fixture as test_compute.py. Migration 033.
 

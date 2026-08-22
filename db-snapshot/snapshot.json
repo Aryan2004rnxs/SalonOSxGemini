@@ -1135,6 +1135,30 @@
       },
       {
         "absent": [],
+        "claimed": 8,
+        "confidence": "every claimed object exists live",
+        "file": "salon-erp-base/docs/migrations/046_receptionist_audit_fixes.sql",
+        "outside_dumped_scope": [],
+        "policies_dropped_in_file": [
+          "Desk_Delete_Horizon_Lines",
+          "Desk_Delete_Horizon_Payments",
+          "Desk_Update_Horizon_Lines",
+          "Desk_Update_Horizon_Payments"
+        ],
+        "present": [
+          "functions:desk_discount_cap_percent",
+          "functions:enforce_desk_discount_cap",
+          "functions:enforce_desk_line_discount_cap",
+          "policies:invoice_line_items.Desk_Delete_Horizon_Lines",
+          "policies:invoice_line_items.Desk_Update_Horizon_Lines",
+          "policies:invoice_payments.Desk_Delete_Horizon_Payments",
+          "policies:invoice_payments.Desk_Update_Horizon_Payments",
+          "triggers:trg_desk_line_discount_cap"
+        ],
+        "verdict": "CONFIRMED_PRESENT"
+      },
+      {
+        "absent": [],
         "claimed": 0,
         "confidence": "file creates nothing introspectable (grants, comments, DO blocks, or data-only) \u2014 cannot be verified without a migration ledger",
         "file": "salon-erp-base/docs/migrations/ai/ai_01_schema_and_roles.sql",
@@ -1689,7 +1713,7 @@
     ],
     "summary": {
       "CONFIRMED_ABSENT": 1,
-      "CONFIRMED_PRESENT": 61,
+      "CONFIRMED_PRESENT": 62,
       "PARTIAL": 6,
       "UNDETECTABLE": 5
     }
@@ -2683,6 +2707,23 @@
     },
     {
       "args": "",
+      "comment": "The maximum percentage a RECEPTIONIST may discount, read by both enforce_desk_discount_cap (the bill) and enforce_desk_line_discount_cap (each line). A function rather than two plpgsql constants because the two triggers must agree and a constant inside a function body cannot be read from outside it. Migration 046.",
+      "config": [
+        "search_path=public, pg_temp"
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.desk_discount_cap_percent()\n RETURNS numeric\n LANGUAGE sql\n IMMUTABLE\n SET search_path TO 'public', 'pg_temp'\nAS $function$\n    -- One number, two enforcement points: the bill total and each line. Promote to\n    -- salon_settings the first time an owner actually asks for a different value \u2014 the same\n    -- decision enforce_apprentice_invoice_limit records for its own constant.\n    SELECT 10::numeric\n$function$\n",
+      "extension": null,
+      "identity_args": "",
+      "kind": "f",
+      "language": "sql",
+      "name": "desk_discount_cap_percent",
+      "returns": "numeric",
+      "schema": "public",
+      "security_definer": false,
+      "volatility": "i"
+    },
+    {
+      "args": "",
       "comment": "The earliest bill the current session may read: start of today for a DRAWER/NONE receptionist, NULL (no limit) for everyone else including the service role. The single definition behind four restrictive policies and get_my_bill_feed. Call it as (SELECT public.desk_history_horizon()) so it is evaluated once per statement. Migration 043.",
       "config": [
         "search_path=public, pg_temp"
@@ -2738,12 +2779,29 @@
       "config": [
         "search_path=public, pg_temp"
       ],
-      "definition": "CREATE OR REPLACE FUNCTION public.enforce_desk_discount_cap()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public', 'pg_temp'\nAS $function$\nDECLARE\n    v_cap_percent CONSTANT NUMERIC := 10;\n    v_allowed     NUMERIC;\nBEGIN\n    IF public.current_seat_role() IS DISTINCT FROM 'RECEPTIONIST'::public.user_role THEN\n        RETURN NEW;\n    END IF;\n\n    IF COALESCE(NEW.discount_amount, 0) <= 0 THEN\n        RETURN NEW;\n    END IF;\n\n    v_allowed := round(COALESCE(NEW.subtotal_amount, 0) * v_cap_percent / 100, 2);\n\n    IF NEW.discount_amount > v_allowed THEN\n        -- The cap arrives with its sign already attached, rather than as a number followed by\n        -- a literal `%` in the format string. In a RAISE format `%%` is an ESCAPED percent\n        -- sign and consumes NO argument, so `'... up to %% (\u20b9%) on a \u20b9% bill'` offers two\n        -- placeholders for three arguments and plpgsql refuses to compile this function at\n        -- all \u2014 \"too many parameters specified for RAISE\", at CREATE time, which takes the\n        -- whole migration down with it. Nor can the order be rescued by spelling it `%%%`:\n        -- the scanner consumes `%%` first and prints \"%10\" instead of \"10%\".\n        RAISE EXCEPTION\n            'DISCOUNT TOO LARGE: this counter can take off up to % (\u20b9%) on a \u20b9% bill. '\n            'For more than that, raise an approval request and a manager can release it.',\n            v_cap_percent::text || '%', v_allowed, COALESCE(NEW.subtotal_amount, 0)\n            USING ERRCODE = 'insufficient_privilege';\n    END IF;\n\n    RETURN NEW;\nEND;\n$function$\n",
+      "definition": "CREATE OR REPLACE FUNCTION public.enforce_desk_discount_cap()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public', 'pg_temp'\nAS $function$\nDECLARE\n    v_cap_percent NUMERIC := public.desk_discount_cap_percent();   -- migration 046: was `CONSTANT NUMERIC := 10`\n    v_allowed     NUMERIC;\nBEGIN\n    IF public.current_seat_role() IS DISTINCT FROM 'RECEPTIONIST'::public.user_role THEN\n        RETURN NEW;\n    END IF;\n\n    IF COALESCE(NEW.discount_amount, 0) <= 0 THEN\n        RETURN NEW;\n    END IF;\n\n    v_allowed := round(COALESCE(NEW.subtotal_amount, 0) * v_cap_percent / 100, 2);\n\n    IF NEW.discount_amount > v_allowed THEN\n        -- The cap arrives with its sign already attached, rather than as a number followed by\n        -- a literal `%` in the format string. In a RAISE format `%%` is an ESCAPED percent\n        -- sign and consumes NO argument, so `'... up to %% (\u20b9%) on a \u20b9% bill'` offers two\n        -- placeholders for three arguments and plpgsql refuses to compile this function at\n        -- all \u2014 \"too many parameters specified for RAISE\", at CREATE time, which takes the\n        -- whole migration down with it. Nor can the order be rescued by spelling it `%%%`:\n        -- the scanner consumes `%%` first and prints \"%10\" instead of \"10%\".\n        RAISE EXCEPTION\n            'DISCOUNT TOO LARGE: this counter can take off up to % (\u20b9%) on a \u20b9% bill. '\n            'For more than that, raise an approval request and a manager can release it.',\n            v_cap_percent::text || '%', v_allowed, COALESCE(NEW.subtotal_amount, 0)\n            USING ERRCODE = 'insufficient_privilege';\n    END IF;\n\n    RETURN NEW;\nEND;\n$function$\n",
       "extension": null,
       "identity_args": "",
       "kind": "f",
       "language": "plpgsql",
       "name": "enforce_desk_discount_cap",
+      "returns": "trigger",
+      "schema": "public",
+      "security_definer": true,
+      "volatility": "v"
+    },
+    {
+      "args": "",
+      "comment": "Caps line_discount_amount at desk_discount_cap_percent() of the line's gross for a RECEPTIONIST-raised bill. Exists because enforce_desk_discount_cap inspects only the BILL discount, while create_walkin_bill computes subtotal as SUM(qty*price - line_discount_amount) \u2014 so a line discount landed before the cap and a \u20b91000 service could be sold for \u20b9100 with the bill-level cap reporting no discount at all. A trigger rather than a policy so it binds create_walkin_bill, which is SECURITY DEFINER and bypasses RLS but not triggers. Migration 046.",
+      "config": [
+        "search_path=public, pg_temp"
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.enforce_desk_line_discount_cap()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public', 'pg_temp'\nAS $function$\nDECLARE\n    v_cap_percent NUMERIC := public.desk_discount_cap_percent();\n    v_gross       NUMERIC;\n    v_allowed     NUMERIC;\nBEGIN\n    -- Every other role passes straight through, and so does the service role. Shaped as an\n    -- early return on inequality so a future role is never accidentally constrained.\n    IF public.current_seat_role() IS DISTINCT FROM 'RECEPTIONIST'::public.user_role THEN\n        RETURN NEW;\n    END IF;\n\n    IF COALESCE(NEW.line_discount_amount, 0) <= 0 THEN\n        RETURN NEW;\n    END IF;\n\n    -- Gross for THIS line, before any discount \u2014 the number the cap is a percentage of. Using\n    -- the discounted value would make the cap self-referential and always satisfiable.\n    v_gross   := GREATEST(COALESCE(NEW.quantity, 1), 1) * COALESCE(NEW.unit_price, 0);\n    v_allowed := round(v_gross * v_cap_percent / 100, 2);\n\n    IF NEW.line_discount_amount > v_allowed THEN\n        -- Same %-rendered-into-the-argument trick as the bill-level cap, for the same reason:\n        -- `%%` in a RAISE format is an escaped percent that consumes no argument, so mixing\n        -- it with placeholders miscounts them and the function fails to COMPILE.\n        RAISE EXCEPTION\n            'DISCOUNT TOO LARGE: this counter can take off up to % (\u20b9%) on a \u20b9% line. '\n            'For more than that, raise an approval request and a manager can release it.',\n            v_cap_percent::text || '%', v_allowed, v_gross\n            USING ERRCODE = 'insufficient_privilege';\n    END IF;\n\n    RETURN NEW;\nEND;\n$function$\n",
+      "extension": null,
+      "identity_args": "",
+      "kind": "f",
+      "language": "plpgsql",
+      "name": "enforce_desk_line_discount_cap",
       "returns": "trigger",
       "schema": "public",
       "security_definer": true,
@@ -9334,6 +9392,30 @@
         "acl_is_default": false,
         "grantee": "authenticated",
         "identity_args": "",
+        "name": "desk_discount_cap_percent",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "postgres",
+        "identity_args": "",
+        "name": "desk_discount_cap_percent",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "service_role",
+        "identity_args": "",
+        "name": "desk_discount_cap_percent",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "authenticated",
+        "identity_args": "",
         "name": "desk_history_horizon",
         "privilege": "EXECUTE",
         "schema": "public"
@@ -9471,6 +9553,46 @@
         "grantee": "service_role",
         "identity_args": "",
         "name": "enforce_desk_discount_cap",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "anon",
+        "identity_args": "",
+        "name": "enforce_desk_line_discount_cap",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "authenticated",
+        "identity_args": "",
+        "name": "enforce_desk_line_discount_cap",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "postgres",
+        "identity_args": "",
+        "name": "enforce_desk_line_discount_cap",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "PUBLIC",
+        "identity_args": "",
+        "name": "enforce_desk_line_discount_cap",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "service_role",
+        "identity_args": "",
+        "name": "enforce_desk_line_discount_cap",
         "privilege": "EXECUTE",
         "schema": "public"
       },
@@ -13686,7 +13808,7 @@
       },
       {
         "grantee": "authenticated",
-        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "privileges": "DELETE, INSERT, REFERENCES, TRIGGER, TRUNCATE, UPDATE",
         "schema": "public",
         "table": "memberships"
       },
@@ -14872,6 +14994,7 @@
           "current_finance_scope",
           "desk_history_horizon",
           "enforce_desk_discount_cap",
+          "enforce_desk_line_discount_cap",
           "may_reach_customer_records"
         ],
         "calls": [
@@ -14938,6 +15061,18 @@
         "used_by_triggers": [],
         "used_by_views": []
       },
+      "desk_discount_cap_percent": {
+        "app_source_refs": [],
+        "called_by_functions": [
+          "enforce_desk_discount_cap",
+          "enforce_desk_line_discount_cap"
+        ],
+        "calls": [],
+        "tables_touched": [],
+        "used_by_policies": [],
+        "used_by_triggers": [],
+        "used_by_views": []
+      },
       "desk_history_horizon": {
         "app_source_refs": [],
         "called_by_functions": [
@@ -14950,8 +15085,12 @@
         ],
         "tables_touched": [],
         "used_by_policies": [
+          "public.invoice_line_items :: Desk_Delete_Horizon_Lines",
           "public.invoice_line_items :: Desk_Read_Horizon_Lines",
+          "public.invoice_line_items :: Desk_Update_Horizon_Lines",
+          "public.invoice_payments :: Desk_Delete_Horizon_Payments",
           "public.invoice_payments :: Desk_Read_Horizon_Payments",
+          "public.invoice_payments :: Desk_Update_Horizon_Payments",
           "public.invoices :: Desk_Read_Horizon",
           "public.invoices :: Desk_Write_Horizon"
         ],
@@ -14991,12 +15130,27 @@
         "app_source_refs": [],
         "called_by_functions": [],
         "calls": [
-          "current_seat_role"
+          "current_seat_role",
+          "desk_discount_cap_percent"
         ],
         "tables_touched": [],
         "used_by_policies": [],
         "used_by_triggers": [
           "public.invoices :: trg_desk_discount_cap"
+        ],
+        "used_by_views": []
+      },
+      "enforce_desk_line_discount_cap": {
+        "app_source_refs": [],
+        "called_by_functions": [],
+        "calls": [
+          "current_seat_role",
+          "desk_discount_cap_percent"
+        ],
+        "tables_touched": [],
+        "used_by_policies": [],
+        "used_by_triggers": [
+          "public.invoice_line_items :: trg_desk_line_discount_cap"
         ],
         "used_by_views": []
       },
@@ -16398,7 +16552,7 @@
       },
       "set_membership_access": {
         "app_source_refs": [
-          "salon-erp-base/src/pages/StaffProfilePanel.tsx"
+          "salon-erp-base/src/pages/StaffAccessPage.tsx"
         ],
         "called_by_functions": [],
         "calls": [
@@ -17807,14 +17961,17 @@
           "resolve_receipt_token"
         ],
         "policies": [
+          "Desk_Delete_Horizon_Lines",
           "Line_Items_Delete",
           "Line_Items_Insert",
           "Desk_Read_Horizon_Lines",
           "Line_Items_Select",
+          "Desk_Update_Horizon_Lines",
           "Line_Items_Update"
         ],
         "referenced_by": [],
         "triggers": [
+          "trg_desk_line_discount_cap",
           "trg_reapportion_lines_del",
           "trg_reapportion_lines_ins",
           "trg_reapportion_lines_upd"
@@ -17838,10 +17995,12 @@
           "resolve_receipt_token"
         ],
         "policies": [
+          "Desk_Delete_Horizon_Payments",
           "Payments_Delete",
           "Payments_Insert",
           "Desk_Read_Horizon_Payments",
           "Payments_Select",
+          "Desk_Update_Horizon_Payments",
           "Payments_Update"
         ],
         "referenced_by": [],
@@ -17981,8 +18140,8 @@
           "salon-erp-base/src/api/attendance.ts",
           "salon-erp-base/src/contexts/AuthContext.tsx",
           "salon-erp-base/src/pages/NewWalkInPage.tsx",
+          "salon-erp-base/src/pages/StaffAccessPage.tsx",
           "salon-erp-base/src/pages/StaffPage.tsx",
-          "salon-erp-base/src/pages/StaffProfilePanel.tsx",
           "salon-erp-base/src/pages/pure-billing/PureBillPage.tsx",
           "salon-erp-base/src/pages/pure-billing/SalaryRulesScreen.tsx",
           "salon-erp-base/src/pages/pure-billing/WorkspaceSwitcher.tsx",
@@ -18534,6 +18693,7 @@
         "app_source_refs": [
           "gemini-orchestrator/app/attendance_router.py",
           "gemini-orchestrator/app/tools/attendance.py",
+          "salon-erp-base/src/pages/StaffAccessPage.tsx",
           "salon-erp-base/src/pages/pure-billing/WorkspaceSwitcher.tsx",
           "salon-erp-base/src/pages/settings/BranchesScreen.tsx",
           "scripts/inspect_owner.cjs",
@@ -20114,6 +20274,18 @@
     },
     {
       "cmd": "DELETE",
+      "name": "Desk_Delete_Horizon_Lines",
+      "permissive": "RESTRICTIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "schema": "public",
+      "table": "invoice_line_items",
+      "using_expr": "((( SELECT desk_history_horizon() AS desk_history_horizon) IS NULL) OR (EXISTS ( SELECT 1\n   FROM invoices i\n  WHERE ((i.id = invoice_line_items.invoice_id) AND (i.created_at >= ( SELECT desk_history_horizon() AS desk_history_horizon))))))",
+      "with_check": null
+    },
+    {
+      "cmd": "DELETE",
       "name": "Line_Items_Delete",
       "permissive": "PERMISSIVE",
       "roles": [
@@ -20162,6 +20334,18 @@
     },
     {
       "cmd": "UPDATE",
+      "name": "Desk_Update_Horizon_Lines",
+      "permissive": "RESTRICTIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "schema": "public",
+      "table": "invoice_line_items",
+      "using_expr": "((( SELECT desk_history_horizon() AS desk_history_horizon) IS NULL) OR (EXISTS ( SELECT 1\n   FROM invoices i\n  WHERE ((i.id = invoice_line_items.invoice_id) AND (i.created_at >= ( SELECT desk_history_horizon() AS desk_history_horizon))))))",
+      "with_check": null
+    },
+    {
+      "cmd": "UPDATE",
       "name": "Line_Items_Update",
       "permissive": "PERMISSIVE",
       "roles": [
@@ -20171,6 +20355,18 @@
       "table": "invoice_line_items",
       "using_expr": "can_write_invoice_children(invoice_id)",
       "with_check": "can_write_invoice_children(invoice_id)"
+    },
+    {
+      "cmd": "DELETE",
+      "name": "Desk_Delete_Horizon_Payments",
+      "permissive": "RESTRICTIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "schema": "public",
+      "table": "invoice_payments",
+      "using_expr": "((( SELECT desk_history_horizon() AS desk_history_horizon) IS NULL) OR (EXISTS ( SELECT 1\n   FROM invoices i\n  WHERE ((i.id = invoice_payments.invoice_id) AND (i.created_at >= ( SELECT desk_history_horizon() AS desk_history_horizon))))))",
+      "with_check": null
     },
     {
       "cmd": "DELETE",
@@ -20218,6 +20414,18 @@
       "schema": "public",
       "table": "invoice_payments",
       "using_expr": "can_write_invoice_children(invoice_id)",
+      "with_check": null
+    },
+    {
+      "cmd": "UPDATE",
+      "name": "Desk_Update_Horizon_Payments",
+      "permissive": "RESTRICTIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "schema": "public",
+      "table": "invoice_payments",
+      "using_expr": "((( SELECT desk_history_horizon() AS desk_history_horizon) IS NULL) OR (EXISTS ( SELECT 1\n   FROM invoices i\n  WHERE ((i.id = invoice_payments.invoice_id) AND (i.created_at >= ( SELECT desk_history_horizon() AS desk_history_horizon))))))",
       "with_check": null
     },
     {
@@ -20854,6 +21062,18 @@
         "shared_tokens": [
           "branch",
           "slug"
+        ]
+      },
+      {
+        "functions": [
+          "desk_discount_cap_percent",
+          "enforce_desk_discount_cap",
+          "enforce_desk_line_discount_cap"
+        ],
+        "shared_tokens": [
+          "cap",
+          "desk",
+          "discount"
         ]
       },
       {
@@ -21814,7 +22034,25 @@
         ],
         "security_definer": true,
         "snippets": [
-          "SET search_path TO 'public', 'pg_temp'\nAS $function$\nDECLARE\n    v_cap_percent CONSTANT NUMERIC := 10;\n    v_allowed     NUMERIC;\nBEGIN\n    IF public.current_seat_role() IS DISTINCT FROM 'RECEPTIONIST'::public.user_role THEN\n        RETURN NEW;\n    END IF;\n\n    IF COALESCE(NEW.discount_amount, 0) <= 0 THEN\n        RETURN NEW;\n    END IF;\n\n    v_allowed := round(COALESCE(NEW.subtotal_amount, 0) * v_cap_percent / 100, 2);"
+          "v_cap_percent NUMERIC := public.desk_discount_cap_percent();   -- migration 046: was `CONSTANT NUMERIC := 10`\n    v_allowed     NUMERIC;\nBEGIN\n    IF public.current_seat_role() IS DISTINCT FROM 'RECEPTIONIST'::public.user_role THEN\n        RETURN NEW;\n    END IF;\n\n    IF COALESCE(NEW.discount_amount, 0) <= 0 THEN\n        RETURN NEW;\n    END IF;\n\n    v_allowed := round(COALESCE(NEW.subtotal_amount, 0) * v_cap_percent / 100, 2);"
+        ]
+      },
+      {
+        "classification": "GRANT_POSITIVE",
+        "effect_of_new_role": "not enumerated, so not granted (fails closed)",
+        "object": "public.enforce_desk_line_discount_cap",
+        "roles_absent": [
+          "OWNER",
+          "MANAGER",
+          "STAFF",
+          "APPRENTICE"
+        ],
+        "roles_named": [
+          "RECEPTIONIST"
+        ],
+        "security_definer": true,
+        "snippets": [
+          "-- Every other role passes straight through, and so does the service role. Shaped as an\n    -- early return on inequality so a future role is never accidentally constrained.\n    IF public.current_seat_role() IS DISTINCT FROM 'RECEPTIONIST'::public.user_role THEN\n        RETURN NEW;\n    END IF;\n\n    IF COALESCE(NEW.line_discount_amount, 0) <= 0 THEN\n        RETURN NEW;\n    END IF;\n\n    -- Gross for THIS line, before any discount \u2014 the number the cap is a percentage of. Using"
         ]
       },
       {
@@ -23751,6 +23989,22 @@
         "acl_is_default": false,
         "grantee": "anon",
         "identity_args": "",
+        "name": "enforce_desk_line_discount_cap",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "PUBLIC",
+        "identity_args": "",
+        "name": "enforce_desk_line_discount_cap",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "anon",
+        "identity_args": "",
         "name": "enforce_slug_namespace",
         "privilege": "EXECUTE",
         "schema": "public"
@@ -24793,7 +25047,7 @@
       },
       {
         "schema": "realtime",
-        "tables": 9
+        "tables": 10
       },
       {
         "schema": "storage",
@@ -33266,7 +33520,7 @@
           "type": "user_role"
         },
         {
-          "comment": "DEPRECATED (migration 032). Use staff_salary_rules with {\"kind\":\"flat_base\"} \u2014 that one is effective-dated, so raising someone's base in August cannot change what July paid.",
+          "comment": "VESTIGIAL \u2014 superseded by staff_salary_rules (migrations 028, 039). All 17 rows were 0.00 with no references in app source, function bodies, policies or views when migration 046 removed it from the `authenticated` SELECT grant, because Desk_Reads_Branch_Roster made it readable by a shared counter terminal for the whole branch roster. Do not start writing salary here: it is no longer selectable by the app, and pay belongs in staff_salary_rules. Drop it once you are confident nothing needs it.",
           "default": "0.00",
           "name": "base_salary",
           "not_null": false,
@@ -35730,6 +35984,15 @@
       "name": "on_invoice_edit_request_created",
       "schema": "public",
       "table": "invoice_edit_requests"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_desk_line_discount_cap BEFORE INSERT OR UPDATE OF line_discount_amount, unit_price, quantity ON public.invoice_line_items FOR EACH ROW EXECUTE FUNCTION enforce_desk_line_discount_cap()",
+      "enabled": "O",
+      "function": "enforce_desk_line_discount_cap",
+      "function_schema": "public",
+      "name": "trg_desk_line_discount_cap",
+      "schema": "public",
+      "table": "invoice_line_items"
     },
     {
       "definition": "CREATE TRIGGER trg_reapportion_lines_del AFTER DELETE ON public.invoice_line_items REFERENCING OLD TABLE AS changed_lines FOR EACH STATEMENT EXECUTE FUNCTION tg_reapportion_invoice_lines()",

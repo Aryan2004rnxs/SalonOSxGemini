@@ -57,6 +57,7 @@ PLAN: dict[str, str] = {
     "043": "txn",
     "044": "txn",
     "045": "concurrent",
+    "046": "txn",
 }
 
 

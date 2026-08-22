@@ -213,7 +213,7 @@ intentional or a regression.
 | `public.line_economics` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
 | `public.line_economics` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
 | `public.memberships` | `ai_worker` | SELECT |
-| `public.memberships` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.memberships` | `authenticated` | DELETE, INSERT, REFERENCES, TRIGGER, TRUNCATE, UPDATE |
 | `public.memberships` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
 | `public.memberships` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
 | `public.offer_services` | `ai_worker` | SELECT |
@@ -463,6 +463,9 @@ intentional or a regression.
 | `public.decrement_message_wallet(p_branch_id uuid, p_count integer)` | `authenticated` | EXECUTE | explicit |
 | `public.decrement_message_wallet(p_branch_id uuid, p_count integer)` | `postgres` | EXECUTE | explicit |
 | `public.decrement_message_wallet(p_branch_id uuid, p_count integer)` | `service_role` | EXECUTE | explicit |
+| `public.desk_discount_cap_percent()` | `authenticated` | EXECUTE | explicit |
+| `public.desk_discount_cap_percent()` | `postgres` | EXECUTE | explicit |
+| `public.desk_discount_cap_percent()` | `service_role` | EXECUTE | explicit |
 | `public.desk_history_horizon()` | `authenticated` | EXECUTE | explicit |
 | `public.desk_history_horizon()` | `postgres` | EXECUTE | explicit |
 | `public.desk_history_horizon()` | `service_role` | EXECUTE | explicit |
@@ -481,6 +484,11 @@ intentional or a regression.
 | `public.enforce_desk_discount_cap()` | `postgres` | EXECUTE | explicit |
 | `public.enforce_desk_discount_cap()` | `PUBLIC` | EXECUTE | explicit |
 | `public.enforce_desk_discount_cap()` | `service_role` | EXECUTE | explicit |
+| `public.enforce_desk_line_discount_cap()` | `anon` | EXECUTE | explicit |
+| `public.enforce_desk_line_discount_cap()` | `authenticated` | EXECUTE | explicit |
+| `public.enforce_desk_line_discount_cap()` | `postgres` | EXECUTE | explicit |
+| `public.enforce_desk_line_discount_cap()` | `PUBLIC` | EXECUTE | explicit |
+| `public.enforce_desk_line_discount_cap()` | `service_role` | EXECUTE | explicit |
 | `public.enforce_slug_namespace()` | `anon` | EXECUTE | explicit |
 | `public.enforce_slug_namespace()` | `authenticated` | EXECUTE | explicit |
 | `public.enforce_slug_namespace()` | `postgres` | EXECUTE | explicit |
