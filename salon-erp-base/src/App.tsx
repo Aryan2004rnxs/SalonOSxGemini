@@ -9,13 +9,14 @@ import Dashboard from './pages/Dashboard';
 import NewWalkInPage from './pages/NewWalkInPage';
 import PureBillingShell from './pages/pure-billing/PureBillingShell';
 import PureBillPage from './pages/pure-billing/PureBillPage';
-import { isCounterPlan, capabilitiesFor } from './lib/capabilities';
+import { isCounterPlan, usesCounterShell, capabilitiesFor } from './lib/capabilities';
 import AIPage from './pages/AIPage';
 import TestDemoPage from './pages/TestDemoPage';
 import ExternalRedirect from './pages/public/ExternalRedirect';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
 import BookingPortalRedirect from './pages/public/BookingPortalRedirect';
 import AttendancePage from './pages/Attendance/AttendancePage';
+import StaffAccessPage from './pages/StaffAccessPage';
 import './App.css';
 
 
@@ -121,12 +122,43 @@ export default function App() {
               }
             />
             <Route path="/attendance/*" element={<AttendancePage />} />
+            {/* One member's access controls, on their own page rather than inside the staff
+                profile panel. The panel is where you look at what somebody DID; this is where
+                you change what they MAY DO, and the two were sharing a surface — "Deactivate"
+                sat in the profile hero behind nothing but two window.confirm() boxes.
+
+                OWNER only, and gated here as well as in the component because this route is
+                reachable by typing the URL. `set_membership_access` refuses a non-owner
+                independently via is_current_org_owner(), so this only avoids rendering a form
+                the server would reject — the same division of labour as /ai above. */}
+            <Route
+              path="/staff/:membershipId/access"
+              element={
+                workspace?.role === 'OWNER'
+                  ? <StaffAccessPage />
+                  : <Navigate to="/" replace />
+              }
+            />
             <Route path="/test" element={<TestDemoPage />} />
+            {/* The SHELL follows the role as well as the plan; the billing SCREEN above
+                follows the plan only. That split is deliberate.
 
+                A receptionist on a FULL branch has no use for the owner Dashboard — no
+                revenue headline, no campaigns, no WhatsApp — and PureBillingShell is already
+                exactly the right shape for a counter: billing-first, finance as the home
+                screen, a thumb-sized bill button dead centre. So the shell switches on role.
 
+                But `/walk-in` keeps switching on PLAN, because on Full the desk may still be
+                allowed to attach a customer to the bill (customer_scope), and PureBillPage is
+                the screen with no customer capture at all. Sending a Full-plan desk to the
+                Counter till would quietly remove a capability its owner had granted it. */}
             <Route
               path="/*"
-              element={isCounterPlan(workspace?.planCode) ? <PureBillingShell /> : <Dashboard />}
+              element={
+                usesCounterShell(workspace?.planCode, workspace?.role)
+                  ? <PureBillingShell />
+                  : <Dashboard />
+              }
             />
             <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="/setup" element={<Navigate to="/" replace />} />

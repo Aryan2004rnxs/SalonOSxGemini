@@ -5,6 +5,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { capabilitiesFor } from '../../lib/capabilities';
 import FinancePage from '../FinancePage';
 import StaffPage from '../StaffPage';
+import CustomersPage from '../CustomersPage';
 import PureMoreScreen from './PureMoreScreen';
 import WorkspaceSwitcher from './WorkspaceSwitcher';
 import './pure-billing.css';
@@ -44,7 +45,30 @@ export default function PureBillingShell() {
   const [tab, setTab] = useState<CounterTab>('today');
   const [switcherOpen, setSwitcherOpen] = useState(false);
 
-  const caps = capabilitiesFor(workspace?.planCode, workspace?.role);
+  const caps = capabilitiesFor(workspace?.planCode, workspace?.role, {
+    financeScope: workspace?.financeScope,
+    customerScope: workspace?.customerScope,
+  });
+
+  /**
+   * What the second tab actually is, because there are now four possible answers and the old
+   * two-way `canManageStaff ? roster : salary` had no correct one for a front desk.
+   *
+   * A receptionist manages nobody, so the roster is wrong, and performs no services, so
+   * `canSeeOwnSalary` is false and the pay screen would be a blank with an explanation. The
+   * front-desk equivalent of "what am I owed" is "who is this customer" — so on a Full branch
+   * with any customer access at all, that slot becomes Customers.
+   *
+   * `null` when there is genuinely nothing, and the nav item then disappears rather than
+   * becoming a spacer or a disabled tab — see the note further down about what happened when
+   * a role lost this slot and the right half of the bar collapsed to one item. A desk with no
+   * customer access still has Today, Bill, Services and Settings, which is not collapsed.
+   */
+  const secondTab: 'roster' | 'salary' | 'customers' | null =
+    caps.canManageStaff ? 'roster'
+    : workspace?.role === 'RECEPTIONIST' ? (caps.canSearchCustomers ? 'customers' : null)
+    : caps.canSeeOwnSalary ? 'salary'
+    : null;
 
   /*
    * The workspace bar is ALWAYS a control. This is a reversal, and the reason is worth keeping.
@@ -115,11 +139,16 @@ export default function PureBillingShell() {
             billing-only plan the only thing worth seeing on open is what has been taken
             today, and FinancePage already leads with exactly that. */}
         {tab === 'today' && <FinancePage />}
-        {tab === 'staff' && caps.canManageStaff && <StaffPage />}
+        {tab === 'staff' && secondTab === 'roster' && <StaffPage />}
         {/* A stylist tapping Staff gets their own pay rather than a roster they cannot edit.
             Sending them to the roster and disabling everything on it would answer a question
             nobody asked; "what am I owed" is the question they actually have. */}
-        {tab === 'staff' && !caps.canManageStaff && <PureMoreScreen initialScreen="salary" />}
+        {tab === 'staff' && secondTab === 'salary' && <PureMoreScreen initialScreen="salary" />}
+        {/* And a front desk gets the customer it is about to bill. Reads are scoped by
+            customer_scope: SEARCH finds one person with the phone number masked, FULL unmasks
+            and allows browsing — enforced in search_salon_customers and the customers policy
+            (migrations 043/044), not here. */}
+        {tab === 'staff' && secondTab === 'customers' && <CustomersPage />}
         {/* Its own tab rather than a deep link into 'settings', so the highlighted tab and the
             screen on show never disagree. PureMoreScreen suppresses the back arrow when it is
             entered directly, the same way the "My pay" tab does. */}
@@ -136,13 +165,19 @@ export default function PureBillingShell() {
             <IndianRupee size={22} />
             <span>Today</span>
           </div>
-          <div
-            className={`nav-item ${tab === 'staff' ? 'active' : ''}`}
-            onClick={() => setTab('staff')}
-          >
-            <Users size={22} />
-            <span>{caps.canManageStaff ? 'Staff' : 'My pay'}</span>
-          </div>
+          {secondTab && (
+            <div
+              className={`nav-item ${tab === 'staff' ? 'active' : ''}`}
+              onClick={() => setTab('staff')}
+            >
+              <Users size={22} />
+              <span>
+                {secondTab === 'roster' ? 'Staff'
+                  : secondTab === 'customers' ? 'Customers'
+                  : 'My pay'}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* The reason the plan exists. Biggest target on the screen, dead centre, reachable

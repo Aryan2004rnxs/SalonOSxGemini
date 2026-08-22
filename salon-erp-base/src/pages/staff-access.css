@@ -1,0 +1,395 @@
+/* ────────────────────────────────────────────────────────────────
+   STAFF ACCESS & ADMINISTRATION — one member, owner only
+
+   A deliberately calm, reading-first layout. Every control here changes what
+   somebody is ALLOWED to do, so the page is built to be read rather than
+   skimmed: one decision per card, the consequence in prose under each control,
+   and the destructive action last and visually apart.
+
+   Prefix `sa-`, matching `sp-` in staff-profile.css.
+   ──────────────────────────────────────────────────────────────── */
+
+/* A top-level route, NOT a Dashboard tab, so nothing wraps this and it has to provide its own
+   page padding. It deliberately does NOT paint a background: inheriting body's --bg-primary is
+   what makes the cards below read exactly as .glass-panel does everywhere else, and it avoids
+   the banding a tinted 640px column would show either side of itself on a desktop monitor.
+
+   640px rather than the 1100px the attendance tables use — this page is almost entirely prose
+   and single controls, and a settings line stretched across a wide monitor is harder to read,
+   not easier. */
+.sa-page {
+  min-height: 100vh;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 1rem 1.25rem 3rem;
+}
+
+/* ── Back ── */
+.sa-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  background: none;
+  border: none;
+  padding: 0.5rem 0;
+  margin-bottom: 0.25rem;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.18s ease;
+}
+
+.sa-back:hover { color: var(--text-primary); }
+
+/* ── Header ── */
+.sa-header { margin-bottom: 1.25rem; }
+
+.sa-header-sub {
+  margin-top: 0.25rem;
+  max-width: 46ch;
+}
+
+/* ── Card ── */
+.sa-card {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  padding: 1.125rem 1.125rem 1.25rem;
+  margin-bottom: 0.875rem;
+}
+
+/* For the cards that only EXPLAIN something — role, and the not-a-desk case.
+   Recessed so the eye skips them once read, without hiding them. */
+.sa-card-quiet {
+  background: none;
+  border-style: dashed;
+}
+
+.sa-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--text-secondary);
+  margin-bottom: 0.625rem;
+}
+
+.sa-card-title {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+
+.sa-card-intro {
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  margin: 0 0 1rem;
+  max-width: 58ch;
+}
+
+.sa-card-intro-last { margin-bottom: 0; }
+
+/* ── Identity ── */
+.sa-identity {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.875rem;
+}
+
+.sa-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-primary-fg);
+  font-size: 1.125rem;
+  font-weight: 700;
+  flex-shrink: 0;
+  letter-spacing: -0.02em;
+}
+
+.sa-identity-info { flex: 1; min-width: 0; }
+
+.sa-identity-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4375rem;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+}
+
+.sa-identity-role {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  margin-top: 0.1875rem;
+}
+
+.sa-identity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.875rem;
+  margin-top: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.sa-identity-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+/* ── Pills ── */
+.sa-pill {
+  font-size: 0.5625rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.1875rem 0.4375rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  white-space: nowrap;
+}
+
+.sa-pill-muted {
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+.sa-pill-accent {
+  background: var(--accent-primary-light);
+  color: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+/* ── Copyable identifiers ── */
+.sa-id-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-top: 0.875rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid var(--border-color);
+}
+
+.sa-id-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.25rem 0.4375rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.625rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.sa-id-chip:hover {
+  color: var(--text-primary);
+  border-color: var(--accent-primary);
+}
+
+/* ── Fields ── */
+.sa-field { margin-bottom: 1.125rem; }
+.sa-field:last-of-type { margin-bottom: 0.875rem; }
+
+.sa-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4375rem;
+}
+
+.sa-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* The consequence text under a control. This is the part that makes the page
+   worth being a page, so it is given real line-height rather than fine print. */
+.sa-field-hint {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  margin: 0.4375rem 0 0;
+  max-width: 58ch;
+}
+
+.sa-field-hint-block { margin-top: 0.75rem; }
+
+/* ── Inline notes ── */
+.sa-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 0.625rem 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  margin-bottom: 0.875rem;
+}
+
+.sa-note svg { flex-shrink: 0; margin-top: 0.125rem; }
+
+.sa-note-warn {
+  background: rgba(217, 119, 6, 0.08);
+  border-color: rgba(217, 119, 6, 0.35);
+  color: #b45309;
+  margin-bottom: 0;
+}
+
+[data-theme="dark"] .sa-note-warn { color: #fbbf24; }
+
+/* ── Alerts ── */
+.sa-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  border-radius: var(--radius-md);
+  padding: 0.6875rem 0.875rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  margin-bottom: 0.875rem;
+}
+
+.sa-alert svg { flex-shrink: 0; margin-top: 0.0625rem; }
+
+.sa-alert-error {
+  background: rgba(220, 38, 38, 0.08);
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  color: #dc2626;
+}
+
+.sa-alert-ok {
+  background: rgba(22, 163, 74, 0.08);
+  border: 1px solid rgba(22, 163, 74, 0.35);
+  color: #16a34a;
+}
+
+/* ── Actions ── */
+.sa-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* ── Branches ── */
+.sa-branch-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.sa-branch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  padding: 0.3125rem 0.625rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* ── The danger zone ──────────────────────────────────────────────
+   Red, but only as a LINE and a tint — never a filled red panel. A card that
+   shouts is a card people stop reading, and this is the one that most needs
+   reading. The tint drops away entirely once the account is already inactive,
+   because at that point the only action left is the safe one.
+   ──────────────────────────────────────────────────────────────── */
+.sa-danger {
+  border-color: rgba(220, 38, 38, 0.35);
+  background: linear-gradient(
+    to bottom,
+    rgba(220, 38, 38, 0.04),
+    transparent 4.5rem
+  );
+}
+
+.sa-danger .sa-card-head { color: #dc2626; }
+
+.sa-danger-inactive {
+  border-color: var(--glass-border);
+  background: var(--glass-bg);
+}
+
+.sa-danger-inactive .sa-card-head { color: var(--text-secondary); }
+
+.sa-confirm {
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  border-radius: var(--radius-md);
+  padding: 0.875rem;
+  background: var(--bg-secondary);
+}
+
+.sa-confirm-title {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0 0 0.5rem;
+}
+
+.sa-confirm-list {
+  margin: 0 0 0.875rem;
+  padding-left: 1.125rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+/* ── btn-danger — not in index.css, defined here with the only screen that
+      needs it. Same geometry as .btn-secondary, red border and text, filling
+      only on hover so the resting state stays quiet. ── */
+.btn-danger {
+  background-color: rgba(220, 38, 38, 0.08);
+  color: #dc2626;
+  border: 1px solid rgba(220, 38, 38, 0.4);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: #dc2626;
+  color: #fff;
+  border-color: #dc2626;
+}
+
+.btn-danger:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* ── Loading ── */
+.sa-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 3.5rem 0;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}

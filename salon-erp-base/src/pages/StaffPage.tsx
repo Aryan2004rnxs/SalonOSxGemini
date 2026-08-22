@@ -5,6 +5,7 @@ import { UserPlus, Loader2, Copy, Check, X, Users, Clock, Building2, AlertCircle
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import StaffProfilePanel from './StaffProfilePanel';
+import type { FinanceScope, CustomerScope } from '../lib/capabilities';
 import './auth/auth.css';
 import './staff-profile.css';
 
@@ -18,13 +19,16 @@ interface StaffMember {
   is_active: boolean;
 }
 
-type InviteRole = 'OWNER' | 'MANAGER' | 'STAFF' | 'APPRENTICE';
+type InviteRole = 'OWNER' | 'MANAGER' | 'STAFF' | 'APPRENTICE' | 'RECEPTIONIST';
 
 interface InviteForm {
   fullName: string;
   phone: string;
   role: InviteRole;
   branchIds: string[];
+  /** RECEPTIONIST only. Mirror migration 043's defaults exactly. */
+  financeScope: FinanceScope;
+  customerScope: CustomerScope;
 }
 
 const ROLE_DESCRIPTIONS: Record<InviteRole, string> = {
@@ -32,6 +36,31 @@ const ROLE_DESCRIPTIONS: Record<InviteRole, string> = {
   MANAGER: 'Can view finances, manage staff & branches',
   STAFF: 'Can serve customers and view own performance',
   APPRENTICE: 'Limited access — learning & assisting',
+  RECEPTIONIST: 'A shared counter login for one shop — bills customers, never sees pay or the salon’s takings',
+};
+
+/**
+ * The front desk is invited on the SHOP'S OWN PHONE NUMBER, not a person's.
+ *
+ * Worth spelling out on the screen, because the tempting shortcut is actively dangerous: in
+ * this system a phone number IS an identity (Firebase OTP -> auth-bridge -> the JWT that every
+ * policy trusts), so putting the owner's number on the counter does not mean "a bit too much
+ * access", it means the counter *is* the owner — org-wide bills, payroll, price list.
+ */
+const DESK_PHONE_HINT =
+  'Use a phone number that belongs to this counter, not a person’s. It only needs to receive '
+  + 'one OTP when you set the device up.';
+
+const FINANCE_SCOPE_LABELS: Record<FinanceScope, string> = {
+  NONE: 'No money at all — bills and reprints only',
+  DRAWER: 'Cash to hand over, today only (recommended)',
+  BRANCH: 'The whole branch ledger and its history',
+};
+
+const CUSTOMER_SCOPE_LABELS: Record<CustomerScope, string> = {
+  NONE: 'None — bills stay anonymous',
+  SEARCH: 'Find one customer, phone number hidden (recommended)',
+  FULL: 'Browse the full customer list, numbers visible',
 };
 
 export default function StaffPage() {
@@ -41,8 +70,7 @@ export default function StaffPage() {
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [loadingStaff, setLoadingStaff] = useState(true);
   const [showInviteModal, setShowInviteModal] = useState(false);
-
-  const [inviteForm, setInviteForm] = useState<InviteForm>({ fullName: '', phone: '', role: 'STAFF', branchIds: [] });
+  const [inviteForm, setInviteForm] = useState<InviteForm>({ fullName: '', phone: '', role: 'STAFF', branchIds: [], financeScope: 'DRAWER', customerScope: 'SEARCH' });
   const [inviteLoading, setInviteLoading] = useState(false);
   const [inviteError, setInviteError] = useState('');
   const [generatedCode, setGeneratedCode] = useState('');
@@ -101,24 +129,53 @@ export default function StaffPage() {
     const branchId = workspace?.branchId;
     if (!workspace?.orgId) { setInviteError('No organization selected.'); setInviteLoading(false); return; }
 
+    const isDeskInvite = inviteForm.role === 'RECEPTIONIST';
+
     let finalBranchIds: string[] = [];
     if (inviteForm.role === 'OWNER') {
       finalBranchIds = [];
     } else if (isOwner) {
       if (inviteForm.branchIds.length === 0) { setInviteError('Please select at least one branch.'); setInviteLoading(false); return; }
+      // A counter belongs to one shop. The database refuses this too
+      // (trg_receptionist_invite_single_branch, migration 043) — the check is repeated here
+      // only so the message arrives before the round trip.
+      if (isDeskInvite && inviteForm.branchIds.length !== 1) {
+        setInviteError('A front desk belongs to one shop. Pick exactly one branch — create a separate counter login for each.');
+        setInviteLoading(false);
+        return;
+      }
       finalBranchIds = inviteForm.branchIds;
     } else {
       if (!branchId) { setInviteError('No branch selected. Please select a branch in settings first.'); setInviteLoading(false); return; }
       finalBranchIds = [branchId];
     }
 
-    const { data, error } = await supabase.rpc('generate_invite_code', {
-      p_org_id: workspace.orgId,
-      p_branch_ids: finalBranchIds,
-      p_phone_number: phone,
-      p_full_name: name,
-      p_role: inviteForm.role,
-    });
+    /**
+     * A desk seat goes through its own RPC (migration 043), not generate_invite_code.
+     *
+     * Two grants have to be decided at invite time and there is nowhere on `memberships` to
+     * put them yet — that row is created at redemption. generate_desk_invite carries them on
+     * the invite row and verify_and_accept_invite stamps them, so the counter is correct the
+     * first time it signs in rather than starting on defaults and being adjusted afterwards.
+     * It delegates the code and hashing to generate_invite_code, so there is still one
+     * implementation of those.
+     */
+    const { data, error } = isDeskInvite
+      ? await supabase.rpc('generate_desk_invite', {
+          p_org_id: workspace.orgId,
+          p_branch_id: finalBranchIds[0],
+          p_phone_number: phone,
+          p_full_name: name,
+          p_finance_scope: inviteForm.financeScope,
+          p_customer_scope: inviteForm.customerScope,
+        })
+      : await supabase.rpc('generate_invite_code', {
+          p_org_id: workspace.orgId,
+          p_branch_ids: finalBranchIds,
+          p_phone_number: phone,
+          p_full_name: name,
+          p_role: inviteForm.role,
+        });
     setInviteLoading(false);
     if (error) { setInviteError(error.message); return; }
     setGeneratedCode(data as string);
@@ -132,7 +189,7 @@ export default function StaffPage() {
 
   function resetInviteModal() {
     setShowInviteModal(false);
-    setInviteForm({ fullName: '', phone: '', role: 'STAFF', branchIds: [] });
+    setInviteForm({ fullName: '', phone: '', role: 'STAFF', branchIds: [], financeScope: 'DRAWER', customerScope: 'SEARCH' });
     setInviteError('');
     setGeneratedCode('');
     setCopied(false);
@@ -144,6 +201,9 @@ export default function StaffPage() {
       case 'MANAGER': return 'role-badge role-manager';
       case 'STAFF': return 'role-badge role-staff';
       case 'APPRENTICE': return 'role-badge role-apprentice';
+      // Reuses the apprentice swatch rather than adding a colour: both are "limited access",
+      // and a new token would need designing in index.css for one badge.
+      case 'RECEPTIONIST': return 'role-badge role-apprentice';
       default: return 'role-badge';
     }
   }
@@ -255,13 +315,13 @@ export default function StaffPage() {
         </div>
       )}
 
-      {/* Staff Profile Panel */}
-      {selectedMember && workspace?.orgId && (
+      {/* Performance only. `onStatusChange` is gone with the deactivate button it existed to
+          refresh — status now changes on /staff/:id/access, a real route, so returning here
+          remounts this component and `fetchStaff` runs anyway. */}
+      {selectedMember && (
         <StaffProfilePanel
           member={selectedMember}
-          orgId={workspace.orgId}
           onClose={() => setSelectedMember(null)}
-          onStatusChange={fetchStaff}
         />
       )}
 
@@ -330,15 +390,78 @@ export default function StaffPage() {
                   >
                     <option value="STAFF">Staff</option>
                     <option value="APPRENTICE">Apprentice</option>
+                    {/* Owner-only: generate_desk_invite refuses anybody else
+                        (is_current_org_owner), so offering it to a manager would be a dead
+                        option. Deciding what a shared terminal may see is the same class of
+                        decision as the price list and payroll, both of which are owner-only. */}
+                    {isOwner && <option value="RECEPTIONIST">Front desk (shared counter)</option>}
                     <option value="MANAGER">Manager</option>
                     <option value="OWNER">Owner</option>
                   </select>
                   <span className="auth-hint">{ROLE_DESCRIPTIONS[inviteForm.role]}</span>
                 </div>
 
+                {inviteForm.role === 'RECEPTIONIST' && (
+                  <>
+                    <div className="auth-field">
+                      <span className="auth-hint" style={{ display: 'block', marginTop: 0 }}>
+                        {DESK_PHONE_HINT}
+                      </span>
+                    </div>
+
+                    <div className="auth-field">
+                      <label className="auth-label">Money this counter can see</label>
+                      <select
+                        className="auth-input auth-select"
+                        value={inviteForm.financeScope}
+                        onChange={e => setInviteForm(p => ({ ...p, financeScope: e.target.value as FinanceScope }))}
+                        disabled={inviteLoading}
+                      >
+                        {(['NONE', 'DRAWER', 'BRANCH'] as FinanceScope[]).map(s => (
+                          <option key={s} value={s}>{FINANCE_SCOPE_LABELS[s]}</option>
+                        ))}
+                      </select>
+                      <span className="auth-hint">
+                        A counter needs to balance its cash drawer, which is not the same as
+                        knowing the shop’s takings. “Cash to hand over” tells them what should
+                        be in the box and nothing about how the salon is doing.
+                      </span>
+                    </div>
+
+                    <div className="auth-field">
+                      <label className="auth-label">Customer records</label>
+                      <select
+                        className="auth-input auth-select"
+                        value={inviteForm.customerScope}
+                        onChange={e => setInviteForm(p => ({ ...p, customerScope: e.target.value as CustomerScope }))}
+                        disabled={inviteLoading}
+                      >
+                        {(['NONE', 'SEARCH', 'FULL'] as CustomerScope[]).map(s => (
+                          <option key={s} value={s}>{CUSTOMER_SCOPE_LABELS[s]}</option>
+                        ))}
+                      </select>
+                      <span className="auth-hint">
+                        Searching for the person at the counter is the job. Being able to page
+                        through the whole list with numbers visible is how a client book walks
+                        out of the door — so those are separate settings.
+                      </span>
+                    </div>
+
+                    <div className="auth-field">
+                      <span className="auth-hint" style={{ display: 'block', marginTop: 0 }}>
+                        You can change both of these later: open this person from the team list
+                        and choose <strong>Access &amp; administration</strong>. They take effect
+                        the next time the counter loads a screen.
+                      </span>
+                    </div>
+                  </>
+                )}
+
                 {isOwner && inviteForm.role !== 'OWNER' && (
                   <div className="auth-field">
-                    <label className="auth-label">Assign Branches</label>
+                    <label className="auth-label">
+                      {inviteForm.role === 'RECEPTIONIST' ? 'Which shop is this counter in?' : 'Assign Branches'}
+                    </label>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.25rem' }}>
                       {branches.map(branch => (
                         <label key={branch.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', cursor: 'pointer' }}>
@@ -346,6 +469,15 @@ export default function StaffPage() {
                             type="checkbox"
                             checked={inviteForm.branchIds.includes(branch.id)}
                             onChange={e => {
+                              // A counter is one shop, so ticking a second branch REPLACES the
+                              // first rather than adding to it. Same rule as the DB trigger and
+                              // the submit guard; expressed here as behaviour instead of an
+                              // error, because being told off for doing something the checkbox
+                              // let you do is the worse version.
+                              if (inviteForm.role === 'RECEPTIONIST') {
+                                setInviteForm(p => ({ ...p, branchIds: e.target.checked ? [branch.id] : [] }));
+                                return;
+                              }
                               if (e.target.checked) setInviteForm(p => ({ ...p, branchIds: [...p.branchIds, branch.id] }));
                               else setInviteForm(p => ({ ...p, branchIds: p.branchIds.filter(id => id !== branch.id) }));
                             }}

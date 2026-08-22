@@ -1,9 +1,19 @@
+/**
+ * What a team member DID. Performance only.
+ *
+ * The administrative controls that used to live here — deactivate/activate, and the copyable
+ * user ID — moved to StaffAccessPage (`/staff/:membershipId/access`). "Deactivate" in
+ * particular sat in the hero of a panel you open to glance at a stylist's revenue, guarded by
+ * two `window.confirm()` boxes, which on a shared salon tablet are the prompts people learn to
+ * dismiss unread. Locking a working employee out of the till mid-shift should not be one
+ * mis-tap from a chart. See that file's header for the rest of the reasoning.
+ */
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import {
   X, Phone, Mail, IndianRupee, Users, Scissors,
-  TrendingUp, Copy, Check, Loader2, Hash, Calendar,
-  Power, PowerOff
+  TrendingUp, Loader2, Calendar, ShieldCheck,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -80,14 +90,15 @@ function getDateRange(filter: Filter, customStart: string, customEnd: string): [
 
 interface Props {
   member: StaffMember;
-  orgId: string;
   onClose: () => void;
-  onStatusChange?: () => void;
 }
 
-export default function StaffProfilePanel({ member, onClose, onStatusChange }: Props) {
+export default function StaffProfilePanel({ member, onClose }: Props) {
   const { workspace } = useAuth();
-  const isOwnerOrManager = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
+  const navigate = useNavigate();
+  // Only an OWNER can reach the access screen: `set_membership_access` is gated on
+  // `is_current_org_owner()`, so offering it to a manager would be a dead end.
+  const isOwner = workspace?.role === 'OWNER';
 
   const [filter, setFilter]           = useState<Filter>('week');
   const [customStart, setCustomStart] = useState('');
@@ -98,34 +109,6 @@ export default function StaffProfilePanel({ member, onClose, onStatusChange }: P
   const [servedServices, setServedServices] = useState<ServedService[]>([]);
   const [displayLimit, setDisplayLimit] = useState(5);
   const [loading, setLoading]         = useState(true);
-  const [copied, setCopied]           = useState(false);
-
-  const [isActive, setIsActive] = useState(member.is_active);
-  const [updatingStatus, setUpdatingStatus] = useState(false);
-
-  async function toggleStatus() {
-    if (!isOwnerOrManager) return;
-
-    if (isActive) {
-      const firstConfirm = window.confirm(`Are you sure you want to deactivate ${member.full_name}?`);
-      if (!firstConfirm) return;
-      
-      const secondConfirm = window.confirm(`WARNING: This will lock ${member.full_name} out of the system and they won't be able to log in or process transactions. Are you absolutely sure?`);
-      if (!secondConfirm) return;
-    }
-
-    setUpdatingStatus(true);
-    const newStatus = !isActive;
-    const { error } = await supabase
-      .from('memberships')
-      .update({ is_active: newStatus })
-      .eq('id', member.id);
-    if (!error) {
-      setIsActive(newStatus);
-      if (onStatusChange) onStatusChange();
-    }
-    setUpdatingStatus(false);
-  }
 
   const serviceSummary = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -208,15 +191,6 @@ export default function StaffProfilePanel({ member, onClose, onStatusChange }: P
     if (customStart && customEnd) fetchData();
   }
 
-  const shortId = member.user_id.slice(0, 8).toUpperCase();
-  function copyId() {
-    navigator.clipboard.writeText(member.user_id);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
-
-
-
   const FILTER_LABELS: Record<Filter, string> = {
     today: 'Today',
     week:  'This Week',
@@ -243,7 +217,7 @@ export default function StaffProfilePanel({ member, onClose, onStatusChange }: P
             <div className="sp-hero-info">
               <div className="sp-hero-name" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 {member.full_name}
-                {!isActive && (
+                {!member.is_active && (
                   <span style={{ fontSize: '0.625rem', padding: '0.125rem 0.375rem', background: 'var(--bg-tertiary)', color: 'var(--text-secondary)', borderRadius: '4px', border: '1px solid var(--border-color)', fontWeight: 600 }}>INACTIVE</span>
                 )}
               </div>
@@ -252,31 +226,20 @@ export default function StaffProfilePanel({ member, onClose, onStatusChange }: P
                 {member.phone_number && <span><Phone size={11} /> +91 {member.phone_number}</span>}
                 {member.email        && <span><Mail size={11} /> {member.email}</span>}
               </div>
-              <button className="sp-info-pill" onClick={copyId} title="Copy full ID">
-                <Hash size={9} />{shortId}{copied ? <Check size={9} /> : <Copy size={9} />}
-              </button>
-            </div>
-            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-              {isOwnerOrManager && (
+              {/* A link, not a control. Nothing on this panel changes permissions any more —
+                  the destructive and privilege-granting actions are one deliberate navigation
+                  away, on a screen with room to say what each of them does. */}
+              {isOwner && (
                 <button
-                  className="btn btn-secondary btn-sm"
-                  onClick={toggleStatus}
-                  disabled={updatingStatus}
-                  style={{
-                    padding: '0.375rem 0.625rem',
-                    color: isActive ? 'var(--text-secondary)' : '#16a34a',
-                    borderColor: isActive ? 'var(--border-color)' : '#16a34a',
-                    background: isActive ? 'var(--bg-tertiary)' : 'rgba(22, 163, 74, 0.1)'
-                  }}
+                  className="sp-info-pill sp-info-pill-action"
+                  onClick={() => navigate(`/staff/${member.id}/access`)}
+                  title="Deactivate, and set what a front desk can see"
                 >
-                  {updatingStatus ? <Loader2 size={14} className="auth-spinner" /> : (isActive ? <PowerOff size={14} /> : <Power size={14} />)}
-                  <span style={{ fontSize: '0.75rem', marginLeft: '0.25rem' }}>
-                    {isActive ? 'Deactivate' : 'Activate'}
-                  </span>
+                  <ShieldCheck size={10} />Access &amp; administration
                 </button>
               )}
-              <button className="sp-close-btn" onClick={onClose}><X size={16} /></button>
             </div>
+            <button className="sp-close-btn" onClick={onClose}><X size={16} /></button>
           </div>
 
           {/* ── Filter tabs ── */}

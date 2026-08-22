@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Hexagon, Scissors, Users, IndianRupee, ChevronRight, Settings, Plus, Building2, User, BarChart2, Bell, Sparkles, Calendar, Clock } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -62,7 +62,17 @@ function getDynamicGreeting() {
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('home');
+  const location = useLocation();
+  /**
+   * The tabs are component state, not URL segments, so leaving Dashboard for a real route and
+   * coming back would always land on Home. A screen that navigates here can name the tab it
+   * wants restored — `navigate('/', { state: { tab: 'staff' } })` — which is what the Back
+   * button on the staff access page uses. Read once, as the initial value: this must not fight
+   * the user for control of the tab on every render.
+   */
+  const [activeTab, setActiveTab] = useState<string>(
+    () => (location.state as { tab?: string } | null)?.tab ?? 'home',
+  );
   const [todaysRevenue, setTodaysRevenue] = useState(0);
   const [todaysWalkins, setTodaysWalkins] = useState(0);
   const [recentTx, setRecentTx] = useState<RecentTransaction[]>([]);
@@ -76,6 +86,23 @@ export default function Dashboard() {
   const { showToast } = useToast();
 
   const isOwnerOrManager = workspace?.role === 'OWNER' || workspace?.role === 'MANAGER';
+
+  /**
+   * A front desk should never reach this screen — App.tsx routes RECEPTIONIST to
+   * PureBillingShell on both plans. This guard exists anyway, because of what the stat below
+   * actually is.
+   *
+   * "Today's Revenue" is an UNFILTERED `sum(total_amount)` over invoices, scoped entirely by
+   * Invoices_Select. For a stylist that policy narrows to `created_by_user_id = auth.uid()`,
+   * so "My Revenue" is honest. A desk raises EVERY bill in the shop, so the identical query
+   * silently becomes the shop's whole day — under a label that says "My". Migration 043's
+   * horizon keeps it to today but does nothing about the total, because a day total IS the
+   * thing finance_scope withholds.
+   *
+   * So: one route change away from a shared counter screen showing the takings, with no error
+   * and nothing to notice. Cheap to prevent here rather than depend on routing staying put.
+   */
+  const isDesk = workspace?.role === 'RECEPTIONIST';
   const [displayName, setDisplayName] = useState('there');
   const greeting = useMemo(() => getDynamicGreeting(), []);
   const [isTestAccount, setIsTestAccount] = useState<boolean>(false);
@@ -252,8 +279,10 @@ export default function Dashboard() {
 
       if (!error && data) {
         setTodaysWalkins(count || data.length);
+        // Bill COUNT is a workload number and fine to show anybody. The MONEY total is not —
+        // see `isDesk` above for why this one line is the whole shop's takings for a counter.
         const revenue = data.reduce((sum, inv) => sum + Number(inv.total_amount), 0);
-        setTodaysRevenue(revenue);
+        setTodaysRevenue(isDesk ? 0 : revenue);
       }
 
       // Fetch recent completed transactions (exclude drafts, voided, and refunded)
@@ -296,7 +325,7 @@ export default function Dashboard() {
     if (activeTab === 'home') {
       fetchStats();
     }
-  }, [workspace?.orgId, workspace?.branchId, activeTab]);
+  }, [workspace?.orgId, workspace?.branchId, activeTab, isDesk]);
 
   return (
     <div className="app-container">
@@ -444,15 +473,17 @@ export default function Dashboard() {
               </div>
             ) : (
               <div className="dashboard-grid">
-                <div className="glass-panel stat-card">
-                  <span className="stat-label">{isOwnerOrManager ? "Today's Revenue" : "My Revenue"}</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                    <IndianRupee size={18} style={{ color: 'var(--text-tertiary)' }} />
-                    <span className="stat-value">{todaysRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
+                {!isDesk && (
+                  <div className="glass-panel stat-card">
+                    <span className="stat-label">{isOwnerOrManager ? "Today's Revenue" : "My Revenue"}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                      <IndianRupee size={18} style={{ color: 'var(--text-tertiary)' }} />
+                      <span className="stat-value">{todaysRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
+                    </div>
                   </div>
-                </div>
+                )}
                 <div className="glass-panel stat-card">
-                  <span className="stat-label">{isOwnerOrManager ? "Walk-ins" : "My Walk-ins"}</span>
+                  <span className="stat-label">{isOwnerOrManager ? "Walk-ins" : isDesk ? "Bills today" : "My Walk-ins"}</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
                     <Users size={18} style={{ color: 'var(--text-tertiary)' }} />
                     <span className="stat-value">{todaysWalkins}</span>

@@ -6,6 +6,7 @@ import { Banknote, Smartphone, CreditCard, Wallet, Calendar, X, Filter, FilePen,
 import InvoiceEditModal from '../components/InvoiceEditModal';
 import InvoiceHistoryModal from '../components/InvoiceHistoryModal';
 import { fetchInvoiceDetail } from '../services/invoiceEditService';
+import { capabilitiesFor } from '../lib/capabilities';
 import './finance.css';
 
 type PaymentMethod = 'CASH' | 'UPI' | 'CARD' | 'WALLET';
@@ -135,9 +136,34 @@ export default function FinancePage() {
    * the ledger's owner-facing columns need.
    */
   const isStaffView = workspace?.role === 'STAFF' || workspace?.role === 'APPRENTICE';
-  
-  // Filters
-  const [dateFilter, setDateFilter] = useState<'today' | 'yesterday' | 'week' | 'month' | 'custom'>('week');
+
+  /**
+   * The front desk is a THIRD view, and it had to be, because it falls through both of the
+   * branches above into the owner one.
+   *
+   * `isStaffView` names two roles literally, so a RECEPTIONIST matched neither and got the
+   * owner/manager path: "Total Collected", the whole ledger, and a date-range picker back to
+   * the beginning of the salon. And it is not the query that made that dangerous, it is
+   * Invoices_Select — non-owners are scoped to `created_by_user_id = auth.uid()`, which is
+   * the privacy control for a stylist and the opposite for a desk, because the desk raises
+   * EVERY bill in the shop.
+   *
+   * Migration 043's horizon policies mean the rows genuinely stop at today for a DRAWER seat,
+   * so this branch is not what withholds them. What it does is stop the screen offering
+   * controls the server will answer with nothing, and swap the headline from a day's takings
+   * to the only figure a counter actually needs: what should be in the drawer.
+   */
+  const caps = capabilitiesFor(workspace?.planCode, workspace?.role, {
+    financeScope: workspace?.financeScope,
+    customerScope: workspace?.customerScope,
+  });
+  const isDeskView = workspace?.role === 'RECEPTIONIST' && !caps.canSeeBranchLedger;
+
+  // Filters. A desk seat starts on — and stays on — today: every other range is empty by
+  // policy, and a picker that returns nothing reads as a broken screen rather than a rule.
+  const [dateFilter, setDateFilter] = useState<'today' | 'yesterday' | 'week' | 'month' | 'custom'>(
+    workspace?.role === 'RECEPTIONIST' ? 'today' : 'week'
+  );
   const [customDateRange, setCustomDateRange] = useState<{from: string, to: string}>({ from: '', to: '' });
   const [showCustomDateModal, setShowCustomDateModal] = useState(false);
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | 'ALL'>('ALL');
@@ -155,10 +181,42 @@ export default function FinancePage() {
   // History Modal
   const [historyInvoice, setHistoryInvoice] = useState<Invoice | null>(null);
 
+  /**
+   * Shift reconciliation, straight from get_desk_drawer_summary() (migration 043).
+   *
+   * Deliberately NOT computed client-side from `invoices`. Summing rows here would produce a
+   * day's takings — the number finance_scope exists to withhold — whereas the RPC answers the
+   * narrower question the counter actually has: how much CASH should physically be in the
+   * drawer at handover. Card and UPI settle into the owner's account and need no counting
+   * here, so they are shown separately and never rolled into a headline.
+   */
+  const [drawer, setDrawer] = useState<{
+    bill_count: number;
+    cash_to_hand_over: number;
+    by_method: Record<string, number>;
+  } | null>(null);
+
   useEffect(() => {
     setDisplayedCount(7);
     fetchInvoices();
   }, [workspace?.orgId, workspace?.branchId, isStaffView, dateFilter, statusFilter, customDateRange.from, customDateRange.to]);
+
+  useEffect(() => {
+    // No synchronous setState on the non-desk path: `drawer` is only ever READ behind
+    // isDeskView (see the snapshot memo), so leaving a stale value here is unobservable and
+    // clearing it eagerly would just be a cascading render.
+    if (!isDeskView || !workspace?.branchId) return;
+    let cancelled = false;
+    (async () => {
+      const { data, error } = await supabase.rpc('get_desk_drawer_summary');
+      if (cancelled) return;
+      // An error here is almost always PGRST202 — the function does not exist yet, i.e. 043
+      // is not applied. Same deploy-order tolerance the rest of this app uses: fall back to a
+      // zeroed card rather than blanking Finance for a seat that can still read its own bills.
+      setDrawer(error ? null : (data as typeof drawer));
+    })();
+    return () => { cancelled = true; };
+  }, [isDeskView, workspace?.branchId, invoices]);
 
   async function fetchInvoices() {
     if (!workspace?.orgId) return;
@@ -248,6 +306,21 @@ export default function FinancePage() {
    * rows for the others on purpose.
    */
   const snapshot = useMemo(() => {
+    // The desk headline comes from Postgres, not from summing these rows — see the `drawer`
+    // state above for why. Until the RPC answers, show zero rather than a client-side total
+    // that would momentarily be the shop's takings.
+    if (isDeskView) {
+      const by = drawer?.by_method ?? {};
+      return {
+        total: Number(drawer?.cash_to_hand_over ?? 0),
+        methods: [
+          { id: 'upi', label: 'UPI', value: Number(by.UPI ?? 0), color: '#16a34a' },
+          { id: 'card', label: 'Card', value: Number(by.CARD ?? 0), color: '#2563eb' },
+          { id: 'wallet', label: 'Wallet', value: Number(by.WALLET ?? 0), color: '#7c3aed' },
+        ].sort((a, b) => b.value - a.value),
+      };
+    }
+
     let total = 0;
     let cash = 0;
     let upi = 0;
@@ -271,7 +344,7 @@ export default function FinancePage() {
     ].sort((a, b) => b.value - a.value);
 
     return { total, methods };
-  }, [invoices, isStaffView]);
+  }, [invoices, isStaffView, isDeskView, drawer]);
 
   const openModal = useCallback(async (invoice: Invoice, mode: 'EDIT' | 'VOID' | 'REFUND') => {
     try {
@@ -307,13 +380,20 @@ export default function FinancePage() {
             <div className="glass-panel snapshot-card total">
               {/* Two different claims, so two different words. "Total Collected" is the drawer;
                   "My services" is what this person did, on anyone's ticket. */}
-              <span className="snapshot-label">{isStaffView ? 'My services' : 'Total Collected'}</span>
+              <span className="snapshot-label">
+                {isDeskView ? 'Cash to hand over' : isStaffView ? 'My services' : 'Total Collected'}
+              </span>
               <span className="snapshot-value">₹{snapshot.total.toLocaleString('en-IN')}</span>
+              {isDeskView && (
+                <span className="snapshot-label" style={{ fontWeight: 400, opacity: 0.75 }}>
+                  {drawer?.bill_count ?? 0} {drawer?.bill_count === 1 ? 'bill' : 'bills'} · your shift today
+                </span>
+              )}
             </div>
             {snapshot.methods.map(m => (
               <div key={m.id} className="glass-panel snapshot-card">
                 <span className="snapshot-label" style={{ color: m.color }}>
-                  {m.label}{isStaffView ? ' · billed by me' : ''}
+                  {m.label}{isStaffView ? ' · billed by me' : ''}{isDeskView ? ' · already settled' : ''}
                 </span>
                 <span className="snapshot-value">₹{m.value.toLocaleString('en-IN')}</span>
               </div>
@@ -326,7 +406,17 @@ export default function FinancePage() {
       <div className="finance-filters-container" style={{ position: 'sticky', top: 0, zIndex: 10, background: 'var(--bg-primary)', display: 'flex', gap: '0.5rem', alignItems: 'center', margin: '0 -1.25rem 0 -1.25rem', padding: '0 1.25rem', borderBottom: '1px solid var(--border-color)' }}>
         
         <div className="finance-filters" style={{ flex: 1, display: 'flex', gap: '0.5rem', overflowX: 'auto', padding: '0.75rem 0', scrollbarWidth: 'none', WebkitOverflowScrolling: 'touch', margin: 0, border: 'none', paddingLeft: 0, paddingRight: 0 }}>
-          <button 
+          {/* A desk seat gets a label instead of a range picker. Every other range returns
+              nothing by policy (migration 043's horizon), and an enabled control that
+              silently yields an empty list reads as a bug rather than as a rule — so say
+              what the rule is. */}
+          {isDeskView ? (
+            <span className="filter-chip active" style={{ pointerEvents: 'none' }}>
+              Today · your shift
+            </span>
+          ) : (
+          <>
+          <button
             className={`filter-chip ${dateFilter === 'today' ? 'active' : ''}`}
             onClick={() => setDateFilter('today')}
           >
@@ -363,6 +453,8 @@ export default function FinancePage() {
               }
             </button>
           </div>
+          </>
+          )}
         </div>
         
         <div style={{ position: 'relative', display: 'flex', alignItems: 'center', padding: '0.75rem 0' }}>

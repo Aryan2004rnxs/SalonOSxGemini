@@ -171,11 +171,17 @@ export default function PureBillPage() {
 
       const [catRes, staffRes, setRes] = await Promise.all([
         q,
+        // A front desk is not a stylist, so it must not be offered as one — commission
+        // follows whoever performed the service, and a till performs nothing.
+        // create_walkin_bill refuses it server-side via role_performs_services() (migration
+        // 044); this only keeps it out of the dropdown. Note it filters RECEPTIONIST alone
+        // and NOT owners: owners perform more line items than staff on this data.
         supabase
           .from('memberships')
           .select('user_id, users(full_name)')
           .eq('org_id', workspace.orgId)
-          .eq('is_active', true),
+          .eq('is_active', true)
+          .neq('role', 'RECEPTIONIST'),
         // No row is the normal case, not an error — see SalonSettings. maybeSingle() rather than
         // single() so an absent row does not log a PostgREST 406 on every bill.
         workspace.branchId

@@ -393,11 +393,16 @@ export default function NewWalkInPage() {
     }
     async function fetchStaff() {
       if (!workspace?.orgId) return;
+      // RECEPTIONIST excluded: a front desk performs no services, so offering it here would
+      // let commission be attributed to a till. create_walkin_bill refuses it server-side
+      // (role_performs_services, migration 044) — this keeps it out of the picker. Owners are
+      // deliberately NOT excluded; they perform more line items than staff on live data.
       const { data } = await supabase
         .from('memberships')
         .select('user_id, users(full_name)')
         .eq('org_id', workspace.orgId)
-        .eq('is_active', true);
+        .eq('is_active', true)
+        .neq('role', 'RECEPTIONIST');
 
       if (data) {
         setStaffMembers((data as unknown as { user_id: string; users: { full_name: string | null } | null }[]).map(m => ({

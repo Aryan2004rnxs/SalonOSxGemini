@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { logout as firebaseLogout, initTokenRefresh, refreshSupabaseToken } from '../lib/phoneAuth';
-import type { PlanCode } from '../lib/capabilities';
+import type { PlanCode, FinanceScope, CustomerScope } from '../lib/capabilities';
 
 type WorkspaceState =
   | 'loading'
@@ -38,6 +38,21 @@ export interface WorkspaceInfo {
    * workflow_mode says. Advisory only — the server gates the data. See lib/capabilities.ts.
    */
   planCode: PlanCode;
+  /**
+   * Front-desk seat grants (migration 043), read from the caller's `memberships` row.
+   * `null` for every role other than RECEPTIONIST.
+   *
+   * Read from the TABLE and not from a JWT claim, deliberately, matching what
+   * `current_finance_scope()` does server-side. Tokens live 48 hours here, so a claim would
+   * keep a revoked grant rendering for two days after an owner turned it off — the same
+   * staleness that made migration 037 introduce `is_current_org_owner()`. One extra parallel
+   * query per resolve is a cheap price for the screen and the server agreeing.
+   *
+   * Advisory only, as ever: the horizon policies in 043 and the scalar inside
+   * `get_my_bill_feed` in 044 are what actually withhold the rows.
+   */
+  financeScope: FinanceScope | null;
+  customerScope: CustomerScope | null;
 }
 
 interface AuthState {
@@ -58,16 +73,20 @@ interface AuthContextType extends AuthState {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 /**
- * Bumped to -v2 when planCode joined WorkspaceInfo (migration 027).
+ * Bumped to -v3 when financeScope/customerScope joined WorkspaceInfo (migration 043).
+ * Previously -v2, for planCode (migration 027).
  *
  * This is not housekeeping. The cached object is read synchronously on mount and rendered
- * before the network resolves, so a v1 cache would hand App.tsx a workspace with
- * `planCode: undefined` on every warm start — which renders the full Dashboard to a Counter
- * salon until the fetch lands. Changing the key discards those caches instead of migrating
- * them, which is right: one cold resolve is cheaper than a shape-migration path nobody will
- * maintain. Bump it again the next time WorkspaceInfo gains a field that gates rendering.
+ * before the network resolves, so a v2 cache would hand App.tsx a workspace with
+ * `financeScope: undefined` on every warm start. `capabilitiesFor` defaults an undefined
+ * scope to DRAWER, so the *safe* direction — but a front desk would flicker through a
+ * drawer-scoped Finance screen even where its owner had granted BRANCH, and the reverse
+ * mistake in some future field would flash real revenue onto a shared counter screen.
+ * Changing the key discards those caches instead of migrating them, which is right: one cold
+ * resolve is cheaper than a shape-migration path nobody will maintain. Bump it again the next
+ * time WorkspaceInfo gains a field that gates rendering.
  */
-const WORKSPACE_CACHE_KEY = 'hivance-workspace-cache-v2';
+const WORKSPACE_CACHE_KEY = 'hivance-workspace-cache-v3';
 
 function getCachedWorkspace(): { workspace: WorkspaceInfo; workspaceState: 'ready' } | null {
   try {
@@ -104,6 +123,8 @@ async function fetchWorkspaceDetails(
   enableWallets: boolean;
   enableWhatsapp: boolean;
   planCode: PlanCode;
+  financeScope: FinanceScope | null;
+  customerScope: CustomerScope | null;
 }> {
   let orgName = '';
   let branchName = '';
@@ -153,7 +174,42 @@ async function fetchWorkspaceDetails(
     return supabase.from('branches').select(BRANCH_COLS).eq('id', branchId).single();
   };
 
-  const [orgResult, branchResult] = await Promise.all([orgPromise, fetchBranch()]);
+  /**
+   * The caller's own membership row, for the front-desk seat grants.
+   *
+   * Same deploy-order tolerance as fetchBranch above and for the same reason: this app
+   * auto-deploys on push to main while migrations are applied by hand, so there is a window
+   * where this bundle is live and `memberships.finance_scope` is not. 42703 =
+   * undefined_column; retry without the two columns so the window costs nothing. Any other
+   * error (RLS, network, no row) is left alone — a missing row simply means no grants.
+   */
+  const fetchSeat = async () => {
+    if (!userId) return null;
+    const withScopes = await supabase
+      .from('memberships')
+      .select('finance_scope, customer_scope')
+      .eq('org_id', orgId)
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (withScopes.error?.code !== '42703') return withScopes;
+    return { data: null, error: null };
+  };
+
+  const [orgResult, branchResult, seatResult] = await Promise.all([
+    orgPromise,
+    fetchBranch(),
+    fetchSeat(),
+  ]);
+
+  const seatRow = (seatResult && !seatResult.error ? seatResult.data : null) as
+    | { finance_scope?: FinanceScope | null; customer_scope?: CustomerScope | null }
+    | null;
+  // NULL in the column means "use the role default", which capabilitiesFor resolves — so
+  // null is passed through rather than defaulted here. One place decides the defaults, and
+  // it is the one that also knows the role.
+  const financeScope = seatRow?.finance_scope ?? null;
+  const customerScope = seatRow?.customer_scope ?? null;
 
   if (!orgResult.error && orgResult.data?.name) {
     orgName = orgResult.data.name;
@@ -184,7 +240,10 @@ async function fetchWorkspaceDetails(
     orgName = (membership as unknown as { organizations: { name: string } | null } | null)?.organizations?.name ?? '';
   }
 
-  return { orgName, branchName, salonType, workflowMode, enableWallets, enableWhatsapp, planCode };
+  return {
+    orgName, branchName, salonType, workflowMode, enableWallets, enableWhatsapp, planCode,
+    financeScope, customerScope,
+  };
 }
 
 /**
@@ -333,6 +392,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           enableWallets: details.enableWallets,
           enableWhatsapp: details.enableWhatsapp,
           planCode: details.planCode,
+          financeScope: details.financeScope,
+          customerScope: details.customerScope,
         };
         cacheWorkspace(workspace);
         setState({ user, session, workspaceState: 'ready', memberships: [], workspace });
@@ -420,6 +481,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             enableWallets: details.enableWallets,
             enableWhatsapp: details.enableWhatsapp,
             planCode: details.planCode,
+            financeScope: details.financeScope,
+            customerScope: details.customerScope,
           };
           cacheWorkspace(workspace);
           setState({ user: activeUser, session: activeSession, workspaceState: 'ready', memberships: [], workspace });
@@ -440,6 +503,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             // failure than briefly showing Counter salons a tab whose data the server
             // already refuses to return.
             planCode: 'FULL',
+            // Fail CLOSED here, the opposite of planCode above, because the two mistakes
+            // are not the same size. Guessing FULL wrongly shows a Counter salon a tab
+            // whose data the server refuses; guessing the seat's finance scope wrongly
+            // would print the shop's takings on a shared counter screen. null makes
+            // capabilitiesFor fall back to the role default, which for a desk is DRAWER.
+            financeScope: null,
+            customerScope: null,
           };
           cacheWorkspace(workspace);
           setState({ user, session, workspaceState: 'ready', memberships: [], workspace });
@@ -627,6 +697,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Branch-switching matters here: an org can hold a Counter branch and a Full branch,
       // so the shell has to change as they switch, not only at sign-in.
       planCode: details.planCode,
+      financeScope: details.financeScope,
+      customerScope: details.customerScope,
     };
     cacheWorkspace(workspace);
     setState({ user: finalSession.user, session: finalSession, workspaceState: 'ready', memberships: [], workspace });
