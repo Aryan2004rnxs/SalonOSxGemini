@@ -21,17 +21,17 @@
     "06-grants.md": "981ea68d5cd02efc80237246fc3235090dca38549764a66d1ad2eccd90d0b241",
     "07-role-matrix.md": "d43923e076c84295606ce6640902538b3695042cd46f9a5043d233f9f093c58c",
     "08-impact.md": "4efb99a7146a016baa1a15e3b9719087ee9bd074e8ee31388d075035a7207c61",
-    "09-drift.md": "ab9795b1f8a5d7b8ec45f8d23823a000a79d1892908f80c3aa0cb3b2e0bd4227",
+    "09-drift.md": "b0fd16812b1f2834d54c4b3b645f1b7001369212eb180691aa2c33a40fef3310",
     "10-reuse.md": "8d3ce2adee3dec8573d28b1a45944a9c8377f1957bff34b4788051f81837e065",
     "11-security.md": "3ef48c7ddfcc40d32c7cc0d1b4f71e34fafff80c03c67940eb6eeb820949faa9"
   },
-  "generated_at": "2026-08-22T10:56:25+00:00",
+  "generated_at": "2026-08-22T11:08:45+00:00",
   "generator": "scripts/snapshot_db.py",
-  "git_sha": "870784fe749c2058f343da3f0e21408bf81b470f",
+  "git_sha": "616957bd76ce9bb8bfa9cddafbd3ade626d11322",
   "owned_schemas": [
     "public",
     "ai"
   ],
   "postgres_version": "PostgreSQL 17.6",
-  "snapshot_json_sha256": "2ad6c7e8bb6c367a759464b302273aee6f198d7c06e4e81c36bd4b0f7d037af9"
+  "snapshot_json_sha256": "afb80b03b39a0e484313594d48e8677c122f95c6bbf3424a6c41a98bdc91d366"
 }

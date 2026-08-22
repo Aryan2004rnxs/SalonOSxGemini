@@ -15,7 +15,7 @@ that bucket is the argument for adding a real ledger.
 | `CONFIRMED_ABSENT` | 1 |
 | `CONFIRMED_PRESENT` | 62 |
 | `PARTIAL` | 6 |
-| `UNDETECTABLE` | 5 |
+| `UNDETECTABLE` | 6 |
 
 Existence is checked across **every** schema, not just `public`/`ai`, so a
 migration targeting `storage.objects` is not misreported as unapplied.
@@ -77,6 +77,7 @@ migration targeting `storage.objects` is not misreported as unapplied.
 | `salon-erp-base/docs/migrations/042_receptionist_enum.sql` | `UNDETECTABLE` | 0 |  |
 | `salon-erp-base/docs/migrations/043_fix_attendance_rls_policies.sql` | `CONFIRMED_PRESENT` | 11 |  |
 | `salon-erp-base/docs/migrations/043_receptionist_seat.sql` | `CONFIRMED_PRESENT` | 26 |  |
+| `salon-erp-base/docs/migrations/044_add_attendance_unique_constraint.sql` | `UNDETECTABLE` | 0 |  |
 | `salon-erp-base/docs/migrations/044_receptionist_function_widening.sql` | `CONFIRMED_PRESENT` | 9 |  |
 | `salon-erp-base/docs/migrations/045_invoice_indexes.sql` | `UNDETECTABLE` | 0 |  |
 | `salon-erp-base/docs/migrations/046_receptionist_audit_fixes.sql` | `CONFIRMED_PRESENT` | 8 |  |
@@ -142,6 +143,11 @@ some objects exist: either half-applied, or a later migration superseded part of
 **Present live:** `columns:staff_salary_rules.effective_to`, `columns:staff_salary_rules.pay_cycle_days`, `columns:staff_salary_rules.pay_cycle_type`, `functions:compute_payroll_core`, `functions:create_salary_rule`, `functions:finalise_payroll_run`, `functions:get_effective_salary_rules`, `functions:get_my_salary_rules`, `functions:get_salary_rule_segments`, `functions:prorate_flat_base`, `functions:salary_rule_is_locked`, `functions:salary_rule_range_is_locked`, `functions:split_by_calendar_month`, `functions:tg_salary_rules_immutable_identity`, `functions:tg_salary_rules_no_overlap`, `functions:update_salary_rule`, `policies:staff_salary_rules.Salary_Rules_Delete`, `policies:staff_salary_rules.Salary_Rules_Insert`, `policies:staff_salary_rules.Salary_Rules_Select`, `policies:staff_salary_rules.Salary_Rules_Update`
 
 ### `salon-erp-base/docs/migrations/042_receptionist_enum.sql` — `UNDETECTABLE`
+
+file creates nothing introspectable (grants, comments, DO blocks, or data-only) — cannot be verified without a migration ledger
+
+
+### `salon-erp-base/docs/migrations/044_add_attendance_unique_constraint.sql` — `UNDETECTABLE`
 
 file creates nothing introspectable (grants, comments, DO blocks, or data-only) — cannot be verified without a migration ledger
 

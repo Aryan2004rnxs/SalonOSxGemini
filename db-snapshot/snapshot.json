@@ -1105,6 +1105,16 @@
       },
       {
         "absent": [],
+        "claimed": 0,
+        "confidence": "file creates nothing introspectable (grants, comments, DO blocks, or data-only) \u2014 cannot be verified without a migration ledger",
+        "file": "salon-erp-base/docs/migrations/044_add_attendance_unique_constraint.sql",
+        "outside_dumped_scope": [],
+        "policies_dropped_in_file": [],
+        "present": [],
+        "verdict": "UNDETECTABLE"
+      },
+      {
+        "absent": [],
         "claimed": 9,
         "confidence": "every claimed object exists live",
         "file": "salon-erp-base/docs/migrations/044_receptionist_function_widening.sql",
@@ -1715,7 +1725,7 @@
       "CONFIRMED_ABSENT": 1,
       "CONFIRMED_PRESENT": 62,
       "PARTIAL": 6,
-      "UNDETECTABLE": 5
+      "UNDETECTABLE": 6
     }
   },
   "functions": [
