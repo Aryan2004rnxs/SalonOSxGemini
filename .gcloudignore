@@ -22,6 +22,10 @@ node_modules/
 **/.mypy_cache/
 **/.ruff_cache/
 
+# Generated DB documentation. Committed to git on purpose (the diff is the record of
+# what each migration changed) but never needed inside a container image.
+db-snapshot/
+
 # Build artifacts
 **/dist/
 **/build/
