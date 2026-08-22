@@ -65,6 +65,9 @@ interface Member {
 interface AssignedBranch {
   id: string;
   name: string;
+  /** The branch's OWN plan, which is not necessarily the plan of the branch the owner is
+   *  standing in while they read this screen. An org can hold a Counter shop and a Full shop. */
+  planCode: string | null;
 }
 
 /* PostgREST row shapes. Written out rather than reached for with `any`, because these three are
@@ -82,7 +85,7 @@ interface MembershipRow {
   users: { full_name: string | null; phone_number: string | null; email: string | null } | null;
 }
 
-interface BranchRow { id: string; name: string; org_id: string }
+interface BranchRow { id: string; name: string; org_id: string; plan_code: string | null }
 interface SbaRow { branch_id: string; branches: BranchRow | null }
 
 /** What `set_membership_access()` returns. Applied to local state so the screen shows what the
@@ -177,6 +180,10 @@ export default function StaffAccessPage() {
 
   const isDesk = member?.role === 'RECEPTIONIST';
   const isSelf = !!member && !!user && member.user_id === user.id;
+  // The plan of the shop THIS SEAT is pinned to — not workspace.planCode, which is whatever
+  // branch the owner happens to be standing in. An org can hold both kinds of shop.
+  const deskBranchIsCounter =
+    isDesk && branchesAssigned.some(b => b.planCode === 'BILLING_ONLY');
 
   /**
    * Load the member and their branch assignments.
@@ -238,7 +245,7 @@ export default function StaffAccessPage() {
        */
       const { data: sba } = await supabase
         .from('staff_branch_assignments')
-        .select('branch_id, branches(id, name, org_id)')
+        .select('branch_id, branches(id, name, org_id, plan_code)')
         .eq('user_id', m.user_id);
 
       if (cancelled) return;
@@ -249,7 +256,7 @@ export default function StaffAccessPage() {
       const assigned = ((sba ?? []) as unknown as SbaRow[])
         .map(r => r.branches)
         .filter((b): b is BranchRow => !!b && b.org_id === orgId)
-        .map(b => ({ id: b.id, name: b.name }));
+        .map(b => ({ id: b.id, name: b.name, planCode: b.plan_code ?? null }));
 
       setMember(m);
       setFinanceForm(m.finance_scope ?? DESK_DEFAULT_FINANCE_SCOPE);
@@ -480,6 +487,33 @@ export default function StaffAccessPage() {
             <p className="sa-field-hint">
               {CUSTOMER_LEVELS.find(l => l.value === customerForm)?.withholds}
             </p>
+
+            {/* Counter branches need this spelled out, and 043's own instruction to HIDE the
+                control here is now stale rather than wrong-headed.
+
+                What it was protecting against is real: `Plan_Gate_Billing_Only` is RESTRICTIVE
+                on `customers`, so on a Counter shop the "browse the list" grant
+                (Desk_Reads_Customers_When_Granted) is ANDed away to nothing whatever the scope
+                says. But 044 then put the phone MASKING inside search_salon_customers, which is
+                SECURITY DEFINER and never reads current_plan_code() — so it bypasses the plan
+                gate exactly as 027 documented for upsert_walkin_customer, and FULL still
+                unmasks numbers in search results on a Counter shop.
+
+                So the setting is NOT inert here, and hiding it would tell an owner they had no
+                decision to make when they do. Say what actually differs instead. */}
+            {deskBranchIsCounter && (
+              <div className="sa-note">
+                <AlertCircle size={13} />
+                <span>
+                  This counter is on the <strong>Counter plan</strong>, which has no customer
+                  list to browse — so &ldquo;Browse everyone&rdquo; grants no more browsing than
+                  &ldquo;Find one customer&rdquo; does. It still does one thing:{' '}
+                  <strong>it shows the full phone number</strong> instead of the last 4 digits
+                  when they look somebody up. &ldquo;None&rdquo; still switches customer lookup
+                  off entirely.
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Stated because it is surprising, and an owner choosing "No money at all" as a
