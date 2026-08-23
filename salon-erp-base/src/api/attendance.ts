@@ -151,7 +151,6 @@ export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boole
       statusText = 'PRESENT';
     }
 
-    // Dynamic Late Calculation Fallback
     let isLate = att.is_late || false;
     let lateByMins = att.late_by_minutes || 0;
     if (att.first_in_time && (!isLate || lateByMins === 0)) {
@@ -190,6 +189,200 @@ export async function fetchFloorRoster(targetDate?: string): Promise<{ ok: boole
 }
 
 export const fetchTodayRoster = () => fetchFloorRoster();
+
+export interface StaffRangeReport {
+  user_id: string;
+  display_name: string;
+  role: string;
+  total_days: number;
+  present_days: number;
+  absent_days: number;
+  half_days: number;
+  leave_days: number;
+  late_count: number;
+  total_late_minutes: number;
+  total_work_minutes: number;
+  total_break_minutes: number;
+  payable_days: number;
+  daily_logs: Record<string, {
+    date: string;
+    status: string;
+    first_in?: string;
+    last_out?: string;
+    work_mins: number;
+    break_mins: number;
+    is_late: boolean;
+    late_mins: number;
+  }>;
+}
+
+export async function fetchAttendanceReportRange(startDate: string, endDate: string): Promise<{ ok: boolean; staffReports: StaffRangeReport[]; settings: AttendanceSettings }> {
+  const { orgId, branchId } = await getTenantContext();
+
+  let setQuery = supabase.from('attendance_settings').select('*').eq('is_active', true);
+  if (branchId) setQuery = setQuery.eq('branch_id', branchId);
+
+  let memQuery = supabase.from('memberships').select('user_id, role, is_active, users(id, full_name, phone_number)').eq('is_active', true);
+  if (orgId) memQuery = memQuery.eq('org_id', orgId);
+
+  let attQuery = supabase.from('attendance')
+    .select('*')
+    .gte('attendance_date', startDate)
+    .lte('attendance_date', endDate);
+  if (branchId) attQuery = attQuery.eq('branch_id', branchId);
+
+  let sessQuery = supabase.from('attendance_sessions')
+    .select('*')
+    .gte('attendance_date', startDate)
+    .lte('attendance_date', endDate);
+  if (branchId) sessQuery = sessQuery.eq('branch_id', branchId);
+
+  const [setRes, memRes, attRes, sessRes] = await Promise.all([
+    setQuery.limit(1),
+    memQuery,
+    attQuery,
+    sessQuery,
+  ]);
+
+  const settings: AttendanceSettings = setRes.data && setRes.data[0] ? (setRes.data[0] as AttendanceSettings) : {
+    shift_name: 'General Shift',
+    shift_start: '10:00',
+    shift_end: '19:00',
+    grace_period_minutes: 15,
+    shifts: [{ id: 'shift_general', name: 'General Shift', start_time: '10:00', end_time: '19:00', grace_period_minutes: 15 }],
+    staff_shifts: {},
+  };
+
+  const mems = memRes.data || [];
+  const userMap = new Map<string, { user_id: string; display_name: string; role: string }>();
+  for (const m of mems) {
+    if (!userMap.has(m.user_id)) {
+      userMap.set(m.user_id, {
+        user_id: m.user_id,
+        display_name: (m.users as any)?.full_name || 'Staff Member',
+        role: m.role || 'STAFF',
+      });
+    }
+  }
+
+  const attRows = attRes.data || [];
+  const sessRows = sessRes.data || [];
+
+  // Group attendance rows by user_id and attendance_date
+  const userAttMap = new Map<string, Map<string, any>>();
+  for (const a of attRows) {
+    if (!userAttMap.has(a.user_id)) userAttMap.set(a.user_id, new Map());
+    userAttMap.get(a.user_id)!.set(a.attendance_date, a);
+  }
+
+  // Calculate Break minutes per user per date from attendance_sessions
+  const userBreakMap = new Map<string, Map<string, number>>();
+  for (const s of sessRows) {
+    if (s.out_time && s.in_time && s.duration_minutes) {
+      if (!userBreakMap.has(s.user_id)) userBreakMap.set(s.user_id, new Map());
+      const uMap = userBreakMap.get(s.user_id)!;
+      const currentBreak = uMap.get(s.attendance_date) || 0;
+      // If there are multiple sessions, session breaks are calculated between out_time of previous session & in_time of next session or explicit session duration
+      uMap.set(s.attendance_date, currentBreak + (s.duration_minutes || 0));
+    }
+  }
+
+  // Calculate total days in date range
+  const dStart = new Date(startDate);
+  const dEnd = new Date(endDate);
+  const totalDaysInRange = Math.max(1, Math.round((dEnd.getTime() - dStart.getTime()) / (86400 * 1000)) + 1);
+
+  const staffReports: StaffRangeReport[] = [];
+
+  for (const [uId, uInfo] of userMap.entries()) {
+    const datesMap = userAttMap.get(uId) || new Map();
+    const breaksMap = userBreakMap.get(uId) || new Map();
+
+    let presentDays = 0;
+    let absentDays = 0;
+    let halfDays = 0;
+    let leaveDays = 0;
+    let lateCount = 0;
+    let totalLateMins = 0;
+    let totalWorkMins = 0;
+    let totalBreakMins = 0;
+    const dailyLogs: Record<string, any> = {};
+
+    // Loop through each date in date range
+    const currDate = new Date(dStart);
+    while (currDate <= dEnd) {
+      const dStr = currDate.toISOString().substring(0, 10);
+      const att = datesMap.get(dStr);
+      const breakMins = breaksMap.get(dStr) || 0;
+
+      let status = att?.status || 'pending';
+      let isLate = att?.is_late || false;
+      let lateMins = att?.late_by_minutes || 0;
+      let firstIn = att?.first_in_time || null;
+      let lastOut = att?.last_out_time || null;
+
+      let workMins = att?.total_worked_minutes || 0;
+      if (workMins === 0 && firstIn && lastOut) {
+        workMins = Math.max(0, Math.round((new Date(lastOut).getTime() - new Date(firstIn).getTime()) / 60000));
+      }
+
+      if (status === 'present') {
+        presentDays += 1;
+      } else if (status === 'half_day') {
+        halfDays += 1;
+      } else if (status === 'absent') {
+        absentDays += 1;
+      } else if (status === 'on_leave' || status === 'holiday' || status === 'week_off') {
+        leaveDays += 1;
+      } else if (dStr < new Date().toISOString().substring(0, 10)) {
+        absentDays += 1;
+        status = 'absent';
+      }
+
+      if (isLate || lateMins > 0) {
+        lateCount += 1;
+        totalLateMins += lateMins;
+      }
+
+      totalWorkMins += workMins;
+      totalBreakMins += breakMins;
+
+      dailyLogs[dStr] = {
+        date: dStr,
+        status,
+        first_in: firstIn,
+        last_out: lastOut,
+        work_mins: workMins,
+        break_mins: breakMins,
+        is_late: isLate,
+        late_mins: lateMins,
+      };
+
+      currDate.setDate(currDate.getDate() + 1);
+    }
+
+    const payableDays = presentDays + (halfDays * 0.5) + leaveDays;
+
+    staffReports.push({
+      user_id: uId,
+      display_name: uInfo.display_name,
+      role: uInfo.role,
+      total_days: totalDaysInRange,
+      present_days: presentDays,
+      absent_days: absentDays,
+      half_days: halfDays,
+      leave_days: leaveDays,
+      late_count: lateCount,
+      total_late_minutes: totalLateMins,
+      total_work_minutes: totalWorkMins,
+      total_break_minutes: totalBreakMins,
+      payable_days: payableDays,
+      daily_logs: dailyLogs,
+    });
+  }
+
+  return { ok: true, staffReports, settings };
+}
 
 export async function fetchAttendanceSettings(): Promise<{ ok: boolean; settings: AttendanceSettings }> {
   const { branchId } = await getTenantContext();
@@ -348,7 +541,6 @@ export async function checkInStaff(
 
   const firstIn = existingAtt && existingAtt[0]?.first_in_time ? existingAtt[0].first_in_time : nowIso;
 
-  // Calculate Late Arrival
   const { settings } = await fetchAttendanceSettings();
   const staffShiftMap = settings.staff_shifts || {};
   const shiftsList = settings.shifts || [];
