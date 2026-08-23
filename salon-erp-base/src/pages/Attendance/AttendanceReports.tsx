@@ -123,7 +123,6 @@ export const AttendanceReports: React.FC = () => {
     exportToCSV(`Attendance_Summary_Report_${startDate}_to_${endDate}.csv`, headers, rows);
   };
 
-  // Aggregated Summary Stat Counters
   const totalAssignedStaff = reports.length;
   const grandTotalPresentDays = reports.reduce((acc, r) => acc + r.present_days, 0);
   const grandTotalAbsentDays = reports.reduce((acc, r) => acc + r.absent_days, 0);
@@ -141,13 +140,13 @@ export const AttendanceReports: React.FC = () => {
 
         {/* Range Preset Selector Controls */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', gap: '0.25rem', backgroundColor: 'var(--bg-secondary)', padding: '0.25rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)' }}>
+          <div style={{ display: 'flex', gap: '0.25rem', backgroundColor: 'var(--bg-secondary)', padding: '0.25rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)', overflowX: 'auto' }}>
             {(['today', 'this_week', 'this_month', 'last_month', 'custom'] as RangePreset[]).map((p) => (
               <button
                 key={p}
                 onClick={() => handlePresetChange(p)}
                 className={`att-btn att-btn-sm ${preset === p ? 'att-btn-primary' : 'att-btn-secondary'}`}
-                style={{ textTransform: 'capitalize' }}
+                style={{ textTransform: 'capitalize', whiteSpace: 'nowrap' }}
               >
                 {p.replace('_', ' ')}
               </button>
@@ -323,99 +322,109 @@ export const AttendanceReports: React.FC = () => {
         ))}
       </div>
 
-      {/* Individual Staff Dossier & Visual Calendar Modal */}
+      {/* Individual Staff Dossier & Visual 7-Column Calendar Modal */}
       {selectedStaff && (
         <div className="att-modal-backdrop">
-          <div className="att-modal-box" style={{ maxWidth: '720px', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--border-color)' }}>
+          <div className="att-modal-box">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--border-color)' }}>
               <div>
-                <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>{selectedStaff.display_name} — Individual Attendance Dossier</h3>
+                <h3 style={{ fontSize: '1.125rem', fontWeight: 800, color: 'var(--text-primary)' }}>{selectedStaff.display_name}</h3>
                 <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.125rem' }}>Role: {selectedStaff.role} | Period: {startDate} to {endDate}</p>
               </div>
-              <button onClick={() => setSelectedStaff(null)} className="att-btn att-btn-secondary att-btn-sm" style={{ fontWeight: 800 }}>✕ Close</button>
+              <button
+                onClick={() => setSelectedStaff(null)}
+                className="att-btn att-btn-secondary"
+                style={{ padding: '0.3rem 0.6rem', fontSize: '0.875rem', fontWeight: 800, borderRadius: '0.375rem' }}
+                title="Close Dossier"
+              >
+                ✕
+              </button>
             </div>
 
-            {/* Quick Payroll Calculation Summary */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem', marginBottom: '1.25rem', backgroundColor: 'var(--bg-secondary)', padding: '1rem', borderRadius: 'var(--radius-lg)' }}>
+            {/* Quick Payroll Summary Tiles */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat( auto-fit, minmax(110px, 1fr) )', gap: '0.5rem', marginBottom: '1.25rem', backgroundColor: 'var(--bg-secondary)', padding: '0.875rem', borderRadius: '0.75rem' }}>
               <div>
-                <div style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Present Days</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#10b981' }}>{selectedStaff.present_days} days</div>
+                <div style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Present Days</div>
+                <div style={{ fontSize: '1.125rem', fontWeight: 800, color: '#10b981' }}>{selectedStaff.present_days} days</div>
               </div>
               <div>
-                <div style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Absent Days</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#ef4444' }}>{selectedStaff.absent_days} days</div>
+                <div style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Absent Days</div>
+                <div style={{ fontSize: '1.125rem', fontWeight: 800, color: '#ef4444' }}>{selectedStaff.absent_days} days</div>
               </div>
               <div>
-                <div style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Total Worked</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#f59e0b' }}>{formatHoursAndMins(selectedStaff.total_work_minutes)}</div>
+                <div style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Total Worked</div>
+                <div style={{ fontSize: '1.125rem', fontWeight: 800, color: '#f59e0b' }}>{formatHoursAndMins(selectedStaff.total_work_minutes)}</div>
               </div>
               <div>
-                <div style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Total Breaks</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#3b82f6' }}>{formatHoursAndMins(selectedStaff.total_break_minutes)}</div>
+                <div style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Total Breaks</div>
+                <div style={{ fontSize: '1.125rem', fontWeight: 800, color: '#3b82f6' }}>{formatHoursAndMins(selectedStaff.total_break_minutes)}</div>
               </div>
               <div>
-                <div style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Payable Days</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)' }}>{selectedStaff.payable_days} days</div>
+                <div style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Payable Days</div>
+                <div style={{ fontSize: '1.125rem', fontWeight: 800, color: 'var(--text-primary)' }}>{selectedStaff.payable_days} days</div>
               </div>
             </div>
 
-            {/* Visual Attendance Calendar Grid */}
-            <h4 style={{ fontSize: '0.875rem', fontWeight: 700, marginBottom: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
-              📅 Daily Attendance Calendar Grid
-            </h4>
+            {/* Visual 7-Column Calendar Grid Header */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+              <h4 style={{ fontSize: '0.8125rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
+                📅 Monthly Attendance Calendar Grid
+              </h4>
+              <div style={{ display: 'flex', gap: '0.5rem', fontSize: '0.6875rem', fontWeight: 600 }}>
+                <span style={{ color: '#10b981' }}>🟢 Present</span>
+                <span style={{ color: '#f59e0b' }}>🟡 Late</span>
+                <span style={{ color: '#ef4444' }}>🔴 Absent</span>
+              </div>
+            </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: '0.5rem', marginBottom: '1.5rem' }}>
+            {/* Day Header Row */}
+            <div className="att-calendar-grid" style={{ marginBottom: '0.25rem' }}>
+              {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
+                <div key={day} className="att-calendar-day-header">{day}</div>
+              ))}
+            </div>
+
+            {/* Calendar Cells Grid */}
+            <div className="att-calendar-grid">
               {Object.values(selectedStaff.daily_logs).map((log) => {
                 const isPresent = log.status === 'present';
                 const isAbsent = log.status === 'absent';
                 const isLate = log.is_late || log.late_mins > 0;
+                const dateNum = new Date(log.date).getDate();
 
-                let bgColor = '#f8fafc';
-                let borderColor = '#cbd5e1';
-                let textColor = '#475569';
-                let statusLabel = log.status.toUpperCase();
+                let bgColor = 'var(--bg-secondary)';
+                let borderColor = 'var(--border-color)';
+                let statusBadge = <span style={{ color: 'var(--text-tertiary)', fontSize: '0.625rem' }}>Off</span>;
 
                 if (isPresent && !isLate) {
-                  bgColor = 'rgba(16, 185, 129, 0.12)';
+                  bgColor = 'rgba(16, 185, 129, 0.1)';
                   borderColor = 'rgba(16, 185, 129, 0.3)';
-                  textColor = '#059669';
+                  statusBadge = <span style={{ color: '#059669', fontWeight: 800, fontSize: '0.625rem' }}>PRESENT</span>;
                 } else if (isPresent && isLate) {
-                  bgColor = 'rgba(245, 158, 11, 0.12)';
+                  bgColor = 'rgba(245, 158, 11, 0.1)';
                   borderColor = 'rgba(245, 158, 11, 0.3)';
-                  textColor = '#d97706';
-                  statusLabel = 'PRESENT (LATE)';
+                  statusBadge = <span style={{ color: '#d97706', fontWeight: 800, fontSize: '0.625rem' }}>LATE</span>;
                 } else if (isAbsent) {
-                  bgColor = 'rgba(239, 68, 68, 0.12)';
-                  borderColor = 'rgba(239, 68, 68, 0.3)';
-                  textColor = '#dc2626';
+                  bgColor = 'rgba(239, 68, 68, 0.08)';
+                  borderColor = 'rgba(239, 68, 68, 0.25)';
+                  statusBadge = <span style={{ color: '#dc2626', fontWeight: 800, fontSize: '0.625rem' }}>ABSENT</span>;
                 }
 
                 return (
                   <div
                     key={log.date}
-                    style={{
-                      backgroundColor: bgColor,
-                      border: `1px solid ${borderColor}`,
-                      borderRadius: '0.5rem',
-                      padding: '0.6rem',
-                      fontSize: '0.75rem'
-                    }}
+                    className="att-calendar-cell"
+                    style={{ backgroundColor: bgColor, borderColor: borderColor }}
                   >
-                    <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.2rem' }}>{log.date}</div>
-                    <div style={{ fontWeight: 700, color: textColor, fontSize: '0.6875rem' }}>{statusLabel}</div>
-                    {log.first_in && (
-                      <div style={{ fontSize: '0.625rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
-                        IN: {formatISTTime(log.first_in)}
-                      </div>
-                    )}
-                    {log.work_mins > 0 && (
-                      <div style={{ fontSize: '0.625rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        Work: {formatHoursAndMins(log.work_mins)}
-                      </div>
-                    )}
-                    {log.break_mins > 0 && (
-                      <div style={{ fontSize: '0.625rem', color: '#3b82f6' }}>
-                        Break: {formatHoursAndMins(log.break_mins)}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span className="att-calendar-cell-date">{dateNum}</span>
+                      {statusBadge}
+                    </div>
+
+                    {isPresent && (
+                      <div style={{ fontSize: '0.5625rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+                        <div>IN: {formatISTTime(log.first_in)}</div>
+                        {log.work_mins > 0 && <div style={{ color: 'var(--text-primary)', fontWeight: 600 }}>Work: {formatHoursAndMins(log.work_mins)}</div>}
                       </div>
                     )}
                   </div>
