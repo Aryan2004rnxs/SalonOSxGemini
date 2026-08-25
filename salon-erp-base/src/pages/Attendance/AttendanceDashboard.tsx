@@ -203,10 +203,16 @@ export const AttendanceDashboard: React.FC = () => {
   const [correctionReason, setCorrectionReason] = useState<string>('');
   const [newStatus, setNewStatus] = useState<string>('present');
   const [submittingCorrection, setSubmittingCorrection] = useState<boolean>(false);
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [actionLoading, setActionLoading] = useState<{ id: string; action: string } | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [_ticker, setTicker] = useState<number>(0);
 
   const isPastDate = selectedDate < todayISO;
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3500);
+  };
 
   const loadRosterForDate = async (dStr: string) => {
     setLoading(true);
@@ -247,10 +253,11 @@ export const AttendanceDashboard: React.FC = () => {
     setSelectedDate(todayISO);
   };
 
-  const handleQuickMarkAbsent = async (userId: string) => {
-    setActionLoading(userId);
+  const handleQuickMarkAbsent = async (user: RosterMember) => {
+    setActionLoading({ id: user.user_id, action: 'absent' });
     try {
-      await quickMarkStatus(userId, 'absent', selectedDate);
+      await quickMarkStatus(user.user_id, 'absent', selectedDate);
+      showToast(`✓ Marked ${user.display_name} as Absent`);
       await loadRosterForDate(selectedDate);
     } catch (err: any) {
       alert(err.message || 'Failed to mark absent');
@@ -260,9 +267,10 @@ export const AttendanceDashboard: React.FC = () => {
   };
 
   const handleCheckIn = async (user: RosterMember) => {
-    setActionLoading(user.user_id);
+    setActionLoading({ id: user.user_id, action: 'checkin' });
     try {
       await checkInStaff(user.user_id, true, { target_date: selectedDate });
+      showToast(`✓ Checked in ${user.display_name} successfully!`);
       await loadRosterForDate(selectedDate);
     } catch (err: any) {
       alert(err.message || 'Check-in failed');
@@ -272,9 +280,10 @@ export const AttendanceDashboard: React.FC = () => {
   };
 
   const handleTakeBreak = async (user: RosterMember) => {
-    setActionLoading(user.user_id);
+    setActionLoading({ id: user.user_id, action: 'break' });
     try {
       await checkOutStaff(user.user_id, true, { target_date: selectedDate, is_break: true });
+      showToast(`☕ ${user.display_name} is now on break`);
       await loadRosterForDate(selectedDate);
     } catch (err: any) {
       alert(err.message || 'Break failed');
@@ -284,9 +293,10 @@ export const AttendanceDashboard: React.FC = () => {
   };
 
   const handleEndShift = async (user: RosterMember) => {
-    setActionLoading(user.user_id);
+    setActionLoading({ id: user.user_id, action: 'end_shift' });
     try {
       await checkOutStaff(user.user_id, true, { target_date: selectedDate, is_break: false });
+      showToast(`🚪 Ended shift for ${user.display_name}`);
       await loadRosterForDate(selectedDate);
     } catch (err: any) {
       alert(err.message || 'End shift failed');
@@ -303,6 +313,7 @@ export const AttendanceDashboard: React.FC = () => {
       await submitAttendanceCorrection('attendance', correctingMember.user_id, correctionReason.trim(), {
         status: newStatus,
       }, selectedDate);
+      showToast(`✓ Updated status for ${correctingMember.display_name}`);
       setCorrectingMember(null);
       setCorrectionReason('');
       await loadRosterForDate(selectedDate);
@@ -317,6 +328,25 @@ export const AttendanceDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Success Toast Banner */}
+      {toastMessage && (
+        <div style={{
+          backgroundColor: '#10b981',
+          color: '#ffffff',
+          padding: '0.75rem 1.25rem',
+          borderRadius: '0.5rem',
+          fontWeight: 700,
+          fontSize: '0.875rem',
+          boxShadow: '0 4px 12px rgba(16, 185, 129, 0.25)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between'
+        }}>
+          <span>{toastMessage}</span>
+          <button onClick={() => setToastMessage(null)} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', fontWeight: 800 }}>✕</button>
+        </div>
+      )}
+
       {/* Date Selector Header Bar */}
       <div className="att-section-header">
         <div>
@@ -416,6 +446,8 @@ export const AttendanceDashboard: React.FC = () => {
                   isPastDate
                 );
 
+                const isLoading = actionLoading?.id === member.user_id;
+
                 return (
                   <tr key={member.user_id} className="att-tr">
                     <td className="att-td" style={{ fontWeight: 700, fontSize: '0.875rem' }}>
@@ -446,11 +478,6 @@ export const AttendanceDashboard: React.FC = () => {
                         ) : (
                           <span style={{ color: '#10b981', fontWeight: 600 }}>{pInfo.lateText}</span>
                         )}
-                        {pInfo.isEarly && (
-                          <div style={{ color: '#f59e0b', fontWeight: 600, fontSize: '0.6875rem', marginTop: '2px' }}>
-                            {pInfo.earlyText}
-                          </div>
-                        )}
                       </div>
                     </td>
                     <td className="att-td">
@@ -475,19 +502,27 @@ export const AttendanceDashboard: React.FC = () => {
                           <>
                             <button
                               onClick={() => handleTakeBreak(member)}
-                              disabled={actionLoading === member.user_id}
+                              disabled={isLoading}
                               className="att-btn att-btn-warning"
                               style={{ padding: '0.4rem 0.7rem', fontSize: '0.75rem' }}
                             >
-                              ☕ Take Break
+                              {isLoading && actionLoading?.action === 'break' ? (
+                                <span className="att-spinner">⏳ Logging...</span>
+                              ) : (
+                                '☕ Take Break'
+                              )}
                             </button>
                             <button
                               onClick={() => handleEndShift(member)}
-                              disabled={actionLoading === member.user_id}
+                              disabled={isLoading}
                               className="att-btn att-btn-danger"
                               style={{ padding: '0.4rem 0.7rem', fontSize: '0.75rem' }}
                             >
-                              🚪 End Shift
+                              {isLoading && actionLoading?.action === 'end_shift' ? (
+                                <span className="att-spinner">⏳ Ending...</span>
+                              ) : (
+                                '🚪 End Shift'
+                              )}
                             </button>
                           </>
                         ) : isShiftEnded || member.status === 'absent' ? (
@@ -502,20 +537,28 @@ export const AttendanceDashboard: React.FC = () => {
                           <>
                             <button
                               onClick={() => handleCheckIn(member)}
-                              disabled={actionLoading === member.user_id}
+                              disabled={isLoading}
                               className="att-btn att-btn-emerald"
                               style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem' }}
                             >
-                              {member.first_in_time ? '⏱️ Return from Break' : '⏱️ Check In'}
+                              {isLoading && actionLoading?.action === 'checkin' ? (
+                                <span className="att-spinner">⏳ Punching...</span>
+                              ) : (
+                                member.first_in_time ? '⏱️ Return from Break' : '⏱️ Check In'
+                              )}
                             </button>
                             {!member.first_in_time && (
                               <button
-                                onClick={() => handleQuickMarkAbsent(member.user_id)}
-                                disabled={actionLoading === member.user_id}
+                                onClick={() => handleQuickMarkAbsent(member)}
+                                disabled={isLoading}
                                 className="att-btn att-btn-secondary"
                                 style={{ padding: '0.4rem 0.6rem', fontSize: '0.75rem', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.3)' }}
                               >
-                                ✗ Absent
+                                {isLoading && actionLoading?.action === 'absent' ? (
+                                  <span className="att-spinner">⏳ Saving...</span>
+                                ) : (
+                                  '✗ Absent'
+                                )}
                               </button>
                             )}
                           </>
@@ -526,6 +569,7 @@ export const AttendanceDashboard: React.FC = () => {
                             setCorrectingMember(member);
                             setNewStatus(member.status || 'present');
                           }}
+                          disabled={isLoading}
                           className="att-btn att-btn-secondary att-btn-sm"
                           style={{ padding: '0.4rem 0.5rem', fontSize: '0.75rem' }}
                         >
@@ -585,6 +629,8 @@ export const AttendanceDashboard: React.FC = () => {
             isPastDate
           );
 
+          const isLoading = actionLoading?.id === member.user_id;
+
           return (
             <div key={member.user_id} className="att-mobile-card">
               <div className="att-mobile-card-header">
@@ -632,17 +678,17 @@ export const AttendanceDashboard: React.FC = () => {
                   <>
                     <button
                       onClick={() => handleTakeBreak(member)}
-                      disabled={actionLoading === member.user_id}
+                      disabled={isLoading}
                       className="att-btn att-btn-warning"
                     >
-                      ☕ Break
+                      {isLoading && actionLoading?.action === 'break' ? '⏳ Logging...' : '☕ Break'}
                     </button>
                     <button
                       onClick={() => handleEndShift(member)}
-                      disabled={actionLoading === member.user_id}
+                      disabled={isLoading}
                       className="att-btn att-btn-danger"
                     >
-                      🚪 End Shift
+                      {isLoading && actionLoading?.action === 'end_shift' ? '⏳ Ending...' : '🚪 End Shift'}
                     </button>
                   </>
                 ) : isShiftEnded || member.status === 'absent' ? (
@@ -657,19 +703,19 @@ export const AttendanceDashboard: React.FC = () => {
                   <>
                     <button
                       onClick={() => handleCheckIn(member)}
-                      disabled={actionLoading === member.user_id}
+                      disabled={isLoading}
                       className="att-btn att-btn-emerald"
                     >
-                      {member.first_in_time ? '⏱️ Return' : '⏱️ Check In'}
+                      {isLoading && actionLoading?.action === 'checkin' ? '⏳ Punching...' : member.first_in_time ? '⏱️ Return' : '⏱️ Check In'}
                     </button>
                     {!member.first_in_time && (
                       <button
-                        onClick={() => handleQuickMarkAbsent(member.user_id)}
-                        disabled={actionLoading === member.user_id}
+                        onClick={() => handleQuickMarkAbsent(member)}
+                        disabled={isLoading}
                         className="att-btn att-btn-secondary"
                         style={{ color: '#ef4444' }}
                       >
-                        ✗ Absent
+                        {isLoading && actionLoading?.action === 'absent' ? '⏳ Saving...' : '✗ Absent'}
                       </button>
                     )}
                   </>
@@ -680,6 +726,7 @@ export const AttendanceDashboard: React.FC = () => {
                     setCorrectingMember(member);
                     setNewStatus(member.status || 'present');
                   }}
+                  disabled={isLoading}
                   className="att-btn att-btn-secondary"
                   style={{ flex: '0 0 auto', padding: '0.6rem 0.8rem' }}
                 >
