@@ -101,7 +101,16 @@ def anyio_backend():
     return "asyncio"
 
 
-def _claims_for(org_id: str, role: str = "OWNER", user_id: str = "test-user") -> str:
+# The JWT `sub` MUST be a real UUID, not a readable label. Several policies these tests
+# traverse call auth.uid(), which casts `sub` to uuid -- so "test-user" makes Postgres raise
+# `invalid input syntax for type uuid` and every test here fails BEFORE its first assertion.
+# That is worse than a red test: the pool-reuse leak test below then reports nothing while
+# looking like it ran. Kept as an all-zeros-suffixed constant so it is obviously synthetic
+# and matches no real row.
+_TEST_USER_ID = "00000000-0000-4000-8000-000000000001"
+
+
+def _claims_for(org_id: str, role: str = "OWNER", user_id: str = _TEST_USER_ID) -> str:
     """Shaped exactly like TenantContext.from_auth would build it — org_id
     nested under app_metadata (G1's measured contract)."""
     return json.dumps(
@@ -119,7 +128,7 @@ def _user_ctx(org_id: str, *, role: str = "OWNER", request_id: str) -> TenantCon
         mode=Mode.USER,
         org_id=org_id,
         branch_id=None,
-        user_id="test-user",
+        user_id=_TEST_USER_ID,
         role=role,
         claims_json=_claims_for(org_id, role=role),
         request_id=request_id,

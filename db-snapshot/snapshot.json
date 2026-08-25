@@ -1702,13 +1702,18 @@
       }
     ],
     "live_functions_no_migration_claims": [
+      "adjust_inventory_stock",
       "auto_apply_approved_invoice_edit",
       "auto_approve_admin_requests",
       "create_new_salon",
+      "deduct_inventory_on_invoice_completion",
+      "reverse_inventory_deduction",
       "rls_auto_enable",
       "search_walkin_customer",
+      "submit_cycle_count",
       "sync_user_to_public",
-      "trigger_invoice_edit_notifications"
+      "trigger_invoice_edit_notifications",
+      "validate_inventory_recipe_uom"
     ],
     "live_policies_no_migration_claims": [
       "public.active_campaigns :: Plan_Gate_Billing_Only",
@@ -1717,6 +1722,23 @@
       "public.campaign_offers :: Plan_Gate_Billing_Only",
       "public.customer_notes :: Plan_Gate_Billing_Only",
       "public.customers :: Plan_Gate_Billing_Only",
+      "public.inventory_categories :: inventory_owner_manager_write_categories",
+      "public.inventory_categories :: inventory_tenant_read_categories",
+      "public.inventory_products :: inventory_owner_manager_write_products",
+      "public.inventory_products :: inventory_tenant_read_products",
+      "public.inventory_purchase_orders :: inventory_owner_manager_write_pos",
+      "public.inventory_purchase_orders :: inventory_tenant_read_pos",
+      "public.inventory_service_recipes :: inventory_owner_manager_write_recipes",
+      "public.inventory_service_recipes :: inventory_tenant_read_recipes",
+      "public.inventory_settings :: inventory_owner_manager_write_settings",
+      "public.inventory_settings :: inventory_tenant_read_settings",
+      "public.inventory_stock :: inventory_tenant_read_stock",
+      "public.inventory_stock_batches :: inventory_tenant_read_batches",
+      "public.inventory_stock_movements :: inventory_movement_staff_insert",
+      "public.inventory_stock_movements :: inventory_tenant_read_movements",
+      "public.inventory_suppliers :: inventory_owner_manager_write_suppliers",
+      "public.inventory_suppliers :: inventory_tenant_read_suppliers",
+      "public.inventory_transfers :: inventory_tenant_read_transfers",
       "public.offer_services :: Plan_Gate_Billing_Only",
       "public.whatsapp_conversations :: Plan_Gate_Billing_Only",
       "public.whatsapp_messages :: Plan_Gate_Billing_Only"
@@ -1931,6 +1953,23 @@
       "returns": "trigger",
       "schema": "ai",
       "security_definer": false,
+      "volatility": "v"
+    },
+    {
+      "args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid DEFAULT NULL::uuid, p_reference_type text DEFAULT NULL::text, p_wastage_reason text DEFAULT NULL::text, p_notes text DEFAULT NULL::text",
+      "comment": null,
+      "config": [
+        "search_path=public, pg_temp"
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.adjust_inventory_stock(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid DEFAULT NULL::uuid, p_reference_type text DEFAULT NULL::text, p_wastage_reason text DEFAULT NULL::text, p_notes text DEFAULT NULL::text)\n RETURNS TABLE(out_stock_id uuid, out_new_quantity numeric, out_movement_id uuid)\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public', 'pg_temp'\nAS $function$\nDECLARE\n    v_org_id UUID;\n    v_new_qty NUMERIC(12,3);\n    v_stock_id UUID;\n    v_movement_id UUID;\n    v_product_name TEXT;\n    v_threshold NUMERIC(12,3);\n    v_unit TEXT;\n    v_owner_record RECORD;\nBEGIN\n    -- 1. Security Check\n    SELECT organization_id, name, min_stock_threshold, unit_of_measure\n      INTO v_org_id, v_product_name, v_threshold, v_unit\n      FROM public.inventory_products\n     WHERE id = p_product_id;\n\n    IF v_org_id IS NULL THEN\n        RAISE EXCEPTION 'Inventory product not found';\n    END IF;\n\n    -- 2. Upsert / Atomic Stock Update (Clamped to >= 0 to prevent constraint violations)\n    INSERT INTO public.inventory_stock (organization_id, branch_id, product_id, stock_type, quantity_on_hand)\n    VALUES (v_org_id, p_branch_id, p_product_id, p_stock_type, GREATEST(p_qty_change, 0))\n    ON CONFLICT (branch_id, product_id, stock_type)\n    DO UPDATE SET \n        quantity_on_hand = GREATEST(inventory_stock.quantity_on_hand + p_qty_change, 0),\n        updated_at = now()\n    RETURNING id, quantity_on_hand INTO v_stock_id, v_new_qty;\n\n\n    -- 3. Record Immutable Movement\n    INSERT INTO public.inventory_stock_movements (\n        organization_id, branch_id, product_id, stock_type, movement_type,\n        quantity_change, resulting_quantity, reference_id, reference_type,\n        wastage_reason, performed_by, notes\n    ) VALUES (\n        v_org_id, p_branch_id, p_product_id, p_stock_type, p_movement_type,\n        p_qty_change, v_new_qty, p_reference_id, p_reference_type,\n        p_wastage_reason, auth.uid(), p_notes\n    ) RETURNING id INTO v_movement_id;\n\n    -- 4. Check Low Stock & Notify\n    IF v_new_qty <= v_threshold THEN\n        FOR v_owner_record IN\n            SELECT user_id FROM public.memberships\n             WHERE org_id = v_org_id AND is_active AND role IN ('OWNER', 'MANAGER')\n        LOOP\n            INSERT INTO public.app_notifications (\n                org_id, branch_id, user_id, category, title, message, type, metadata\n            ) VALUES (\n                v_org_id, p_branch_id, v_owner_record.user_id, 'ALERT',\n                '\u26a0\ufe0f Low Stock Alert: ' || v_product_name,\n                'Stock for ' || v_product_name || ' (' || p_stock_type || ') at branch has dropped to ' || v_new_qty || ' ' || v_unit || ' (threshold: ' || v_threshold || ').',\n                'inventory_low_stock',\n                jsonb_build_object('product_id', p_product_id, 'quantity_on_hand', v_new_qty, 'threshold', v_threshold)\n            );\n        END LOOP;\n    END IF;\n\n    out_stock_id := v_stock_id;\n    out_new_quantity := v_new_qty;\n    out_movement_id := v_movement_id;\n    RETURN NEXT;\nEND;\n$function$\n",
+      "extension": null,
+      "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text",
+      "kind": "f",
+      "language": "plpgsql",
+      "name": "adjust_inventory_stock",
+      "returns": "TABLE(out_stock_id uuid, out_new_quantity numeric, out_movement_id uuid)",
+      "schema": "public",
+      "security_definer": true,
       "volatility": "v"
     },
     {
@@ -2711,6 +2750,23 @@
       "language": "plpgsql",
       "name": "decrement_message_wallet",
       "returns": "boolean",
+      "schema": "public",
+      "security_definer": true,
+      "volatility": "v"
+    },
+    {
+      "args": "p_invoice_id uuid",
+      "comment": null,
+      "config": [
+        "search_path=public, pg_temp"
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)\n RETURNS void\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public', 'pg_temp'\nAS $function$\nDECLARE\n    v_inv RECORD;\n    v_line RECORD;\n    v_recipe RECORD;\n    v_enabled BOOLEAN;\n    v_prod_id UUID;\n    v_custom_qty NUMERIC;\n    v_recipe_qty NUMERIC;\n    v_final_qty NUMERIC;\nBEGIN\n    -- 1. Load invoice details\n    SELECT id, org_id, branch_id, status INTO v_inv\n      FROM public.invoices\n     WHERE id = p_invoice_id;\n\n    IF v_inv IS NULL OR v_inv.status != 'COMPLETED' THEN\n        RETURN;\n    END IF;\n\n    -- 2. Check if inventory module is enabled for this org/branch\n    SELECT is_inventory_enabled INTO v_enabled\n      FROM public.inventory_settings\n     WHERE organization_id = v_inv.org_id\n       AND (branch_id = v_inv.branch_id OR branch_id IS NULL)\n     LIMIT 1;\n\n    IF v_enabled IS FALSE THEN\n        RETURN; -- Graceful exit if disabled\n    END IF;\n\n    -- 3. Reverse previous deductions first if re-deducting an edited invoice\n    PERFORM public.reverse_inventory_deduction(p_invoice_id);\n\n    -- 4. Process line items\n    FOR v_line IN\n        SELECT li.id, li.catalog_item_id, li.quantity, li.metadata, ci.type AS catalog_type, p.id AS direct_product_id\n          FROM public.invoice_line_items li\n          JOIN public.catalog_items ci ON ci.id = li.catalog_item_id\n          LEFT JOIN public.inventory_products p ON p.catalog_item_id = ci.id\n         WHERE li.invoice_id = p_invoice_id\n    LOOP\n        IF v_line.catalog_type = 'PRODUCT' AND v_line.direct_product_id IS NOT NULL THEN\n            -- Retail Sale Deduction\n            PERFORM public.adjust_inventory_stock(\n                p_branch_id => v_inv.branch_id,\n                p_product_id => v_line.direct_product_id,\n                p_stock_type => 'retail',\n                p_qty_change => -(v_line.quantity::numeric),\n                p_movement_type => 'RETAIL_SALE',\n                p_reference_id => p_invoice_id,\n                p_reference_type => 'invoice',\n                p_notes => 'Auto-deduction for retail sale'\n            );\n        ELSIF v_line.catalog_type = 'SERVICE' THEN\n            -- Service Recipe & Custom Backbar Deduction\n            IF v_line.metadata IS NOT NULL AND (\n                v_line.metadata ->> 'selected_product_id' = 'NONE' OR \n                v_line.metadata ->> 'skip_inventory' = 'true'\n            ) THEN\n                -- Receptionist selected \"None / No Inventory Used\" -> Skip deduction completely\n                NULL;\n            ELSIF v_line.metadata IS NOT NULL AND v_line.metadata -> 'selected_product_ids' IS NOT NULL AND jsonb_array_length(v_line.metadata -> 'selected_product_ids') > 0 THEN\n                -- Iterate over all selected product IDs (recipe or custom attached)\n                FOR v_prod_id IN\n                    SELECT (elem)::uuid FROM jsonb_array_elements_text(v_line.metadata -> 'selected_product_ids') elem\n                LOOP\n                    -- Check for custom dosage override in metadata -> 'product_dosages' -> product_id\n                    v_custom_qty := NULL;\n                    IF v_line.metadata -> 'product_dosages' IS NOT NULL AND (v_line.metadata -> 'product_dosages' -> (v_prod_id::text)) IS NOT NULL THEN\n                        v_custom_qty := (v_line.metadata -> 'product_dosages' -> (v_prod_id::text) ->> 'quantity')::numeric;\n                    END IF;\n\n                    -- Check if product exists in service recipes\n                    SELECT quantity_consumed INTO v_recipe_qty\n                      FROM public.inventory_service_recipes\n                     WHERE service_catalog_item_id = v_line.catalog_item_id\n                       AND product_id = v_prod_id\n                     LIMIT 1;\n\n                    v_final_qty := COALESCE(v_custom_qty, v_recipe_qty, 1);\n\n                    PERFORM public.adjust_inventory_stock(\n                        p_branch_id => v_inv.branch_id,\n                        p_product_id => v_prod_id,\n                        p_stock_type => 'backbar',\n                        p_qty_change => -(v_final_qty * v_line.quantity::numeric),\n                        p_movement_type => 'SERVICE_USAGE',\n                        p_reference_id => p_invoice_id,\n                        p_reference_type => 'invoice',\n                        p_notes => 'Auto-deduction for chosen backbar products'\n                    );\n                END LOOP;\n            ELSIF v_line.metadata IS NOT NULL AND v_line.metadata ->> 'selected_product_id' IS NOT NULL THEN\n                -- Single product selection\n                v_prod_id := (v_line.metadata ->> 'selected_product_id')::uuid;\n                \n                v_custom_qty := NULL;\n                IF v_line.metadata -> 'product_dosages' IS NOT NULL AND (v_line.metadata -> 'product_dosages' -> (v_prod_id::text)) IS NOT NULL THEN\n                    v_custom_qty := (v_line.metadata -> 'product_dosages' -> (v_prod_id::text) ->> 'quantity')::numeric;\n                END IF;\n\n                SELECT quantity_consumed INTO v_recipe_qty\n                  FROM public.inventory_service_recipes\n                 WHERE service_catalog_item_id = v_line.catalog_item_id\n                   AND product_id = v_prod_id\n                 LIMIT 1;\n\n                v_final_qty := COALESCE(v_custom_qty, v_recipe_qty, 1);\n\n                PERFORM public.adjust_inventory_stock(\n                    p_branch_id => v_inv.branch_id,\n                    p_product_id => v_prod_id,\n                    p_stock_type => 'backbar',\n                    p_qty_change => -(v_final_qty * v_line.quantity::numeric),\n                    p_movement_type => 'SERVICE_USAGE',\n                    p_reference_id => p_invoice_id,\n                    p_reference_type => 'invoice',\n                    p_notes => 'Auto-deduction for chosen backbar product'\n                );\n            ELSE\n                -- Default group deduction\n                FOR v_recipe IN\n                    SELECT DISTINCT ON (COALESCE(ingredient_group, 'default_single_recipe'))\n                           product_id, quantity_consumed\n                      FROM public.inventory_service_recipes\n                     WHERE service_catalog_item_id = v_line.catalog_item_id\n                     ORDER BY COALESCE(ingredient_group, 'default_single_recipe'), is_default_in_group DESC\n                LOOP\n                    PERFORM public.adjust_inventory_stock(\n                        p_branch_id => v_inv.branch_id,\n                        p_product_id => v_recipe.product_id,\n                        p_stock_type => 'backbar',\n                        p_qty_change => -(v_recipe.quantity_consumed * v_line.quantity::numeric),\n                        p_movement_type => 'SERVICE_USAGE',\n                        p_reference_id => p_invoice_id,\n                        p_reference_type => 'invoice',\n                        p_notes => 'Auto-deduction for service rendered'\n                    );\n                END LOOP;\n            END IF;\n        END IF;\n    END LOOP;\nEND;\n$function$\n",
+      "extension": null,
+      "identity_args": "p_invoice_id uuid",
+      "kind": "f",
+      "language": "plpgsql",
+      "name": "deduct_inventory_on_invoice_completion",
+      "returns": "void",
       "schema": "public",
       "security_definer": true,
       "volatility": "v"
@@ -6923,6 +6979,23 @@
       "volatility": "s"
     },
     {
+      "args": "p_invoice_id uuid",
+      "comment": null,
+      "config": [
+        "search_path=public, pg_temp"
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.reverse_inventory_deduction(p_invoice_id uuid)\n RETURNS void\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public', 'pg_temp'\nAS $function$\nDECLARE\n    v_m RECORD;\nBEGIN\n    FOR v_m IN\n        SELECT branch_id, product_id, stock_type, quantity_change\n          FROM public.inventory_stock_movements\n         WHERE reference_type = 'invoice'\n           AND reference_id = p_invoice_id\n           AND movement_type IN ('RETAIL_SALE', 'SERVICE_USAGE')\n    LOOP\n        PERFORM public.adjust_inventory_stock(\n            p_branch_id => v_m.branch_id,\n            p_product_id => v_m.product_id,\n            p_stock_type => v_m.stock_type,\n            p_qty_change => -v_m.quantity_change, -- Exact inverse\n            p_movement_type => 'REVERSAL',\n            p_reference_id => p_invoice_id,\n            p_reference_type => 'invoice',\n            p_notes => 'Reversal for voided or edited invoice'\n        );\n    END LOOP;\nEND;\n$function$\n",
+      "extension": null,
+      "identity_args": "p_invoice_id uuid",
+      "kind": "f",
+      "language": "plpgsql",
+      "name": "reverse_inventory_deduction",
+      "returns": "void",
+      "schema": "public",
+      "security_definer": true,
+      "volatility": "v"
+    },
+    {
       "args": "",
       "comment": null,
       "config": [
@@ -7369,6 +7442,23 @@
       "volatility": "s"
     },
     {
+      "args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text DEFAULT NULL::text",
+      "comment": null,
+      "config": [
+        "search_path=public, pg_temp"
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text DEFAULT NULL::text)\n RETURNS TABLE(out_variance numeric, out_new_quantity numeric)\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public', 'pg_temp'\nAS $function$\nDECLARE\n    v_current_qty NUMERIC(12,3) := 0;\n    v_variance NUMERIC(12,3);\n    v_adj_result RECORD;\nBEGIN\n    SELECT quantity_on_hand INTO v_current_qty\n      FROM public.inventory_stock\n     WHERE branch_id = p_branch_id\n       AND product_id = p_product_id\n       AND stock_type = p_stock_type;\n\n    IF v_current_qty IS NULL THEN\n        v_current_qty := 0;\n    END IF;\n\n    v_variance := p_counted_qty - v_current_qty;\n\n    IF v_variance != 0 THEN\n        SELECT * INTO v_adj_result\n          FROM public.adjust_inventory_stock(\n            p_branch_id => p_branch_id,\n            p_product_id => p_product_id,\n            p_stock_type => p_stock_type,\n            p_qty_change => v_variance,\n            p_movement_type => 'CYCLE_COUNT_CORRECTION',\n            p_reference_type => 'cycle_count',\n            p_notes => COALESCE(p_notes, 'Physical cycle count adjustment')\n        );\n    END IF;\n\n    UPDATE public.inventory_stock\n       SET last_counted_at = now(),\n           last_counted_quantity = p_counted_qty\n     WHERE branch_id = p_branch_id\n       AND product_id = p_product_id\n       AND stock_type = p_stock_type;\n\n    out_variance := v_variance;\n    out_new_quantity := p_counted_qty;\n    RETURN NEXT;\nEND;\n$function$\n",
+      "extension": null,
+      "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text",
+      "kind": "f",
+      "language": "plpgsql",
+      "name": "submit_cycle_count",
+      "returns": "TABLE(out_variance numeric, out_new_quantity numeric)",
+      "schema": "public",
+      "security_definer": true,
+      "volatility": "v"
+    },
+    {
       "args": "target_org_id uuid",
       "comment": "Move this session to another org the caller belongs to, choosing a branch they are entitled to stand at, and return it. Exists because branches' only SELECT policy is org_id = the CURRENT JWT org, so the client cannot see the target org's branches and was switching with branch_id = NULL. Migration 037.",
       "config": [
@@ -7724,6 +7814,21 @@
       "args": "",
       "comment": null,
       "config": null,
+      "definition": "CREATE OR REPLACE FUNCTION public.validate_inventory_recipe_uom()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n    v_product_uom TEXT;\nBEGIN\n    SELECT unit_of_measure INTO v_product_uom\n      FROM public.inventory_products\n     WHERE id = NEW.product_id;\n     \n    IF v_product_uom IS NOT NULL AND NEW.unit_of_measure != v_product_uom THEN\n        RAISE EXCEPTION 'Recipe unit of measure (%) does not match product stock unit of measure (%)',\n            NEW.unit_of_measure, v_product_uom;\n    END IF;\n    RETURN NEW;\nEND;\n$function$\n",
+      "extension": null,
+      "identity_args": "",
+      "kind": "f",
+      "language": "plpgsql",
+      "name": "validate_inventory_recipe_uom",
+      "returns": "trigger",
+      "schema": "public",
+      "security_definer": false,
+      "volatility": "v"
+    },
+    {
+      "args": "",
+      "comment": null,
+      "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.validate_salon_timezone()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    IF NEW.timezone IS NOT NULL\r\n       AND NOT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = NEW.timezone) THEN\r\n        RAISE EXCEPTION 'invalid IANA timezone: \"%\". Try Asia/Kolkata.', NEW.timezone;\r\n    END IF;\r\n    RETURN NEW;\r\nEND;\r\n$function$\n",
       "extension": null,
       "identity_args": "",
@@ -8033,6 +8138,46 @@
       {
         "acl_is_default": false,
         "grantee": "anon",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text",
+        "name": "adjust_inventory_stock",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "authenticated",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text",
+        "name": "adjust_inventory_stock",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "postgres",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text",
+        "name": "adjust_inventory_stock",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "PUBLIC",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text",
+        "name": "adjust_inventory_stock",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "service_role",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text",
+        "name": "adjust_inventory_stock",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "anon",
         "identity_args": "p_status appointment_status",
         "name": "appointment_occupies_slot",
         "privilege": "EXECUTE",
@@ -9395,6 +9540,46 @@
         "grantee": "service_role",
         "identity_args": "p_branch_id uuid, p_count integer",
         "name": "decrement_message_wallet",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "anon",
+        "identity_args": "p_invoice_id uuid",
+        "name": "deduct_inventory_on_invoice_completion",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "authenticated",
+        "identity_args": "p_invoice_id uuid",
+        "name": "deduct_inventory_on_invoice_completion",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "postgres",
+        "identity_args": "p_invoice_id uuid",
+        "name": "deduct_inventory_on_invoice_completion",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "PUBLIC",
+        "identity_args": "p_invoice_id uuid",
+        "name": "deduct_inventory_on_invoice_completion",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "service_role",
+        "identity_args": "p_invoice_id uuid",
+        "name": "deduct_inventory_on_invoice_completion",
         "privilege": "EXECUTE",
         "schema": "public"
       },
@@ -11481,6 +11666,46 @@
       {
         "acl_is_default": false,
         "grantee": "anon",
+        "identity_args": "p_invoice_id uuid",
+        "name": "reverse_inventory_deduction",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "authenticated",
+        "identity_args": "p_invoice_id uuid",
+        "name": "reverse_inventory_deduction",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "postgres",
+        "identity_args": "p_invoice_id uuid",
+        "name": "reverse_inventory_deduction",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "PUBLIC",
+        "identity_args": "p_invoice_id uuid",
+        "name": "reverse_inventory_deduction",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "service_role",
+        "identity_args": "p_invoice_id uuid",
+        "name": "reverse_inventory_deduction",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "anon",
         "identity_args": "",
         "name": "rls_auto_enable",
         "privilege": "EXECUTE",
@@ -11984,6 +12209,46 @@
       },
       {
         "acl_is_default": false,
+        "grantee": "anon",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text",
+        "name": "submit_cycle_count",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "authenticated",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text",
+        "name": "submit_cycle_count",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "postgres",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text",
+        "name": "submit_cycle_count",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "PUBLIC",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text",
+        "name": "submit_cycle_count",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "service_role",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text",
+        "name": "submit_cycle_count",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
         "grantee": "authenticated",
         "identity_args": "target_org_id uuid",
         "name": "switch_org_context",
@@ -12531,6 +12796,46 @@
         "grantee": "service_role",
         "identity_args": "p_phone text, p_name text, p_gender text, p_birth_day smallint, p_birth_month smallint, p_birth_year smallint, p_tags text[], p_recall_date date, p_clear_recall boolean, p_stamp_visit boolean",
         "name": "upsert_walkin_customer",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "anon",
+        "identity_args": "",
+        "name": "validate_inventory_recipe_uom",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "authenticated",
+        "identity_args": "",
+        "name": "validate_inventory_recipe_uom",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "postgres",
+        "identity_args": "",
+        "name": "validate_inventory_recipe_uom",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "PUBLIC",
+        "identity_args": "",
+        "name": "validate_inventory_recipe_uom",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "service_role",
+        "identity_args": "",
+        "name": "validate_inventory_recipe_uom",
         "privilege": "EXECUTE",
         "schema": "public"
       },
@@ -13670,6 +13975,204 @@
         "grantee": "authenticated",
         "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
         "schema": "public",
+        "table": "inventory_categories"
+      },
+      {
+        "grantee": "postgres",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_categories"
+      },
+      {
+        "grantee": "service_role",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_categories"
+      },
+      {
+        "grantee": "authenticated",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_po_items"
+      },
+      {
+        "grantee": "postgres",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_po_items"
+      },
+      {
+        "grantee": "service_role",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_po_items"
+      },
+      {
+        "grantee": "authenticated",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_products"
+      },
+      {
+        "grantee": "postgres",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_products"
+      },
+      {
+        "grantee": "service_role",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_products"
+      },
+      {
+        "grantee": "authenticated",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_purchase_orders"
+      },
+      {
+        "grantee": "postgres",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_purchase_orders"
+      },
+      {
+        "grantee": "service_role",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_purchase_orders"
+      },
+      {
+        "grantee": "authenticated",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_service_recipes"
+      },
+      {
+        "grantee": "postgres",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_service_recipes"
+      },
+      {
+        "grantee": "service_role",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_service_recipes"
+      },
+      {
+        "grantee": "authenticated",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_settings"
+      },
+      {
+        "grantee": "postgres",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_settings"
+      },
+      {
+        "grantee": "service_role",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_settings"
+      },
+      {
+        "grantee": "authenticated",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_stock"
+      },
+      {
+        "grantee": "postgres",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_stock"
+      },
+      {
+        "grantee": "service_role",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_stock"
+      },
+      {
+        "grantee": "authenticated",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_stock_batches"
+      },
+      {
+        "grantee": "postgres",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_stock_batches"
+      },
+      {
+        "grantee": "service_role",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_stock_batches"
+      },
+      {
+        "grantee": "authenticated",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_stock_movements"
+      },
+      {
+        "grantee": "postgres",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_stock_movements"
+      },
+      {
+        "grantee": "service_role",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_stock_movements"
+      },
+      {
+        "grantee": "authenticated",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_suppliers"
+      },
+      {
+        "grantee": "postgres",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_suppliers"
+      },
+      {
+        "grantee": "service_role",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_suppliers"
+      },
+      {
+        "grantee": "authenticated",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_transfers"
+      },
+      {
+        "grantee": "postgres",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_transfers"
+      },
+      {
+        "grantee": "service_role",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
+        "table": "inventory_transfers"
+      },
+      {
+        "grantee": "authenticated",
+        "privileges": "DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE",
+        "schema": "public",
         "table": "invoice_edit_requests"
       },
       {
@@ -14114,6 +14617,25 @@
   },
   "impact": {
     "functions": {
+      "adjust_inventory_stock": {
+        "app_source_refs": [],
+        "called_by_functions": [
+          "deduct_inventory_on_invoice_completion",
+          "reverse_inventory_deduction",
+          "submit_cycle_count"
+        ],
+        "calls": [],
+        "tables_touched": [
+          "app_notifications",
+          "inventory_products",
+          "inventory_stock",
+          "inventory_stock_movements",
+          "memberships"
+        ],
+        "used_by_policies": [],
+        "used_by_triggers": [],
+        "used_by_views": []
+      },
       "appointment_occupies_slot": {
         "app_source_refs": [],
         "called_by_functions": [
@@ -14884,6 +15406,23 @@
           "public.catalog_items :: Owner adds catalog items",
           "public.catalog_items :: Owner edits catalog items",
           "public.customers :: Desk_Reads_Customers_When_Granted",
+          "public.inventory_categories :: inventory_owner_manager_write_categories",
+          "public.inventory_categories :: inventory_tenant_read_categories",
+          "public.inventory_products :: inventory_owner_manager_write_products",
+          "public.inventory_products :: inventory_tenant_read_products",
+          "public.inventory_purchase_orders :: inventory_owner_manager_write_pos",
+          "public.inventory_purchase_orders :: inventory_tenant_read_pos",
+          "public.inventory_service_recipes :: inventory_owner_manager_write_recipes",
+          "public.inventory_service_recipes :: inventory_tenant_read_recipes",
+          "public.inventory_settings :: inventory_owner_manager_write_settings",
+          "public.inventory_settings :: inventory_tenant_read_settings",
+          "public.inventory_stock :: inventory_tenant_read_stock",
+          "public.inventory_stock_batches :: inventory_tenant_read_batches",
+          "public.inventory_stock_movements :: inventory_movement_staff_insert",
+          "public.inventory_stock_movements :: inventory_tenant_read_movements",
+          "public.inventory_suppliers :: inventory_owner_manager_write_suppliers",
+          "public.inventory_suppliers :: inventory_tenant_read_suppliers",
+          "public.inventory_transfers :: inventory_tenant_read_transfers",
           "public.memberships :: Desk_Reads_Branch_Roster",
           "public.payroll_runs :: Payroll_Delete",
           "public.payroll_runs :: Payroll_Insert",
@@ -15014,6 +15553,12 @@
           "memberships"
         ],
         "used_by_policies": [
+          "public.inventory_categories :: inventory_owner_manager_write_categories",
+          "public.inventory_products :: inventory_owner_manager_write_products",
+          "public.inventory_purchase_orders :: inventory_owner_manager_write_pos",
+          "public.inventory_service_recipes :: inventory_owner_manager_write_recipes",
+          "public.inventory_settings :: inventory_owner_manager_write_settings",
+          "public.inventory_suppliers :: inventory_owner_manager_write_suppliers",
           "public.memberships :: Desk_Reads_Branch_Roster"
         ],
         "used_by_triggers": [],
@@ -15066,6 +15611,25 @@
         "calls": [],
         "tables_touched": [
           "branches"
+        ],
+        "used_by_policies": [],
+        "used_by_triggers": [],
+        "used_by_views": []
+      },
+      "deduct_inventory_on_invoice_completion": {
+        "app_source_refs": [],
+        "called_by_functions": [],
+        "calls": [
+          "adjust_inventory_stock",
+          "reverse_inventory_deduction"
+        ],
+        "tables_touched": [
+          "catalog_items",
+          "inventory_products",
+          "inventory_service_recipes",
+          "inventory_settings",
+          "invoice_line_items",
+          "invoices"
         ],
         "used_by_policies": [],
         "used_by_triggers": [],
@@ -15804,6 +16368,12 @@
         "used_by_policies": [
           "public.catalog_items :: Owner adds catalog items",
           "public.catalog_items :: Owner edits catalog items",
+          "public.inventory_categories :: inventory_owner_manager_write_categories",
+          "public.inventory_products :: inventory_owner_manager_write_products",
+          "public.inventory_purchase_orders :: inventory_owner_manager_write_pos",
+          "public.inventory_service_recipes :: inventory_owner_manager_write_recipes",
+          "public.inventory_settings :: inventory_owner_manager_write_settings",
+          "public.inventory_suppliers :: inventory_owner_manager_write_suppliers",
           "public.staff_salary_rules :: Salary_Rules_Delete",
           "public.staff_salary_rules :: Salary_Rules_Insert",
           "public.staff_salary_rules :: Salary_Rules_Select",
@@ -16421,6 +16991,21 @@
           "public.line_economics"
         ]
       },
+      "reverse_inventory_deduction": {
+        "app_source_refs": [],
+        "called_by_functions": [
+          "deduct_inventory_on_invoice_completion"
+        ],
+        "calls": [
+          "adjust_inventory_stock"
+        ],
+        "tables_touched": [
+          "inventory_stock_movements"
+        ],
+        "used_by_policies": [],
+        "used_by_triggers": [],
+        "used_by_views": []
+      },
       "rls_auto_enable": {
         "app_source_refs": [],
         "called_by_functions": [],
@@ -16700,6 +17285,19 @@
         "used_by_triggers": [],
         "used_by_views": []
       },
+      "submit_cycle_count": {
+        "app_source_refs": [],
+        "called_by_functions": [],
+        "calls": [
+          "adjust_inventory_stock"
+        ],
+        "tables_touched": [
+          "inventory_stock"
+        ],
+        "used_by_policies": [],
+        "used_by_triggers": [],
+        "used_by_views": []
+      },
       "switch_org_context": {
         "app_source_refs": [
           "salon-erp-base/src/contexts/AuthContext.tsx"
@@ -16915,6 +17513,19 @@
         "used_by_triggers": [],
         "used_by_views": []
       },
+      "validate_inventory_recipe_uom": {
+        "app_source_refs": [],
+        "called_by_functions": [],
+        "calls": [],
+        "tables_touched": [
+          "inventory_products"
+        ],
+        "used_by_policies": [],
+        "used_by_triggers": [
+          "public.inventory_service_recipes :: trigger_validate_inventory_recipe_uom"
+        ],
+        "used_by_views": []
+      },
       "validate_salon_timezone": {
         "app_source_refs": [],
         "called_by_functions": [],
@@ -17067,6 +17678,7 @@
           "public.users"
         ],
         "functions_touching": [
+          "adjust_inventory_stock",
           "customer_reschedule_booking",
           "notify_new_appointment",
           "resolve_overdue_alert_on_outcome",
@@ -17586,6 +18198,13 @@
           "public.customer_notes",
           "public.customers",
           "public.holidays",
+          "public.inventory_purchase_orders",
+          "public.inventory_settings",
+          "public.inventory_stock",
+          "public.inventory_stock_batches",
+          "public.inventory_stock_movements",
+          "public.inventory_transfers",
+          "public.inventory_transfers",
           "public.invoice_edit_requests",
           "public.invoices",
           "public.leave_requests",
@@ -17687,6 +18306,7 @@
         "functions_touching": [
           "check_in_appointment",
           "create_new_salon_v2",
+          "deduct_inventory_on_invoice_completion",
           "get_public_services",
           "get_rebook_ai_context",
           "get_recall_context",
@@ -17702,6 +18322,8 @@
           "ai.item_attributes",
           "ai.ranking_features",
           "ai.service_cadence",
+          "public.inventory_products",
+          "public.inventory_service_recipes",
           "public.invoice_line_items",
           "public.offer_services"
         ],
@@ -17916,6 +18538,199 @@
         "referenced_by": [],
         "triggers": []
       },
+      "inventory_categories": {
+        "app_source_refs": [],
+        "foreign_keys_out": [
+          "public.organizations"
+        ],
+        "functions_touching": [],
+        "policies": [
+          "inventory_owner_manager_write_categories",
+          "inventory_tenant_read_categories"
+        ],
+        "referenced_by": [
+          "public.inventory_products"
+        ],
+        "triggers": []
+      },
+      "inventory_po_items": {
+        "app_source_refs": [],
+        "foreign_keys_out": [
+          "public.inventory_purchase_orders",
+          "public.inventory_products"
+        ],
+        "functions_touching": [],
+        "policies": [],
+        "referenced_by": [],
+        "triggers": []
+      },
+      "inventory_products": {
+        "app_source_refs": [],
+        "foreign_keys_out": [
+          "public.catalog_items",
+          "public.inventory_categories",
+          "public.inventory_suppliers",
+          "public.organizations"
+        ],
+        "functions_touching": [
+          "adjust_inventory_stock",
+          "deduct_inventory_on_invoice_completion",
+          "validate_inventory_recipe_uom"
+        ],
+        "policies": [
+          "inventory_owner_manager_write_products",
+          "inventory_tenant_read_products"
+        ],
+        "referenced_by": [
+          "public.inventory_po_items",
+          "public.inventory_service_recipes",
+          "public.inventory_stock",
+          "public.inventory_stock_batches",
+          "public.inventory_stock_movements",
+          "public.inventory_transfers"
+        ],
+        "triggers": []
+      },
+      "inventory_purchase_orders": {
+        "app_source_refs": [],
+        "foreign_keys_out": [
+          "public.branches",
+          "public.users",
+          "public.organizations",
+          "public.inventory_suppliers"
+        ],
+        "functions_touching": [],
+        "policies": [
+          "inventory_owner_manager_write_pos",
+          "inventory_tenant_read_pos"
+        ],
+        "referenced_by": [
+          "public.inventory_po_items"
+        ],
+        "triggers": []
+      },
+      "inventory_service_recipes": {
+        "app_source_refs": [],
+        "foreign_keys_out": [
+          "public.organizations",
+          "public.inventory_products",
+          "public.catalog_items"
+        ],
+        "functions_touching": [
+          "deduct_inventory_on_invoice_completion"
+        ],
+        "policies": [
+          "inventory_owner_manager_write_recipes",
+          "inventory_tenant_read_recipes"
+        ],
+        "referenced_by": [],
+        "triggers": [
+          "trigger_validate_inventory_recipe_uom"
+        ]
+      },
+      "inventory_settings": {
+        "app_source_refs": [],
+        "foreign_keys_out": [
+          "public.branches",
+          "public.organizations"
+        ],
+        "functions_touching": [
+          "deduct_inventory_on_invoice_completion"
+        ],
+        "policies": [
+          "inventory_owner_manager_write_settings",
+          "inventory_tenant_read_settings"
+        ],
+        "referenced_by": [],
+        "triggers": []
+      },
+      "inventory_stock": {
+        "app_source_refs": [],
+        "foreign_keys_out": [
+          "public.branches",
+          "public.organizations",
+          "public.inventory_products"
+        ],
+        "functions_touching": [
+          "adjust_inventory_stock",
+          "submit_cycle_count"
+        ],
+        "policies": [
+          "inventory_tenant_read_stock"
+        ],
+        "referenced_by": [],
+        "triggers": []
+      },
+      "inventory_stock_batches": {
+        "app_source_refs": [],
+        "foreign_keys_out": [
+          "public.branches",
+          "public.organizations",
+          "public.inventory_products"
+        ],
+        "functions_touching": [],
+        "policies": [
+          "inventory_tenant_read_batches"
+        ],
+        "referenced_by": [
+          "public.inventory_stock_movements"
+        ],
+        "triggers": []
+      },
+      "inventory_stock_movements": {
+        "app_source_refs": [],
+        "foreign_keys_out": [
+          "public.inventory_stock_batches",
+          "public.branches",
+          "public.organizations",
+          "public.users",
+          "public.inventory_products"
+        ],
+        "functions_touching": [
+          "adjust_inventory_stock",
+          "reverse_inventory_deduction"
+        ],
+        "policies": [
+          "inventory_movement_staff_insert",
+          "inventory_tenant_read_movements"
+        ],
+        "referenced_by": [],
+        "triggers": []
+      },
+      "inventory_suppliers": {
+        "app_source_refs": [],
+        "foreign_keys_out": [
+          "public.organizations"
+        ],
+        "functions_touching": [],
+        "policies": [
+          "inventory_owner_manager_write_suppliers",
+          "inventory_tenant_read_suppliers"
+        ],
+        "referenced_by": [
+          "public.inventory_products",
+          "public.inventory_purchase_orders"
+        ],
+        "triggers": []
+      },
+      "inventory_transfers": {
+        "app_source_refs": [],
+        "foreign_keys_out": [
+          "public.users",
+          "public.branches",
+          "public.organizations",
+          "public.inventory_products",
+          "public.users",
+          "public.users",
+          "public.branches"
+        ],
+        "functions_touching": [],
+        "policies": [
+          "inventory_tenant_read_transfers"
+        ],
+        "referenced_by": [],
+        "triggers": []
+      },
       "invoice_edit_requests": {
         "app_source_refs": [
           "salon-erp-base/src/services/invoiceEditService.ts",
@@ -17962,6 +18777,7 @@
           "auto_apply_approved_invoice_edit",
           "check_in_appointment",
           "create_walkin_bill",
+          "deduct_inventory_on_invoice_completion",
           "get_my_bill_feed",
           "get_rebook_ai_context",
           "get_recall_context",
@@ -18049,6 +18865,7 @@
           "can_write_invoice_children",
           "check_in_appointment",
           "create_walkin_bill",
+          "deduct_inventory_on_invoice_completion",
           "enforce_apprentice_invoice_limit",
           "generate_receipt_token",
           "get_desk_drawer_summary",
@@ -18169,6 +18986,7 @@
           "public.users"
         ],
         "functions_touching": [
+          "adjust_inventory_stock",
           "check_in_appointment",
           "compute_payroll_core",
           "create_new_salon",
@@ -18322,6 +19140,16 @@
           "public.customer_notes",
           "public.customers",
           "public.holidays",
+          "public.inventory_categories",
+          "public.inventory_products",
+          "public.inventory_purchase_orders",
+          "public.inventory_service_recipes",
+          "public.inventory_settings",
+          "public.inventory_stock",
+          "public.inventory_stock_batches",
+          "public.inventory_stock_movements",
+          "public.inventory_suppliers",
+          "public.inventory_transfers",
           "public.invoice_edit_requests",
           "public.invoices",
           "public.leave_requests",
@@ -18834,6 +19662,11 @@
           "public.branch_status_audit",
           "public.customer_notes",
           "public.holidays",
+          "public.inventory_purchase_orders",
+          "public.inventory_stock_movements",
+          "public.inventory_transfers",
+          "public.inventory_transfers",
+          "public.inventory_transfers",
           "public.invoice_edit_requests",
           "public.invoice_edit_requests",
           "public.invoice_line_items",
@@ -20247,6 +21080,210 @@
       "with_check": null
     },
     {
+      "cmd": "ALL",
+      "name": "inventory_owner_manager_write_categories",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_categories",
+      "using_expr": "((organization_id = current_org_id()) AND (is_current_org_owner() OR (current_seat_role() = 'MANAGER'::user_role)))",
+      "with_check": null
+    },
+    {
+      "cmd": "SELECT",
+      "name": "inventory_tenant_read_categories",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_categories",
+      "using_expr": "(organization_id = current_org_id())",
+      "with_check": null
+    },
+    {
+      "cmd": "ALL",
+      "name": "inventory_owner_manager_write_products",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_products",
+      "using_expr": "((organization_id = current_org_id()) AND (is_current_org_owner() OR (current_seat_role() = 'MANAGER'::user_role)))",
+      "with_check": null
+    },
+    {
+      "cmd": "SELECT",
+      "name": "inventory_tenant_read_products",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_products",
+      "using_expr": "(organization_id = current_org_id())",
+      "with_check": null
+    },
+    {
+      "cmd": "ALL",
+      "name": "inventory_owner_manager_write_pos",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_purchase_orders",
+      "using_expr": "((organization_id = current_org_id()) AND (is_current_org_owner() OR (current_seat_role() = 'MANAGER'::user_role)))",
+      "with_check": null
+    },
+    {
+      "cmd": "SELECT",
+      "name": "inventory_tenant_read_pos",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_purchase_orders",
+      "using_expr": "(organization_id = current_org_id())",
+      "with_check": null
+    },
+    {
+      "cmd": "ALL",
+      "name": "inventory_owner_manager_write_recipes",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_service_recipes",
+      "using_expr": "((organization_id = current_org_id()) AND (is_current_org_owner() OR (current_seat_role() = 'MANAGER'::user_role)))",
+      "with_check": null
+    },
+    {
+      "cmd": "SELECT",
+      "name": "inventory_tenant_read_recipes",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_service_recipes",
+      "using_expr": "(organization_id = current_org_id())",
+      "with_check": null
+    },
+    {
+      "cmd": "ALL",
+      "name": "inventory_owner_manager_write_settings",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_settings",
+      "using_expr": "((organization_id = current_org_id()) AND (is_current_org_owner() OR (current_seat_role() = 'MANAGER'::user_role)))",
+      "with_check": null
+    },
+    {
+      "cmd": "SELECT",
+      "name": "inventory_tenant_read_settings",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_settings",
+      "using_expr": "(organization_id = current_org_id())",
+      "with_check": null
+    },
+    {
+      "cmd": "SELECT",
+      "name": "inventory_tenant_read_stock",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_stock",
+      "using_expr": "(organization_id = current_org_id())",
+      "with_check": null
+    },
+    {
+      "cmd": "SELECT",
+      "name": "inventory_tenant_read_batches",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_stock_batches",
+      "using_expr": "(organization_id = current_org_id())",
+      "with_check": null
+    },
+    {
+      "cmd": "INSERT",
+      "name": "inventory_movement_staff_insert",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_stock_movements",
+      "using_expr": null,
+      "with_check": "((organization_id = current_org_id()) AND ((performed_by IS NULL) OR (performed_by = auth.uid())))"
+    },
+    {
+      "cmd": "SELECT",
+      "name": "inventory_tenant_read_movements",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_stock_movements",
+      "using_expr": "(organization_id = current_org_id())",
+      "with_check": null
+    },
+    {
+      "cmd": "ALL",
+      "name": "inventory_owner_manager_write_suppliers",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_suppliers",
+      "using_expr": "((organization_id = current_org_id()) AND (is_current_org_owner() OR (current_seat_role() = 'MANAGER'::user_role)))",
+      "with_check": null
+    },
+    {
+      "cmd": "SELECT",
+      "name": "inventory_tenant_read_suppliers",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_suppliers",
+      "using_expr": "(organization_id = current_org_id())",
+      "with_check": null
+    },
+    {
+      "cmd": "SELECT",
+      "name": "inventory_tenant_read_transfers",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "public"
+      ],
+      "schema": "public",
+      "table": "inventory_transfers",
+      "using_expr": "(organization_id = current_org_id())",
+      "with_check": null
+    },
+    {
       "cmd": "INSERT",
       "name": "Anyone can create edit requests",
       "permissive": "PERMISSIVE",
@@ -21337,6 +22374,12 @@
       },
       {
         "comment": null,
+        "function": "public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)",
+        "returns": "void",
+        "security_definer": true
+      },
+      {
+        "comment": null,
         "function": "public.expire_stale_google_data()",
         "returns": "integer",
         "security_definer": false
@@ -21379,6 +22422,12 @@
       },
       {
         "comment": null,
+        "function": "public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text)",
+        "returns": "TABLE(out_variance numeric, out_new_quantity numeric)",
+        "security_definer": true
+      },
+      {
+        "comment": null,
         "function": "public.sync_user_to_public()",
         "returns": "trigger",
         "security_definer": true
@@ -21415,6 +22464,25 @@
   },
   "role_matrix": {
     "functions": [
+      {
+        "classification": "GUARD_POSITIVE",
+        "effect_of_new_role": "CHECK SKIPPED \u2014 a new role is not enumerated, so the guarded branch does not run. Verify by hand.",
+        "object": "public.adjust_inventory_stock",
+        "roles_absent": [
+          "STAFF",
+          "APPRENTICE",
+          "RECEPTIONIST"
+        ],
+        "roles_named": [
+          "MANAGER",
+          "OWNER"
+        ],
+        "security_definer": true,
+        "snippets": [
+          "IF v_new_qty <= v_threshold THEN\n        FOR v_owner_record IN\n            SELECT user_id FROM public.memberships\n             WHERE org_id = v_org_id AND is_active AND role IN ('OWNER', 'MANAGER')\n        LOOP\n            INSERT INTO public.app_notifications (\n                org_id, branch_id, user_id, category, title, message, type, metadata",
+          "IF v_new_qty <= v_threshold THEN\n        FOR v_owner_record IN\n            SELECT user_id FROM public.memberships\n             WHERE org_id = v_org_id AND is_active AND role IN ('OWNER', 'MANAGER')\n        LOOP\n            INSERT INTO public.app_notifications (\n                org_id, branch_id, user_id, category, title, message, type, metadata\n            ) VALUES ("
+        ]
+      },
       {
         "classification": "DENY_WHITELIST",
         "effect_of_new_role": "REFUSED \u2014 a new role fails this negated test and the feature errors",
@@ -23201,6 +24269,108 @@
       },
       {
         "classification": "GRANT_POSITIVE",
+        "cmd": "ALL",
+        "effect_of_new_role": "denied by this policy (fails closed)",
+        "object": "public.inventory_categories",
+        "permissive": "PERMISSIVE",
+        "policy": "inventory_owner_manager_write_categories",
+        "roles_absent": [
+          "OWNER",
+          "STAFF",
+          "APPRENTICE",
+          "RECEPTIONIST"
+        ],
+        "roles_named": [
+          "MANAGER"
+        ]
+      },
+      {
+        "classification": "GRANT_POSITIVE",
+        "cmd": "ALL",
+        "effect_of_new_role": "denied by this policy (fails closed)",
+        "object": "public.inventory_products",
+        "permissive": "PERMISSIVE",
+        "policy": "inventory_owner_manager_write_products",
+        "roles_absent": [
+          "OWNER",
+          "STAFF",
+          "APPRENTICE",
+          "RECEPTIONIST"
+        ],
+        "roles_named": [
+          "MANAGER"
+        ]
+      },
+      {
+        "classification": "GRANT_POSITIVE",
+        "cmd": "ALL",
+        "effect_of_new_role": "denied by this policy (fails closed)",
+        "object": "public.inventory_purchase_orders",
+        "permissive": "PERMISSIVE",
+        "policy": "inventory_owner_manager_write_pos",
+        "roles_absent": [
+          "OWNER",
+          "STAFF",
+          "APPRENTICE",
+          "RECEPTIONIST"
+        ],
+        "roles_named": [
+          "MANAGER"
+        ]
+      },
+      {
+        "classification": "GRANT_POSITIVE",
+        "cmd": "ALL",
+        "effect_of_new_role": "denied by this policy (fails closed)",
+        "object": "public.inventory_service_recipes",
+        "permissive": "PERMISSIVE",
+        "policy": "inventory_owner_manager_write_recipes",
+        "roles_absent": [
+          "OWNER",
+          "STAFF",
+          "APPRENTICE",
+          "RECEPTIONIST"
+        ],
+        "roles_named": [
+          "MANAGER"
+        ]
+      },
+      {
+        "classification": "GRANT_POSITIVE",
+        "cmd": "ALL",
+        "effect_of_new_role": "denied by this policy (fails closed)",
+        "object": "public.inventory_settings",
+        "permissive": "PERMISSIVE",
+        "policy": "inventory_owner_manager_write_settings",
+        "roles_absent": [
+          "OWNER",
+          "STAFF",
+          "APPRENTICE",
+          "RECEPTIONIST"
+        ],
+        "roles_named": [
+          "MANAGER"
+        ]
+      },
+      {
+        "classification": "GRANT_POSITIVE",
+        "cmd": "ALL",
+        "effect_of_new_role": "denied by this policy (fails closed)",
+        "object": "public.inventory_suppliers",
+        "permissive": "PERMISSIVE",
+        "policy": "inventory_owner_manager_write_suppliers",
+        "roles_absent": [
+          "OWNER",
+          "STAFF",
+          "APPRENTICE",
+          "RECEPTIONIST"
+        ],
+        "roles_named": [
+          "MANAGER"
+        ]
+      },
+      {
+        "classification": "GRANT_POSITIVE",
         "cmd": "INSERT",
         "effect_of_new_role": "denied by this policy (fails closed)",
         "object": "public.invoice_edit_requests",
@@ -23646,6 +24816,22 @@
       {
         "acl_is_default": false,
         "grantee": "anon",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text",
+        "name": "adjust_inventory_stock",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "PUBLIC",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text",
+        "name": "adjust_inventory_stock",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "anon",
         "identity_args": "p_status appointment_status",
         "name": "appointment_occupies_slot",
         "privilege": "EXECUTE",
@@ -23944,6 +25130,22 @@
         "grantee": "anon",
         "identity_args": "p_branch_id uuid, p_count integer",
         "name": "decrement_message_wallet",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "anon",
+        "identity_args": "p_invoice_id uuid",
+        "name": "deduct_inventory_on_invoice_completion",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "PUBLIC",
+        "identity_args": "p_invoice_id uuid",
+        "name": "deduct_inventory_on_invoice_completion",
         "privilege": "EXECUTE",
         "schema": "public"
       },
@@ -24286,6 +25488,22 @@
       {
         "acl_is_default": false,
         "grantee": "anon",
+        "identity_args": "p_invoice_id uuid",
+        "name": "reverse_inventory_deduction",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "PUBLIC",
+        "identity_args": "p_invoice_id uuid",
+        "name": "reverse_inventory_deduction",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "anon",
         "identity_args": "",
         "name": "rls_auto_enable",
         "privilege": "EXECUTE",
@@ -24376,6 +25594,22 @@
         "grantee": "PUBLIC",
         "identity_args": "",
         "name": "stamp_appointment_status_actor",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "anon",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text",
+        "name": "submit_cycle_count",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "PUBLIC",
+        "identity_args": "p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text",
+        "name": "submit_cycle_count",
         "privilege": "EXECUTE",
         "schema": "public"
       },
@@ -24568,6 +25802,22 @@
         "grantee": "PUBLIC",
         "identity_args": "input text",
         "name": "unaccent_safe",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "anon",
+        "identity_args": "",
+        "name": "validate_inventory_recipe_uom",
+        "privilege": "EXECUTE",
+        "schema": "public"
+      },
+      {
+        "acl_is_default": false,
+        "grantee": "PUBLIC",
+        "identity_args": "",
+        "name": "validate_inventory_recipe_uom",
         "privilege": "EXECUTE",
         "schema": "public"
       },
@@ -24708,6 +25958,23 @@
       "public.customer_notes :: Plan_Gate_Billing_Only",
       "public.customers :: Plan_Gate_Billing_Only",
       "public.customers :: Desk_Reads_Customers_When_Granted",
+      "public.inventory_categories :: inventory_owner_manager_write_categories",
+      "public.inventory_categories :: inventory_tenant_read_categories",
+      "public.inventory_products :: inventory_owner_manager_write_products",
+      "public.inventory_products :: inventory_tenant_read_products",
+      "public.inventory_purchase_orders :: inventory_owner_manager_write_pos",
+      "public.inventory_purchase_orders :: inventory_tenant_read_pos",
+      "public.inventory_service_recipes :: inventory_owner_manager_write_recipes",
+      "public.inventory_service_recipes :: inventory_tenant_read_recipes",
+      "public.inventory_settings :: inventory_owner_manager_write_settings",
+      "public.inventory_settings :: inventory_tenant_read_settings",
+      "public.inventory_stock :: inventory_tenant_read_stock",
+      "public.inventory_stock_batches :: inventory_tenant_read_batches",
+      "public.inventory_stock_movements :: inventory_movement_staff_insert",
+      "public.inventory_stock_movements :: inventory_tenant_read_movements",
+      "public.inventory_suppliers :: inventory_owner_manager_write_suppliers",
+      "public.inventory_suppliers :: inventory_tenant_read_suppliers",
+      "public.inventory_transfers :: inventory_tenant_read_transfers",
       "public.memberships :: Desk_Reads_Branch_Roster",
       "public.offer_services :: Plan_Gate_Billing_Only",
       "public.payroll_runs :: Payroll_Delete",
@@ -24840,6 +26107,10 @@
         "function": "public.decrement_message_wallet(p_branch_id uuid, p_count integer)"
       },
       {
+        "comment": null,
+        "function": "public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)"
+      },
+      {
         "comment": "The earliest bill the current session may read: start of today for a DRAWER/NONE receptionist, NULL (no limit) for everyone else including t",
         "function": "public.desk_history_horizon()"
       },
@@ -24916,8 +26187,16 @@
         "function": "public.resolve_receipt_token(p_token text)"
       },
       {
+        "comment": null,
+        "function": "public.reverse_inventory_deduction(p_invoice_id uuid)"
+      },
+      {
         "comment": "Visit count = distinct days with a COMPLETED invoice, in the salon's timezone. Shared so search and get_recall_context() can never report di",
         "function": "public.salon_visit_days(p_customer_id uuid, p_org_id uuid, p_timezone text)"
+      },
+      {
+        "comment": null,
+        "function": "public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text)"
       },
       {
         "comment": null,
@@ -24970,6 +26249,7 @@
       "public.booking_otp_verifications",
       "public.booking_preview_tokens",
       "public.events",
+      "public.inventory_po_items",
       "public.pending_staff_invites",
       "public.reserved_slugs",
       "public.sessions",
@@ -25053,11 +26333,11 @@
       },
       {
         "schema": "public",
-        "tables": 52
+        "tables": 63
       },
       {
         "schema": "realtime",
-        "tables": 10
+        "tables": 9
       },
       {
         "schema": "storage",
@@ -31773,6 +33053,34 @@
           "from": "public.holidays"
         },
         {
+          "constraint": "inventory_purchase_orders_branch_id_fkey",
+          "from": "public.inventory_purchase_orders"
+        },
+        {
+          "constraint": "inventory_settings_branch_id_fkey",
+          "from": "public.inventory_settings"
+        },
+        {
+          "constraint": "inventory_stock_branch_id_fkey",
+          "from": "public.inventory_stock"
+        },
+        {
+          "constraint": "inventory_stock_batches_branch_id_fkey",
+          "from": "public.inventory_stock_batches"
+        },
+        {
+          "constraint": "inventory_stock_movements_branch_id_fkey",
+          "from": "public.inventory_stock_movements"
+        },
+        {
+          "constraint": "inventory_transfers_from_branch_id_fkey",
+          "from": "public.inventory_transfers"
+        },
+        {
+          "constraint": "inventory_transfers_to_branch_id_fkey",
+          "from": "public.inventory_transfers"
+        },
+        {
           "constraint": "invoice_edit_requests_branch_id_fkey",
           "from": "public.invoice_edit_requests"
         },
@@ -32180,6 +33488,14 @@
         {
           "constraint": "service_cadence_catalog_item_id_fkey",
           "from": "ai.service_cadence"
+        },
+        {
+          "constraint": "inventory_products_catalog_item_id_fkey",
+          "from": "public.inventory_products"
+        },
+        {
+          "constraint": "inventory_service_recipes_service_catalog_item_id_fkey",
+          "from": "public.inventory_service_recipes"
         },
         {
           "constraint": "invoice_line_items_catalog_item_id_fkey",
@@ -32718,6 +34034,1487 @@
         {
           "comment": null,
           "default": null,
+          "name": "organization_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "name",
+          "not_null": true,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "description",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "created_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        }
+      ],
+      "comment": null,
+      "foreign_keys": [
+        {
+          "definition": "FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE",
+          "name": "inventory_categories_organization_id_fkey",
+          "references": "public.organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_categories_pkey ON public.inventory_categories USING btree (id)",
+          "name": "inventory_categories_pkey"
+        }
+      ],
+      "name": "inventory_categories",
+      "primary_key": [
+        {
+          "definition": "PRIMARY KEY (id)",
+          "name": "inventory_categories_pkey"
+        }
+      ],
+      "referenced_by": [
+        {
+          "constraint": "inventory_products_category_id_fkey",
+          "from": "public.inventory_products"
+        }
+      ],
+      "rls_enabled": true,
+      "rls_forced": false,
+      "schema": "public",
+      "unique": []
+    },
+    {
+      "approx_rows": "unknown",
+      "checks": [],
+      "columns": [
+        {
+          "comment": null,
+          "default": "gen_random_uuid()",
+          "name": "id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "po_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "product_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "quantity_ordered",
+          "not_null": true,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": "0.000",
+          "name": "quantity_received",
+          "not_null": true,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "unit_cost",
+          "not_null": true,
+          "type": "numeric(12,2)"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "total_cost",
+          "not_null": true,
+          "type": "numeric(12,2)"
+        }
+      ],
+      "comment": null,
+      "foreign_keys": [
+        {
+          "definition": "FOREIGN KEY (po_id) REFERENCES inventory_purchase_orders(id) ON DELETE CASCADE",
+          "name": "inventory_po_items_po_id_fkey",
+          "references": "public.inventory_purchase_orders"
+        },
+        {
+          "definition": "FOREIGN KEY (product_id) REFERENCES inventory_products(id)",
+          "name": "inventory_po_items_product_id_fkey",
+          "references": "public.inventory_products"
+        }
+      ],
+      "indexes": [
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_po_items_pkey ON public.inventory_po_items USING btree (id)",
+          "name": "inventory_po_items_pkey"
+        }
+      ],
+      "name": "inventory_po_items",
+      "primary_key": [
+        {
+          "definition": "PRIMARY KEY (id)",
+          "name": "inventory_po_items_pkey"
+        }
+      ],
+      "referenced_by": [],
+      "rls_enabled": true,
+      "rls_forced": false,
+      "schema": "public",
+      "unique": []
+    },
+    {
+      "approx_rows": "unknown",
+      "checks": [],
+      "columns": [
+        {
+          "comment": null,
+          "default": "gen_random_uuid()",
+          "name": "id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "organization_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "catalog_item_id",
+          "not_null": false,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "category_id",
+          "not_null": false,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "default_supplier_id",
+          "not_null": false,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "name",
+          "not_null": true,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "brand",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "sku",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "barcode",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "unit_of_measure",
+          "not_null": true,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": "true",
+          "name": "is_retail",
+          "not_null": true,
+          "type": "boolean"
+        },
+        {
+          "comment": null,
+          "default": "true",
+          "name": "is_professional",
+          "not_null": true,
+          "type": "boolean"
+        },
+        {
+          "comment": null,
+          "default": "0",
+          "name": "cost_price",
+          "not_null": true,
+          "type": "numeric(12,2)"
+        },
+        {
+          "comment": null,
+          "default": "0",
+          "name": "retail_price",
+          "not_null": false,
+          "type": "numeric(12,2)"
+        },
+        {
+          "comment": null,
+          "default": "10.000",
+          "name": "min_stock_threshold",
+          "not_null": true,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": "50.000",
+          "name": "optimal_stock_level",
+          "not_null": true,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": "false",
+          "name": "tracks_batches",
+          "not_null": true,
+          "type": "boolean"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "shelf_life_days",
+          "not_null": false,
+          "type": "integer"
+        },
+        {
+          "comment": null,
+          "default": "true",
+          "name": "is_active",
+          "not_null": true,
+          "type": "boolean"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "created_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "updated_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        }
+      ],
+      "comment": null,
+      "foreign_keys": [
+        {
+          "definition": "FOREIGN KEY (catalog_item_id) REFERENCES catalog_items(id) ON DELETE SET NULL",
+          "name": "inventory_products_catalog_item_id_fkey",
+          "references": "public.catalog_items"
+        },
+        {
+          "definition": "FOREIGN KEY (category_id) REFERENCES inventory_categories(id) ON DELETE SET NULL",
+          "name": "inventory_products_category_id_fkey",
+          "references": "public.inventory_categories"
+        },
+        {
+          "definition": "FOREIGN KEY (default_supplier_id) REFERENCES inventory_suppliers(id) ON DELETE SET NULL",
+          "name": "inventory_products_default_supplier_id_fkey",
+          "references": "public.inventory_suppliers"
+        },
+        {
+          "definition": "FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE",
+          "name": "inventory_products_organization_id_fkey",
+          "references": "public.organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "definition": "CREATE INDEX idx_inventory_products_org ON public.inventory_products USING btree (organization_id)",
+          "name": "idx_inventory_products_org"
+        },
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_products_organization_id_barcode_key ON public.inventory_products USING btree (organization_id, barcode)",
+          "name": "inventory_products_organization_id_barcode_key"
+        },
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_products_pkey ON public.inventory_products USING btree (id)",
+          "name": "inventory_products_pkey"
+        }
+      ],
+      "name": "inventory_products",
+      "primary_key": [
+        {
+          "definition": "PRIMARY KEY (id)",
+          "name": "inventory_products_pkey"
+        }
+      ],
+      "referenced_by": [
+        {
+          "constraint": "inventory_po_items_product_id_fkey",
+          "from": "public.inventory_po_items"
+        },
+        {
+          "constraint": "inventory_service_recipes_product_id_fkey",
+          "from": "public.inventory_service_recipes"
+        },
+        {
+          "constraint": "inventory_stock_product_id_fkey",
+          "from": "public.inventory_stock"
+        },
+        {
+          "constraint": "inventory_stock_batches_product_id_fkey",
+          "from": "public.inventory_stock_batches"
+        },
+        {
+          "constraint": "inventory_stock_movements_product_id_fkey",
+          "from": "public.inventory_stock_movements"
+        },
+        {
+          "constraint": "inventory_transfers_product_id_fkey",
+          "from": "public.inventory_transfers"
+        }
+      ],
+      "rls_enabled": true,
+      "rls_forced": false,
+      "schema": "public",
+      "unique": [
+        {
+          "definition": "UNIQUE (organization_id, barcode)",
+          "name": "inventory_products_organization_id_barcode_key"
+        }
+      ]
+    },
+    {
+      "approx_rows": "unknown",
+      "checks": [
+        {
+          "definition": "CHECK ((status = ANY (ARRAY['DRAFT'::text, 'ORDERED'::text, 'PARTIALLY_RECEIVED'::text, 'RECEIVED'::text, 'CANCELLED'::text])))",
+          "name": "inventory_purchase_orders_status_check"
+        }
+      ],
+      "columns": [
+        {
+          "comment": null,
+          "default": "gen_random_uuid()",
+          "name": "id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "organization_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "branch_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "supplier_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "po_number",
+          "not_null": true,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": "'DRAFT'::text",
+          "name": "status",
+          "not_null": true,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": "0.00",
+          "name": "total_cost",
+          "not_null": true,
+          "type": "numeric(12,2)"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "expected_delivery_date",
+          "not_null": false,
+          "type": "date"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "created_by",
+          "not_null": false,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "created_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "updated_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        }
+      ],
+      "comment": null,
+      "foreign_keys": [
+        {
+          "definition": "FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE",
+          "name": "inventory_purchase_orders_branch_id_fkey",
+          "references": "public.branches"
+        },
+        {
+          "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+          "name": "inventory_purchase_orders_created_by_fkey",
+          "references": "public.users"
+        },
+        {
+          "definition": "FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE",
+          "name": "inventory_purchase_orders_organization_id_fkey",
+          "references": "public.organizations"
+        },
+        {
+          "definition": "FOREIGN KEY (supplier_id) REFERENCES inventory_suppliers(id)",
+          "name": "inventory_purchase_orders_supplier_id_fkey",
+          "references": "public.inventory_suppliers"
+        }
+      ],
+      "indexes": [
+        {
+          "definition": "CREATE INDEX idx_inventory_po_branch ON public.inventory_purchase_orders USING btree (branch_id)",
+          "name": "idx_inventory_po_branch"
+        },
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_purchase_orders_organization_id_po_number_key ON public.inventory_purchase_orders USING btree (organization_id, po_number)",
+          "name": "inventory_purchase_orders_organization_id_po_number_key"
+        },
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_purchase_orders_pkey ON public.inventory_purchase_orders USING btree (id)",
+          "name": "inventory_purchase_orders_pkey"
+        }
+      ],
+      "name": "inventory_purchase_orders",
+      "primary_key": [
+        {
+          "definition": "PRIMARY KEY (id)",
+          "name": "inventory_purchase_orders_pkey"
+        }
+      ],
+      "referenced_by": [
+        {
+          "constraint": "inventory_po_items_po_id_fkey",
+          "from": "public.inventory_po_items"
+        }
+      ],
+      "rls_enabled": true,
+      "rls_forced": false,
+      "schema": "public",
+      "unique": [
+        {
+          "definition": "UNIQUE (organization_id, po_number)",
+          "name": "inventory_purchase_orders_organization_id_po_number_key"
+        }
+      ]
+    },
+    {
+      "approx_rows": "unknown",
+      "checks": [],
+      "columns": [
+        {
+          "comment": null,
+          "default": "gen_random_uuid()",
+          "name": "id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "organization_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "service_catalog_item_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "product_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "quantity_consumed",
+          "not_null": true,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "unit_of_measure",
+          "not_null": true,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "ingredient_group",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": "true",
+          "name": "is_default_in_group",
+          "not_null": true,
+          "type": "boolean"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "created_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        }
+      ],
+      "comment": null,
+      "foreign_keys": [
+        {
+          "definition": "FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE",
+          "name": "inventory_service_recipes_organization_id_fkey",
+          "references": "public.organizations"
+        },
+        {
+          "definition": "FOREIGN KEY (product_id) REFERENCES inventory_products(id) ON DELETE CASCADE",
+          "name": "inventory_service_recipes_product_id_fkey",
+          "references": "public.inventory_products"
+        },
+        {
+          "definition": "FOREIGN KEY (service_catalog_item_id) REFERENCES catalog_items(id) ON DELETE CASCADE",
+          "name": "inventory_service_recipes_service_catalog_item_id_fkey",
+          "references": "public.catalog_items"
+        }
+      ],
+      "indexes": [
+        {
+          "definition": "CREATE INDEX idx_inventory_recipes_service ON public.inventory_service_recipes USING btree (service_catalog_item_id)",
+          "name": "idx_inventory_recipes_service"
+        },
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_service_recipes_pkey ON public.inventory_service_recipes USING btree (id)",
+          "name": "inventory_service_recipes_pkey"
+        },
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_service_recipes_service_catalog_item_id_product_i_key ON public.inventory_service_recipes USING btree (service_catalog_item_id, product_id)",
+          "name": "inventory_service_recipes_service_catalog_item_id_product_i_key"
+        }
+      ],
+      "name": "inventory_service_recipes",
+      "primary_key": [
+        {
+          "definition": "PRIMARY KEY (id)",
+          "name": "inventory_service_recipes_pkey"
+        }
+      ],
+      "referenced_by": [],
+      "rls_enabled": true,
+      "rls_forced": false,
+      "schema": "public",
+      "unique": [
+        {
+          "definition": "UNIQUE (service_catalog_item_id, product_id)",
+          "name": "inventory_service_recipes_service_catalog_item_id_product_i_key"
+        }
+      ]
+    },
+    {
+      "approx_rows": "unknown",
+      "checks": [],
+      "columns": [
+        {
+          "comment": null,
+          "default": "gen_random_uuid()",
+          "name": "id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "organization_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "branch_id",
+          "not_null": false,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": "true",
+          "name": "is_inventory_enabled",
+          "not_null": true,
+          "type": "boolean"
+        },
+        {
+          "comment": null,
+          "default": "true",
+          "name": "low_stock_alerts_enabled",
+          "not_null": true,
+          "type": "boolean"
+        },
+        {
+          "comment": null,
+          "default": "true",
+          "name": "auto_deduct_enabled",
+          "not_null": true,
+          "type": "boolean"
+        },
+        {
+          "comment": null,
+          "default": "10.000",
+          "name": "low_stock_threshold_default",
+          "not_null": true,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "created_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "updated_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        }
+      ],
+      "comment": null,
+      "foreign_keys": [
+        {
+          "definition": "FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE",
+          "name": "inventory_settings_branch_id_fkey",
+          "references": "public.branches"
+        },
+        {
+          "definition": "FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE",
+          "name": "inventory_settings_organization_id_fkey",
+          "references": "public.organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_settings_organization_id_branch_id_key ON public.inventory_settings USING btree (organization_id, branch_id)",
+          "name": "inventory_settings_organization_id_branch_id_key"
+        },
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_settings_pkey ON public.inventory_settings USING btree (id)",
+          "name": "inventory_settings_pkey"
+        }
+      ],
+      "name": "inventory_settings",
+      "primary_key": [
+        {
+          "definition": "PRIMARY KEY (id)",
+          "name": "inventory_settings_pkey"
+        }
+      ],
+      "referenced_by": [],
+      "rls_enabled": true,
+      "rls_forced": false,
+      "schema": "public",
+      "unique": [
+        {
+          "definition": "UNIQUE (organization_id, branch_id)",
+          "name": "inventory_settings_organization_id_branch_id_key"
+        }
+      ]
+    },
+    {
+      "approx_rows": "unknown",
+      "checks": [
+        {
+          "definition": "CHECK ((quantity_on_hand >= (0)::numeric))",
+          "name": "inventory_stock_quantity_on_hand_check"
+        },
+        {
+          "definition": "CHECK ((stock_type = ANY (ARRAY['retail'::text, 'backbar'::text])))",
+          "name": "inventory_stock_stock_type_check"
+        }
+      ],
+      "columns": [
+        {
+          "comment": null,
+          "default": "gen_random_uuid()",
+          "name": "id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "organization_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "branch_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "product_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": "'backbar'::text",
+          "name": "stock_type",
+          "not_null": true,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": "0.000",
+          "name": "quantity_on_hand",
+          "not_null": true,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": "0.000",
+          "name": "quantity_reserved",
+          "not_null": true,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "location_rack",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "last_counted_at",
+          "not_null": false,
+          "type": "timestamp with time zone"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "last_counted_quantity",
+          "not_null": false,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "created_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "updated_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        }
+      ],
+      "comment": null,
+      "foreign_keys": [
+        {
+          "definition": "FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE",
+          "name": "inventory_stock_branch_id_fkey",
+          "references": "public.branches"
+        },
+        {
+          "definition": "FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE",
+          "name": "inventory_stock_organization_id_fkey",
+          "references": "public.organizations"
+        },
+        {
+          "definition": "FOREIGN KEY (product_id) REFERENCES inventory_products(id) ON DELETE CASCADE",
+          "name": "inventory_stock_product_id_fkey",
+          "references": "public.inventory_products"
+        }
+      ],
+      "indexes": [
+        {
+          "definition": "CREATE INDEX idx_inventory_stock_branch_prod ON public.inventory_stock USING btree (branch_id, product_id)",
+          "name": "idx_inventory_stock_branch_prod"
+        },
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_stock_branch_id_product_id_stock_type_key ON public.inventory_stock USING btree (branch_id, product_id, stock_type)",
+          "name": "inventory_stock_branch_id_product_id_stock_type_key"
+        },
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_stock_pkey ON public.inventory_stock USING btree (id)",
+          "name": "inventory_stock_pkey"
+        }
+      ],
+      "name": "inventory_stock",
+      "primary_key": [
+        {
+          "definition": "PRIMARY KEY (id)",
+          "name": "inventory_stock_pkey"
+        }
+      ],
+      "referenced_by": [],
+      "rls_enabled": true,
+      "rls_forced": false,
+      "schema": "public",
+      "unique": [
+        {
+          "definition": "UNIQUE (branch_id, product_id, stock_type)",
+          "name": "inventory_stock_branch_id_product_id_stock_type_key"
+        }
+      ]
+    },
+    {
+      "approx_rows": "unknown",
+      "checks": [
+        {
+          "definition": "CHECK ((quantity_remaining >= (0)::numeric))",
+          "name": "inventory_stock_batches_quantity_remaining_check"
+        }
+      ],
+      "columns": [
+        {
+          "comment": null,
+          "default": "gen_random_uuid()",
+          "name": "id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "organization_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "branch_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "product_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "batch_number",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": "0.000",
+          "name": "quantity_remaining",
+          "not_null": true,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "received_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "expires_at",
+          "not_null": false,
+          "type": "date"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "po_item_id",
+          "not_null": false,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "created_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        }
+      ],
+      "comment": null,
+      "foreign_keys": [
+        {
+          "definition": "FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE",
+          "name": "inventory_stock_batches_branch_id_fkey",
+          "references": "public.branches"
+        },
+        {
+          "definition": "FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE",
+          "name": "inventory_stock_batches_organization_id_fkey",
+          "references": "public.organizations"
+        },
+        {
+          "definition": "FOREIGN KEY (product_id) REFERENCES inventory_products(id) ON DELETE CASCADE",
+          "name": "inventory_stock_batches_product_id_fkey",
+          "references": "public.inventory_products"
+        }
+      ],
+      "indexes": [
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_stock_batches_pkey ON public.inventory_stock_batches USING btree (id)",
+          "name": "inventory_stock_batches_pkey"
+        }
+      ],
+      "name": "inventory_stock_batches",
+      "primary_key": [
+        {
+          "definition": "PRIMARY KEY (id)",
+          "name": "inventory_stock_batches_pkey"
+        }
+      ],
+      "referenced_by": [
+        {
+          "constraint": "inventory_stock_movements_batch_id_fkey",
+          "from": "public.inventory_stock_movements"
+        }
+      ],
+      "rls_enabled": true,
+      "rls_forced": false,
+      "schema": "public",
+      "unique": []
+    },
+    {
+      "approx_rows": "unknown",
+      "checks": [
+        {
+          "definition": "CHECK ((movement_type = ANY (ARRAY['PURCHASE_RECEIPT'::text, 'RETAIL_SALE'::text, 'SERVICE_USAGE'::text, 'MANUAL_ADJUSTMENT'::text, 'WASTAGE_DAMAGED'::text, 'BUCKET_TRANSFER'::text, 'TRANSFER_OUT'::text, 'TRANSFER_IN'::text, 'CYCLE_COUNT_CORRECTION'::text, 'REVERSAL'::text])))",
+          "name": "inventory_stock_movements_movement_type_check"
+        },
+        {
+          "definition": "CHECK ((stock_type = ANY (ARRAY['retail'::text, 'backbar'::text])))",
+          "name": "inventory_stock_movements_stock_type_check"
+        }
+      ],
+      "columns": [
+        {
+          "comment": null,
+          "default": "gen_random_uuid()",
+          "name": "id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "organization_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "branch_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "product_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "stock_type",
+          "not_null": true,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "batch_id",
+          "not_null": false,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "movement_type",
+          "not_null": true,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "quantity_change",
+          "not_null": true,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "resulting_quantity",
+          "not_null": true,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "reference_id",
+          "not_null": false,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "reference_type",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "wastage_reason",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "performed_by",
+          "not_null": false,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "notes",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "created_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        }
+      ],
+      "comment": null,
+      "foreign_keys": [
+        {
+          "definition": "FOREIGN KEY (batch_id) REFERENCES inventory_stock_batches(id) ON DELETE SET NULL",
+          "name": "inventory_stock_movements_batch_id_fkey",
+          "references": "public.inventory_stock_batches"
+        },
+        {
+          "definition": "FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE",
+          "name": "inventory_stock_movements_branch_id_fkey",
+          "references": "public.branches"
+        },
+        {
+          "definition": "FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE",
+          "name": "inventory_stock_movements_organization_id_fkey",
+          "references": "public.organizations"
+        },
+        {
+          "definition": "FOREIGN KEY (performed_by) REFERENCES users(id) ON DELETE SET NULL",
+          "name": "inventory_stock_movements_performed_by_fkey",
+          "references": "public.users"
+        },
+        {
+          "definition": "FOREIGN KEY (product_id) REFERENCES inventory_products(id) ON DELETE CASCADE",
+          "name": "inventory_stock_movements_product_id_fkey",
+          "references": "public.inventory_products"
+        }
+      ],
+      "indexes": [
+        {
+          "definition": "CREATE INDEX idx_inventory_movements_ref ON public.inventory_stock_movements USING btree (reference_type, reference_id)",
+          "name": "idx_inventory_movements_ref"
+        },
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_stock_movements_pkey ON public.inventory_stock_movements USING btree (id)",
+          "name": "inventory_stock_movements_pkey"
+        }
+      ],
+      "name": "inventory_stock_movements",
+      "primary_key": [
+        {
+          "definition": "PRIMARY KEY (id)",
+          "name": "inventory_stock_movements_pkey"
+        }
+      ],
+      "referenced_by": [],
+      "rls_enabled": true,
+      "rls_forced": false,
+      "schema": "public",
+      "unique": []
+    },
+    {
+      "approx_rows": "unknown",
+      "checks": [],
+      "columns": [
+        {
+          "comment": null,
+          "default": "gen_random_uuid()",
+          "name": "id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "organization_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "name",
+          "not_null": true,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "contact_person",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "phone_number",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "email",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "gstin",
+          "not_null": false,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": "3",
+          "name": "lead_time_days",
+          "not_null": true,
+          "type": "integer"
+        },
+        {
+          "comment": null,
+          "default": "true",
+          "name": "is_active",
+          "not_null": true,
+          "type": "boolean"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "created_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        }
+      ],
+      "comment": null,
+      "foreign_keys": [
+        {
+          "definition": "FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE",
+          "name": "inventory_suppliers_organization_id_fkey",
+          "references": "public.organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_suppliers_pkey ON public.inventory_suppliers USING btree (id)",
+          "name": "inventory_suppliers_pkey"
+        }
+      ],
+      "name": "inventory_suppliers",
+      "primary_key": [
+        {
+          "definition": "PRIMARY KEY (id)",
+          "name": "inventory_suppliers_pkey"
+        }
+      ],
+      "referenced_by": [
+        {
+          "constraint": "inventory_products_default_supplier_id_fkey",
+          "from": "public.inventory_products"
+        },
+        {
+          "constraint": "inventory_purchase_orders_supplier_id_fkey",
+          "from": "public.inventory_purchase_orders"
+        }
+      ],
+      "rls_enabled": true,
+      "rls_forced": false,
+      "schema": "public",
+      "unique": []
+    },
+    {
+      "approx_rows": "unknown",
+      "checks": [
+        {
+          "definition": "CHECK ((from_branch_id <> to_branch_id))",
+          "name": "inventory_transfers_check"
+        },
+        {
+          "definition": "CHECK ((quantity > (0)::numeric))",
+          "name": "inventory_transfers_quantity_check"
+        },
+        {
+          "definition": "CHECK ((status = ANY (ARRAY['requested'::text, 'in_transit'::text, 'received'::text, 'cancelled'::text])))",
+          "name": "inventory_transfers_status_check"
+        }
+      ],
+      "columns": [
+        {
+          "comment": null,
+          "default": "gen_random_uuid()",
+          "name": "id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "organization_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "from_branch_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "to_branch_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "product_id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "quantity",
+          "not_null": true,
+          "type": "numeric(12,3)"
+        },
+        {
+          "comment": null,
+          "default": "'requested'::text",
+          "name": "status",
+          "not_null": true,
+          "type": "text"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "requested_by",
+          "not_null": false,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "dispatched_by",
+          "not_null": false,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "received_by",
+          "not_null": false,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": "now()",
+          "name": "requested_at",
+          "not_null": true,
+          "type": "timestamp with time zone"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "dispatched_at",
+          "not_null": false,
+          "type": "timestamp with time zone"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "received_at",
+          "not_null": false,
+          "type": "timestamp with time zone"
+        }
+      ],
+      "comment": null,
+      "foreign_keys": [
+        {
+          "definition": "FOREIGN KEY (dispatched_by) REFERENCES users(id)",
+          "name": "inventory_transfers_dispatched_by_fkey",
+          "references": "public.users"
+        },
+        {
+          "definition": "FOREIGN KEY (from_branch_id) REFERENCES branches(id)",
+          "name": "inventory_transfers_from_branch_id_fkey",
+          "references": "public.branches"
+        },
+        {
+          "definition": "FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE",
+          "name": "inventory_transfers_organization_id_fkey",
+          "references": "public.organizations"
+        },
+        {
+          "definition": "FOREIGN KEY (product_id) REFERENCES inventory_products(id)",
+          "name": "inventory_transfers_product_id_fkey",
+          "references": "public.inventory_products"
+        },
+        {
+          "definition": "FOREIGN KEY (received_by) REFERENCES users(id)",
+          "name": "inventory_transfers_received_by_fkey",
+          "references": "public.users"
+        },
+        {
+          "definition": "FOREIGN KEY (requested_by) REFERENCES users(id)",
+          "name": "inventory_transfers_requested_by_fkey",
+          "references": "public.users"
+        },
+        {
+          "definition": "FOREIGN KEY (to_branch_id) REFERENCES branches(id)",
+          "name": "inventory_transfers_to_branch_id_fkey",
+          "references": "public.branches"
+        }
+      ],
+      "indexes": [
+        {
+          "definition": "CREATE UNIQUE INDEX inventory_transfers_pkey ON public.inventory_transfers USING btree (id)",
+          "name": "inventory_transfers_pkey"
+        }
+      ],
+      "name": "inventory_transfers",
+      "primary_key": [
+        {
+          "definition": "PRIMARY KEY (id)",
+          "name": "inventory_transfers_pkey"
+        }
+      ],
+      "referenced_by": [],
+      "rls_enabled": true,
+      "rls_forced": false,
+      "schema": "public",
+      "unique": []
+    },
+    {
+      "approx_rows": "unknown",
+      "checks": [],
+      "columns": [
+        {
+          "comment": null,
+          "default": "gen_random_uuid()",
+          "name": "id",
+          "not_null": true,
+          "type": "uuid"
+        },
+        {
+          "comment": null,
+          "default": null,
           "name": "org_id",
           "not_null": true,
           "type": "uuid"
@@ -32955,6 +35752,13 @@
           "name": "taxable_value",
           "not_null": false,
           "type": "numeric(12,2)"
+        },
+        {
+          "comment": null,
+          "default": null,
+          "name": "metadata",
+          "not_null": false,
+          "type": "jsonb"
         }
       ],
       "comment": null,
@@ -33919,6 +36723,46 @@
         {
           "constraint": "holidays_org_id_fkey",
           "from": "public.holidays"
+        },
+        {
+          "constraint": "inventory_categories_organization_id_fkey",
+          "from": "public.inventory_categories"
+        },
+        {
+          "constraint": "inventory_products_organization_id_fkey",
+          "from": "public.inventory_products"
+        },
+        {
+          "constraint": "inventory_purchase_orders_organization_id_fkey",
+          "from": "public.inventory_purchase_orders"
+        },
+        {
+          "constraint": "inventory_service_recipes_organization_id_fkey",
+          "from": "public.inventory_service_recipes"
+        },
+        {
+          "constraint": "inventory_settings_organization_id_fkey",
+          "from": "public.inventory_settings"
+        },
+        {
+          "constraint": "inventory_stock_organization_id_fkey",
+          "from": "public.inventory_stock"
+        },
+        {
+          "constraint": "inventory_stock_batches_organization_id_fkey",
+          "from": "public.inventory_stock_batches"
+        },
+        {
+          "constraint": "inventory_stock_movements_organization_id_fkey",
+          "from": "public.inventory_stock_movements"
+        },
+        {
+          "constraint": "inventory_suppliers_organization_id_fkey",
+          "from": "public.inventory_suppliers"
+        },
+        {
+          "constraint": "inventory_transfers_organization_id_fkey",
+          "from": "public.inventory_transfers"
         },
         {
           "constraint": "invoice_edit_requests_org_id_fkey",
@@ -35474,6 +38318,26 @@
           "from": "public.holidays"
         },
         {
+          "constraint": "inventory_purchase_orders_created_by_fkey",
+          "from": "public.inventory_purchase_orders"
+        },
+        {
+          "constraint": "inventory_stock_movements_performed_by_fkey",
+          "from": "public.inventory_stock_movements"
+        },
+        {
+          "constraint": "inventory_transfers_dispatched_by_fkey",
+          "from": "public.inventory_transfers"
+        },
+        {
+          "constraint": "inventory_transfers_received_by_fkey",
+          "from": "public.inventory_transfers"
+        },
+        {
+          "constraint": "inventory_transfers_requested_by_fkey",
+          "from": "public.inventory_transfers"
+        },
+        {
           "constraint": "invoice_edit_requests_requested_by_fkey",
           "from": "public.invoice_edit_requests"
         },
@@ -35967,6 +38831,15 @@
       "name": "trg_reresolve_slugs_on_second_branch",
       "schema": "public",
       "table": "branches"
+    },
+    {
+      "definition": "CREATE TRIGGER trigger_validate_inventory_recipe_uom BEFORE INSERT OR UPDATE ON public.inventory_service_recipes FOR EACH ROW EXECUTE FUNCTION validate_inventory_recipe_uom()",
+      "enabled": "O",
+      "function": "validate_inventory_recipe_uom",
+      "function_schema": "public",
+      "name": "trigger_validate_inventory_recipe_uom",
+      "schema": "public",
+      "table": "inventory_service_recipes"
     },
     {
       "definition": "CREATE TRIGGER \"01_intercept_admin_invoice_requests\" BEFORE INSERT ON public.invoice_edit_requests FOR EACH ROW EXECUTE FUNCTION auto_approve_admin_requests()",

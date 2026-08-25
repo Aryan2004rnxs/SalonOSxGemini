@@ -3,7 +3,7 @@
      Generation time and git SHA live in manifest.json, kept out of this file so
      the diff shows schema changes only. -->
 
-# Triggers — 38
+# Triggers — 39
 
 A trigger runs on every matching write, including writes from
 `SECURITY DEFINER` functions that bypass RLS.
@@ -29,6 +29,7 @@ A trigger runs on every matching write, including writes from
 | `public.branches` | `trg_auto_seed_operating_hours` | `public.auto_seed_operating_hours` | enabled |
 | `public.branches` | `trg_enforce_slug_namespace_branch` | `public.enforce_slug_namespace` | enabled |
 | `public.branches` | `trg_reresolve_slugs_on_second_branch` | `public.reresolve_slugs_on_second_branch` | enabled |
+| `public.inventory_service_recipes` | `trigger_validate_inventory_recipe_uom` | `public.validate_inventory_recipe_uom` | enabled |
 | `public.invoice_edit_requests` | `01_intercept_admin_invoice_requests` | `public.auto_approve_admin_requests` | enabled |
 | `public.invoice_edit_requests` | `02_apply_approved_invoice_changes` | `public.auto_apply_approved_invoice_edit` | enabled |
 | `public.invoice_edit_requests` | `on_invoice_edit_request_created` | `public.trigger_invoice_edit_notifications` | enabled |
@@ -163,6 +164,12 @@ CREATE TRIGGER trg_enforce_slug_namespace_branch BEFORE INSERT OR UPDATE OF slug
 
 ```sql
 CREATE TRIGGER trg_reresolve_slugs_on_second_branch AFTER INSERT ON public.branches FOR EACH ROW EXECUTE FUNCTION reresolve_slugs_on_second_branch()
+```
+
+### `trigger_validate_inventory_recipe_uom` on `public.inventory_service_recipes`
+
+```sql
+CREATE TRIGGER trigger_validate_inventory_recipe_uom BEFORE INSERT OR UPDATE ON public.inventory_service_recipes FOR EACH ROW EXECUTE FUNCTION validate_inventory_recipe_uom()
 ```
 
 ### `01_intercept_admin_invoice_requests` on `public.invoice_edit_requests`

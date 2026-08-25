@@ -188,6 +188,39 @@ intentional or a regression.
 | `public.holidays` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
 | `public.holidays` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
 | `public.holidays` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_categories` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_categories` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_categories` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_po_items` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_po_items` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_po_items` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_products` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_products` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_products` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_purchase_orders` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_purchase_orders` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_purchase_orders` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_service_recipes` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_service_recipes` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_service_recipes` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_settings` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_settings` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_settings` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_stock` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_stock` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_stock` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_stock_batches` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_stock_batches` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_stock_batches` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_stock_movements` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_stock_movements` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_stock_movements` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_suppliers` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_suppliers` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_suppliers` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_transfers` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_transfers` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
+| `public.inventory_transfers` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
 | `public.invoice_edit_requests` | `authenticated` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
 | `public.invoice_edit_requests` | `postgres` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
 | `public.invoice_edit_requests` | `service_role` | DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE |
@@ -292,6 +325,11 @@ intentional or a regression.
 | `ai.state_code(p_state text)` | `ai_worker` | EXECUTE | explicit |
 | `ai.state_code(p_state text)` | `postgres` | EXECUTE | explicit |
 | `ai.touch_salon_rulebook()` | `postgres` | EXECUTE | explicit |
+| `public.adjust_inventory_stock(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text)` | `anon` | EXECUTE | explicit |
+| `public.adjust_inventory_stock(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text)` | `authenticated` | EXECUTE | explicit |
+| `public.adjust_inventory_stock(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text)` | `postgres` | EXECUTE | explicit |
+| `public.adjust_inventory_stock(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text)` | `PUBLIC` | EXECUTE | explicit |
+| `public.adjust_inventory_stock(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text)` | `service_role` | EXECUTE | explicit |
 | `public.appointment_occupies_slot(p_status appointment_status)` | `anon` | EXECUTE | explicit |
 | `public.appointment_occupies_slot(p_status appointment_status)` | `authenticated` | EXECUTE | explicit |
 | `public.appointment_occupies_slot(p_status appointment_status)` | `postgres` | EXECUTE | explicit |
@@ -463,6 +501,11 @@ intentional or a regression.
 | `public.decrement_message_wallet(p_branch_id uuid, p_count integer)` | `authenticated` | EXECUTE | explicit |
 | `public.decrement_message_wallet(p_branch_id uuid, p_count integer)` | `postgres` | EXECUTE | explicit |
 | `public.decrement_message_wallet(p_branch_id uuid, p_count integer)` | `service_role` | EXECUTE | explicit |
+| `public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)` | `anon` | EXECUTE | explicit |
+| `public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)` | `authenticated` | EXECUTE | explicit |
+| `public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)` | `postgres` | EXECUTE | explicit |
+| `public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)` | `PUBLIC` | EXECUTE | explicit |
+| `public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)` | `service_role` | EXECUTE | explicit |
 | `public.desk_discount_cap_percent()` | `authenticated` | EXECUTE | explicit |
 | `public.desk_discount_cap_percent()` | `postgres` | EXECUTE | explicit |
 | `public.desk_discount_cap_percent()` | `service_role` | EXECUTE | explicit |
@@ -723,6 +766,11 @@ intentional or a regression.
 | `public.resolve_salon_settings(p_branch_id uuid)` | `postgres` | EXECUTE | explicit |
 | `public.resolve_salon_settings(p_branch_id uuid)` | `PUBLIC` | EXECUTE | explicit |
 | `public.resolve_salon_settings(p_branch_id uuid)` | `service_role` | EXECUTE | explicit |
+| `public.reverse_inventory_deduction(p_invoice_id uuid)` | `anon` | EXECUTE | explicit |
+| `public.reverse_inventory_deduction(p_invoice_id uuid)` | `authenticated` | EXECUTE | explicit |
+| `public.reverse_inventory_deduction(p_invoice_id uuid)` | `postgres` | EXECUTE | explicit |
+| `public.reverse_inventory_deduction(p_invoice_id uuid)` | `PUBLIC` | EXECUTE | explicit |
+| `public.reverse_inventory_deduction(p_invoice_id uuid)` | `service_role` | EXECUTE | explicit |
 | `public.rls_auto_enable()` | `anon` | EXECUTE | explicit |
 | `public.rls_auto_enable()` | `authenticated` | EXECUTE | explicit |
 | `public.rls_auto_enable()` | `postgres` | EXECUTE | explicit |
@@ -786,6 +834,11 @@ intentional or a regression.
 | `public.stamp_appointment_status_actor()` | `postgres` | EXECUTE | explicit |
 | `public.stamp_appointment_status_actor()` | `PUBLIC` | EXECUTE | explicit |
 | `public.stamp_appointment_status_actor()` | `service_role` | EXECUTE | explicit |
+| `public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text)` | `anon` | EXECUTE | explicit |
+| `public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text)` | `authenticated` | EXECUTE | explicit |
+| `public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text)` | `postgres` | EXECUTE | explicit |
+| `public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text)` | `PUBLIC` | EXECUTE | explicit |
+| `public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text)` | `service_role` | EXECUTE | explicit |
 | `public.switch_org_context(target_org_id uuid)` | `authenticated` | EXECUTE | explicit |
 | `public.switch_org_context(target_org_id uuid)` | `postgres` | EXECUTE | explicit |
 | `public.switch_org_context(target_org_id uuid)` | `service_role` | EXECUTE | explicit |
@@ -855,6 +908,11 @@ intentional or a regression.
 | `public.upsert_walkin_customer(p_phone text, p_name text, p_gender text, p_birth_day smallint, p_birth_month smallint, p_birth_year smallint, p_tags text[], p_recall_date date, p_clear_recall boolean, p_stamp_visit boolean)` | `authenticated` | EXECUTE | explicit |
 | `public.upsert_walkin_customer(p_phone text, p_name text, p_gender text, p_birth_day smallint, p_birth_month smallint, p_birth_year smallint, p_tags text[], p_recall_date date, p_clear_recall boolean, p_stamp_visit boolean)` | `postgres` | EXECUTE | explicit |
 | `public.upsert_walkin_customer(p_phone text, p_name text, p_gender text, p_birth_day smallint, p_birth_month smallint, p_birth_year smallint, p_tags text[], p_recall_date date, p_clear_recall boolean, p_stamp_visit boolean)` | `service_role` | EXECUTE | explicit |
+| `public.validate_inventory_recipe_uom()` | `anon` | EXECUTE | explicit |
+| `public.validate_inventory_recipe_uom()` | `authenticated` | EXECUTE | explicit |
+| `public.validate_inventory_recipe_uom()` | `postgres` | EXECUTE | explicit |
+| `public.validate_inventory_recipe_uom()` | `PUBLIC` | EXECUTE | explicit |
+| `public.validate_inventory_recipe_uom()` | `service_role` | EXECUTE | explicit |
 | `public.validate_salon_timezone()` | `anon` | EXECUTE | explicit |
 | `public.validate_salon_timezone()` | `authenticated` | EXECUTE | explicit |
 | `public.validate_salon_timezone()` | `postgres` | EXECUTE | explicit |

@@ -27,6 +27,7 @@ ignored, produce a broken system rather than an untidy one.
 | [08](08-opportunity-finder.md) | **Opportunity finder** | The standalone offer engine. Three invocation paths, one core. |
 | [09](09-data-contracts.md) | **Data contracts** | Tool envelope, card kinds, DTOs, error codes. The wire format. |
 | [10](10-file-layout.md) | **File layout** | Folder structure, module boundaries, the dependency rule and its test. |
+| [11](11-engine-runtime.md) | **Engine runtime** | How the engine is *assembled*: ports, the stage driver, the capability registry, metering. **Who may run it, and what it costs.** |
 | [opportunities/](opportunities/README.md) | **The five finders** | One document per opportunity class. |
 
 Cross-cutting plan of record: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) — what gets

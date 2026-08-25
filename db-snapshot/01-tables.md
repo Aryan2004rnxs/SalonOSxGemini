@@ -1735,6 +1735,13 @@ RLS **on** · rows ~ 1-99
 - `public.customer_notes` via `customer_notes_branch_id_fkey`
 - `public.customers` via `customers_branch_id_fkey`
 - `public.holidays` via `holidays_branch_id_fkey`
+- `public.inventory_purchase_orders` via `inventory_purchase_orders_branch_id_fkey`
+- `public.inventory_settings` via `inventory_settings_branch_id_fkey`
+- `public.inventory_stock` via `inventory_stock_branch_id_fkey`
+- `public.inventory_stock_batches` via `inventory_stock_batches_branch_id_fkey`
+- `public.inventory_stock_movements` via `inventory_stock_movements_branch_id_fkey`
+- `public.inventory_transfers` via `inventory_transfers_from_branch_id_fkey`
+- `public.inventory_transfers` via `inventory_transfers_to_branch_id_fkey`
 - `public.invoice_edit_requests` via `invoice_edit_requests_branch_id_fkey`
 - `public.invoices` via `invoices_branch_id_fkey`
 - `public.leave_requests` via `leave_requests_branch_id_fkey`
@@ -1843,6 +1850,8 @@ RLS **on** · rows ~ 100-1k
 - `ai.item_attributes` via `item_attributes_catalog_item_id_fkey`
 - `ai.ranking_features` via `ranking_features_catalog_item_id_fkey`
 - `ai.service_cadence` via `service_cadence_catalog_item_id_fkey`
+- `public.inventory_products` via `inventory_products_catalog_item_id_fkey`
+- `public.inventory_service_recipes` via `inventory_service_recipes_service_catalog_item_id_fkey`
 - `public.invoice_line_items` via `invoice_line_items_catalog_item_id_fkey`
 - `public.offer_services` via `offer_services_catalog_item_id_fkey`
 
@@ -1988,6 +1997,393 @@ RLS **on** · rows ~ unknown
 - `holidays_org_branch_date_unique` — `CREATE UNIQUE INDEX holidays_org_branch_date_unique ON public.holidays USING btree (org_id, branch_id, holiday_date)`
 - `holidays_pkey` — `CREATE UNIQUE INDEX holidays_pkey ON public.holidays USING btree (id)`
 
+## `public.inventory_categories`
+
+RLS **on** · rows ~ unknown
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `id` | `uuid` | NOT NULL | `gen_random_uuid()` |
+| `organization_id` | `uuid` | NOT NULL |  |
+| `name` | `text` | NOT NULL |  |
+| `description` | `text` | null |  |
+| `created_at` | `timestamp with time zone` | NOT NULL | `now()` |
+
+**Primary key**
+- `inventory_categories_pkey` — `PRIMARY KEY (id)`
+
+**Foreign keys out**
+- `inventory_categories_organization_id_fkey` → `public.organizations` — `FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE`
+
+**Referenced by** (deleting a row here cascades into these)
+- `public.inventory_products` via `inventory_products_category_id_fkey`
+
+**Indexes**
+- `inventory_categories_pkey` — `CREATE UNIQUE INDEX inventory_categories_pkey ON public.inventory_categories USING btree (id)`
+
+## `public.inventory_po_items`
+
+RLS **on** · rows ~ unknown
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `id` | `uuid` | NOT NULL | `gen_random_uuid()` |
+| `po_id` | `uuid` | NOT NULL |  |
+| `product_id` | `uuid` | NOT NULL |  |
+| `quantity_ordered` | `numeric(12,3)` | NOT NULL |  |
+| `quantity_received` | `numeric(12,3)` | NOT NULL | `0.000` |
+| `unit_cost` | `numeric(12,2)` | NOT NULL |  |
+| `total_cost` | `numeric(12,2)` | NOT NULL |  |
+
+**Primary key**
+- `inventory_po_items_pkey` — `PRIMARY KEY (id)`
+
+**Foreign keys out**
+- `inventory_po_items_po_id_fkey` → `public.inventory_purchase_orders` — `FOREIGN KEY (po_id) REFERENCES inventory_purchase_orders(id) ON DELETE CASCADE`
+- `inventory_po_items_product_id_fkey` → `public.inventory_products` — `FOREIGN KEY (product_id) REFERENCES inventory_products(id)`
+
+**Indexes**
+- `inventory_po_items_pkey` — `CREATE UNIQUE INDEX inventory_po_items_pkey ON public.inventory_po_items USING btree (id)`
+
+## `public.inventory_products`
+
+RLS **on** · rows ~ unknown
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `id` | `uuid` | NOT NULL | `gen_random_uuid()` |
+| `organization_id` | `uuid` | NOT NULL |  |
+| `catalog_item_id` | `uuid` | null |  |
+| `category_id` | `uuid` | null |  |
+| `default_supplier_id` | `uuid` | null |  |
+| `name` | `text` | NOT NULL |  |
+| `brand` | `text` | null |  |
+| `sku` | `text` | null |  |
+| `barcode` | `text` | null |  |
+| `unit_of_measure` | `text` | NOT NULL |  |
+| `is_retail` | `boolean` | NOT NULL | `true` |
+| `is_professional` | `boolean` | NOT NULL | `true` |
+| `cost_price` | `numeric(12,2)` | NOT NULL | `0` |
+| `retail_price` | `numeric(12,2)` | null | `0` |
+| `min_stock_threshold` | `numeric(12,3)` | NOT NULL | `10.000` |
+| `optimal_stock_level` | `numeric(12,3)` | NOT NULL | `50.000` |
+| `tracks_batches` | `boolean` | NOT NULL | `false` |
+| `shelf_life_days` | `integer` | null |  |
+| `is_active` | `boolean` | NOT NULL | `true` |
+| `created_at` | `timestamp with time zone` | NOT NULL | `now()` |
+| `updated_at` | `timestamp with time zone` | NOT NULL | `now()` |
+
+**Primary key**
+- `inventory_products_pkey` — `PRIMARY KEY (id)`
+
+**Unique**
+- `inventory_products_organization_id_barcode_key` — `UNIQUE (organization_id, barcode)`
+
+**Foreign keys out**
+- `inventory_products_catalog_item_id_fkey` → `public.catalog_items` — `FOREIGN KEY (catalog_item_id) REFERENCES catalog_items(id) ON DELETE SET NULL`
+- `inventory_products_category_id_fkey` → `public.inventory_categories` — `FOREIGN KEY (category_id) REFERENCES inventory_categories(id) ON DELETE SET NULL`
+- `inventory_products_default_supplier_id_fkey` → `public.inventory_suppliers` — `FOREIGN KEY (default_supplier_id) REFERENCES inventory_suppliers(id) ON DELETE SET NULL`
+- `inventory_products_organization_id_fkey` → `public.organizations` — `FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE`
+
+**Referenced by** (deleting a row here cascades into these)
+- `public.inventory_po_items` via `inventory_po_items_product_id_fkey`
+- `public.inventory_service_recipes` via `inventory_service_recipes_product_id_fkey`
+- `public.inventory_stock` via `inventory_stock_product_id_fkey`
+- `public.inventory_stock_batches` via `inventory_stock_batches_product_id_fkey`
+- `public.inventory_stock_movements` via `inventory_stock_movements_product_id_fkey`
+- `public.inventory_transfers` via `inventory_transfers_product_id_fkey`
+
+**Indexes**
+- `idx_inventory_products_org` — `CREATE INDEX idx_inventory_products_org ON public.inventory_products USING btree (organization_id)`
+- `inventory_products_organization_id_barcode_key` — `CREATE UNIQUE INDEX inventory_products_organization_id_barcode_key ON public.inventory_products USING btree (organization_id, barcode)`
+- `inventory_products_pkey` — `CREATE UNIQUE INDEX inventory_products_pkey ON public.inventory_products USING btree (id)`
+
+## `public.inventory_purchase_orders`
+
+RLS **on** · rows ~ unknown
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `id` | `uuid` | NOT NULL | `gen_random_uuid()` |
+| `organization_id` | `uuid` | NOT NULL |  |
+| `branch_id` | `uuid` | NOT NULL |  |
+| `supplier_id` | `uuid` | NOT NULL |  |
+| `po_number` | `text` | NOT NULL |  |
+| `status` | `text` | NOT NULL | `'DRAFT'::text` |
+| `total_cost` | `numeric(12,2)` | NOT NULL | `0.00` |
+| `expected_delivery_date` | `date` | null |  |
+| `created_by` | `uuid` | null |  |
+| `created_at` | `timestamp with time zone` | NOT NULL | `now()` |
+| `updated_at` | `timestamp with time zone` | NOT NULL | `now()` |
+
+**Primary key**
+- `inventory_purchase_orders_pkey` — `PRIMARY KEY (id)`
+
+**Unique**
+- `inventory_purchase_orders_organization_id_po_number_key` — `UNIQUE (organization_id, po_number)`
+
+**Checks**
+- `inventory_purchase_orders_status_check` — `CHECK ((status = ANY (ARRAY['DRAFT'::text, 'ORDERED'::text, 'PARTIALLY_RECEIVED'::text, 'RECEIVED'::text, 'CANCELLED'::text])))`
+
+**Foreign keys out**
+- `inventory_purchase_orders_branch_id_fkey` → `public.branches` — `FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE`
+- `inventory_purchase_orders_created_by_fkey` → `public.users` — `FOREIGN KEY (created_by) REFERENCES users(id)`
+- `inventory_purchase_orders_organization_id_fkey` → `public.organizations` — `FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE`
+- `inventory_purchase_orders_supplier_id_fkey` → `public.inventory_suppliers` — `FOREIGN KEY (supplier_id) REFERENCES inventory_suppliers(id)`
+
+**Referenced by** (deleting a row here cascades into these)
+- `public.inventory_po_items` via `inventory_po_items_po_id_fkey`
+
+**Indexes**
+- `idx_inventory_po_branch` — `CREATE INDEX idx_inventory_po_branch ON public.inventory_purchase_orders USING btree (branch_id)`
+- `inventory_purchase_orders_organization_id_po_number_key` — `CREATE UNIQUE INDEX inventory_purchase_orders_organization_id_po_number_key ON public.inventory_purchase_orders USING btree (organization_id, po_number)`
+- `inventory_purchase_orders_pkey` — `CREATE UNIQUE INDEX inventory_purchase_orders_pkey ON public.inventory_purchase_orders USING btree (id)`
+
+## `public.inventory_service_recipes`
+
+RLS **on** · rows ~ unknown
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `id` | `uuid` | NOT NULL | `gen_random_uuid()` |
+| `organization_id` | `uuid` | NOT NULL |  |
+| `service_catalog_item_id` | `uuid` | NOT NULL |  |
+| `product_id` | `uuid` | NOT NULL |  |
+| `quantity_consumed` | `numeric(12,3)` | NOT NULL |  |
+| `unit_of_measure` | `text` | NOT NULL |  |
+| `ingredient_group` | `text` | null |  |
+| `is_default_in_group` | `boolean` | NOT NULL | `true` |
+| `created_at` | `timestamp with time zone` | NOT NULL | `now()` |
+
+**Primary key**
+- `inventory_service_recipes_pkey` — `PRIMARY KEY (id)`
+
+**Unique**
+- `inventory_service_recipes_service_catalog_item_id_product_i_key` — `UNIQUE (service_catalog_item_id, product_id)`
+
+**Foreign keys out**
+- `inventory_service_recipes_organization_id_fkey` → `public.organizations` — `FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE`
+- `inventory_service_recipes_product_id_fkey` → `public.inventory_products` — `FOREIGN KEY (product_id) REFERENCES inventory_products(id) ON DELETE CASCADE`
+- `inventory_service_recipes_service_catalog_item_id_fkey` → `public.catalog_items` — `FOREIGN KEY (service_catalog_item_id) REFERENCES catalog_items(id) ON DELETE CASCADE`
+
+**Indexes**
+- `idx_inventory_recipes_service` — `CREATE INDEX idx_inventory_recipes_service ON public.inventory_service_recipes USING btree (service_catalog_item_id)`
+- `inventory_service_recipes_pkey` — `CREATE UNIQUE INDEX inventory_service_recipes_pkey ON public.inventory_service_recipes USING btree (id)`
+- `inventory_service_recipes_service_catalog_item_id_product_i_key` — `CREATE UNIQUE INDEX inventory_service_recipes_service_catalog_item_id_product_i_key ON public.inventory_service_recipes USING btree (service_catalog_item_id, product_id)`
+
+## `public.inventory_settings`
+
+RLS **on** · rows ~ unknown
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `id` | `uuid` | NOT NULL | `gen_random_uuid()` |
+| `organization_id` | `uuid` | NOT NULL |  |
+| `branch_id` | `uuid` | null |  |
+| `is_inventory_enabled` | `boolean` | NOT NULL | `true` |
+| `low_stock_alerts_enabled` | `boolean` | NOT NULL | `true` |
+| `auto_deduct_enabled` | `boolean` | NOT NULL | `true` |
+| `low_stock_threshold_default` | `numeric(12,3)` | NOT NULL | `10.000` |
+| `created_at` | `timestamp with time zone` | NOT NULL | `now()` |
+| `updated_at` | `timestamp with time zone` | NOT NULL | `now()` |
+
+**Primary key**
+- `inventory_settings_pkey` — `PRIMARY KEY (id)`
+
+**Unique**
+- `inventory_settings_organization_id_branch_id_key` — `UNIQUE (organization_id, branch_id)`
+
+**Foreign keys out**
+- `inventory_settings_branch_id_fkey` → `public.branches` — `FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE`
+- `inventory_settings_organization_id_fkey` → `public.organizations` — `FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE`
+
+**Indexes**
+- `inventory_settings_organization_id_branch_id_key` — `CREATE UNIQUE INDEX inventory_settings_organization_id_branch_id_key ON public.inventory_settings USING btree (organization_id, branch_id)`
+- `inventory_settings_pkey` — `CREATE UNIQUE INDEX inventory_settings_pkey ON public.inventory_settings USING btree (id)`
+
+## `public.inventory_stock`
+
+RLS **on** · rows ~ unknown
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `id` | `uuid` | NOT NULL | `gen_random_uuid()` |
+| `organization_id` | `uuid` | NOT NULL |  |
+| `branch_id` | `uuid` | NOT NULL |  |
+| `product_id` | `uuid` | NOT NULL |  |
+| `stock_type` | `text` | NOT NULL | `'backbar'::text` |
+| `quantity_on_hand` | `numeric(12,3)` | NOT NULL | `0.000` |
+| `quantity_reserved` | `numeric(12,3)` | NOT NULL | `0.000` |
+| `location_rack` | `text` | null |  |
+| `last_counted_at` | `timestamp with time zone` | null |  |
+| `last_counted_quantity` | `numeric(12,3)` | null |  |
+| `created_at` | `timestamp with time zone` | NOT NULL | `now()` |
+| `updated_at` | `timestamp with time zone` | NOT NULL | `now()` |
+
+**Primary key**
+- `inventory_stock_pkey` — `PRIMARY KEY (id)`
+
+**Unique**
+- `inventory_stock_branch_id_product_id_stock_type_key` — `UNIQUE (branch_id, product_id, stock_type)`
+
+**Checks**
+- `inventory_stock_quantity_on_hand_check` — `CHECK ((quantity_on_hand >= (0)::numeric))`
+- `inventory_stock_stock_type_check` — `CHECK ((stock_type = ANY (ARRAY['retail'::text, 'backbar'::text])))`
+
+**Foreign keys out**
+- `inventory_stock_branch_id_fkey` → `public.branches` — `FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE`
+- `inventory_stock_organization_id_fkey` → `public.organizations` — `FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE`
+- `inventory_stock_product_id_fkey` → `public.inventory_products` — `FOREIGN KEY (product_id) REFERENCES inventory_products(id) ON DELETE CASCADE`
+
+**Indexes**
+- `idx_inventory_stock_branch_prod` — `CREATE INDEX idx_inventory_stock_branch_prod ON public.inventory_stock USING btree (branch_id, product_id)`
+- `inventory_stock_branch_id_product_id_stock_type_key` — `CREATE UNIQUE INDEX inventory_stock_branch_id_product_id_stock_type_key ON public.inventory_stock USING btree (branch_id, product_id, stock_type)`
+- `inventory_stock_pkey` — `CREATE UNIQUE INDEX inventory_stock_pkey ON public.inventory_stock USING btree (id)`
+
+## `public.inventory_stock_batches`
+
+RLS **on** · rows ~ unknown
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `id` | `uuid` | NOT NULL | `gen_random_uuid()` |
+| `organization_id` | `uuid` | NOT NULL |  |
+| `branch_id` | `uuid` | NOT NULL |  |
+| `product_id` | `uuid` | NOT NULL |  |
+| `batch_number` | `text` | null |  |
+| `quantity_remaining` | `numeric(12,3)` | NOT NULL | `0.000` |
+| `received_at` | `timestamp with time zone` | NOT NULL | `now()` |
+| `expires_at` | `date` | null |  |
+| `po_item_id` | `uuid` | null |  |
+| `created_at` | `timestamp with time zone` | NOT NULL | `now()` |
+
+**Primary key**
+- `inventory_stock_batches_pkey` — `PRIMARY KEY (id)`
+
+**Checks**
+- `inventory_stock_batches_quantity_remaining_check` — `CHECK ((quantity_remaining >= (0)::numeric))`
+
+**Foreign keys out**
+- `inventory_stock_batches_branch_id_fkey` → `public.branches` — `FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE`
+- `inventory_stock_batches_organization_id_fkey` → `public.organizations` — `FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE`
+- `inventory_stock_batches_product_id_fkey` → `public.inventory_products` — `FOREIGN KEY (product_id) REFERENCES inventory_products(id) ON DELETE CASCADE`
+
+**Referenced by** (deleting a row here cascades into these)
+- `public.inventory_stock_movements` via `inventory_stock_movements_batch_id_fkey`
+
+**Indexes**
+- `inventory_stock_batches_pkey` — `CREATE UNIQUE INDEX inventory_stock_batches_pkey ON public.inventory_stock_batches USING btree (id)`
+
+## `public.inventory_stock_movements`
+
+RLS **on** · rows ~ unknown
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `id` | `uuid` | NOT NULL | `gen_random_uuid()` |
+| `organization_id` | `uuid` | NOT NULL |  |
+| `branch_id` | `uuid` | NOT NULL |  |
+| `product_id` | `uuid` | NOT NULL |  |
+| `stock_type` | `text` | NOT NULL |  |
+| `batch_id` | `uuid` | null |  |
+| `movement_type` | `text` | NOT NULL |  |
+| `quantity_change` | `numeric(12,3)` | NOT NULL |  |
+| `resulting_quantity` | `numeric(12,3)` | NOT NULL |  |
+| `reference_id` | `uuid` | null |  |
+| `reference_type` | `text` | null |  |
+| `wastage_reason` | `text` | null |  |
+| `performed_by` | `uuid` | null |  |
+| `notes` | `text` | null |  |
+| `created_at` | `timestamp with time zone` | NOT NULL | `now()` |
+
+**Primary key**
+- `inventory_stock_movements_pkey` — `PRIMARY KEY (id)`
+
+**Checks**
+- `inventory_stock_movements_movement_type_check` — `CHECK ((movement_type = ANY (ARRAY['PURCHASE_RECEIPT'::text, 'RETAIL_SALE'::text, 'SERVICE_USAGE'::text, 'MANUAL_ADJUSTMENT'::text, 'WASTAGE_DAMAGED'::text, 'BUCKET_TRANSFER'::text, 'TRANSFER_OUT'::text, 'TRANSFER_IN'::text, 'CYCLE_COUNT_CORRECTION'::text, 'REVERSAL'::text])))`
+- `inventory_stock_movements_stock_type_check` — `CHECK ((stock_type = ANY (ARRAY['retail'::text, 'backbar'::text])))`
+
+**Foreign keys out**
+- `inventory_stock_movements_batch_id_fkey` → `public.inventory_stock_batches` — `FOREIGN KEY (batch_id) REFERENCES inventory_stock_batches(id) ON DELETE SET NULL`
+- `inventory_stock_movements_branch_id_fkey` → `public.branches` — `FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE`
+- `inventory_stock_movements_organization_id_fkey` → `public.organizations` — `FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE`
+- `inventory_stock_movements_performed_by_fkey` → `public.users` — `FOREIGN KEY (performed_by) REFERENCES users(id) ON DELETE SET NULL`
+- `inventory_stock_movements_product_id_fkey` → `public.inventory_products` — `FOREIGN KEY (product_id) REFERENCES inventory_products(id) ON DELETE CASCADE`
+
+**Indexes**
+- `idx_inventory_movements_ref` — `CREATE INDEX idx_inventory_movements_ref ON public.inventory_stock_movements USING btree (reference_type, reference_id)`
+- `inventory_stock_movements_pkey` — `CREATE UNIQUE INDEX inventory_stock_movements_pkey ON public.inventory_stock_movements USING btree (id)`
+
+## `public.inventory_suppliers`
+
+RLS **on** · rows ~ unknown
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `id` | `uuid` | NOT NULL | `gen_random_uuid()` |
+| `organization_id` | `uuid` | NOT NULL |  |
+| `name` | `text` | NOT NULL |  |
+| `contact_person` | `text` | null |  |
+| `phone_number` | `text` | null |  |
+| `email` | `text` | null |  |
+| `gstin` | `text` | null |  |
+| `lead_time_days` | `integer` | NOT NULL | `3` |
+| `is_active` | `boolean` | NOT NULL | `true` |
+| `created_at` | `timestamp with time zone` | NOT NULL | `now()` |
+
+**Primary key**
+- `inventory_suppliers_pkey` — `PRIMARY KEY (id)`
+
+**Foreign keys out**
+- `inventory_suppliers_organization_id_fkey` → `public.organizations` — `FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE`
+
+**Referenced by** (deleting a row here cascades into these)
+- `public.inventory_products` via `inventory_products_default_supplier_id_fkey`
+- `public.inventory_purchase_orders` via `inventory_purchase_orders_supplier_id_fkey`
+
+**Indexes**
+- `inventory_suppliers_pkey` — `CREATE UNIQUE INDEX inventory_suppliers_pkey ON public.inventory_suppliers USING btree (id)`
+
+## `public.inventory_transfers`
+
+RLS **on** · rows ~ unknown
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `id` | `uuid` | NOT NULL | `gen_random_uuid()` |
+| `organization_id` | `uuid` | NOT NULL |  |
+| `from_branch_id` | `uuid` | NOT NULL |  |
+| `to_branch_id` | `uuid` | NOT NULL |  |
+| `product_id` | `uuid` | NOT NULL |  |
+| `quantity` | `numeric(12,3)` | NOT NULL |  |
+| `status` | `text` | NOT NULL | `'requested'::text` |
+| `requested_by` | `uuid` | null |  |
+| `dispatched_by` | `uuid` | null |  |
+| `received_by` | `uuid` | null |  |
+| `requested_at` | `timestamp with time zone` | NOT NULL | `now()` |
+| `dispatched_at` | `timestamp with time zone` | null |  |
+| `received_at` | `timestamp with time zone` | null |  |
+
+**Primary key**
+- `inventory_transfers_pkey` — `PRIMARY KEY (id)`
+
+**Checks**
+- `inventory_transfers_check` — `CHECK ((from_branch_id <> to_branch_id))`
+- `inventory_transfers_quantity_check` — `CHECK ((quantity > (0)::numeric))`
+- `inventory_transfers_status_check` — `CHECK ((status = ANY (ARRAY['requested'::text, 'in_transit'::text, 'received'::text, 'cancelled'::text])))`
+
+**Foreign keys out**
+- `inventory_transfers_dispatched_by_fkey` → `public.users` — `FOREIGN KEY (dispatched_by) REFERENCES users(id)`
+- `inventory_transfers_from_branch_id_fkey` → `public.branches` — `FOREIGN KEY (from_branch_id) REFERENCES branches(id)`
+- `inventory_transfers_organization_id_fkey` → `public.organizations` — `FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE`
+- `inventory_transfers_product_id_fkey` → `public.inventory_products` — `FOREIGN KEY (product_id) REFERENCES inventory_products(id)`
+- `inventory_transfers_received_by_fkey` → `public.users` — `FOREIGN KEY (received_by) REFERENCES users(id)`
+- `inventory_transfers_requested_by_fkey` → `public.users` — `FOREIGN KEY (requested_by) REFERENCES users(id)`
+- `inventory_transfers_to_branch_id_fkey` → `public.branches` — `FOREIGN KEY (to_branch_id) REFERENCES branches(id)`
+
+**Indexes**
+- `inventory_transfers_pkey` — `CREATE UNIQUE INDEX inventory_transfers_pkey ON public.inventory_transfers USING btree (id)`
+
 ## `public.invoice_edit_requests`
 
 RLS **on** · rows ~ unknown
@@ -2042,6 +2438,7 @@ RLS **on** · rows ~ 100-1k
 | `tax_amount` | `numeric(10,2)` | NOT NULL | `0` |
 | `hsn_sac_code` | `text` | null |  |
 | `taxable_value` | `numeric(12,2)` | null | `((((GREATEST(COALESCE(quantity, 1), 1))::numeric * unit_price) - COALESCE(line_discount_amount, (0)::numeric)) - COALESCE(bill_discount_share, (0)::numeric))` |
+| `metadata` | `jsonb` | null |  |
 
 **Primary key**
 - `invoice_line_items_pkey` — `PRIMARY KEY (id)`
@@ -2303,6 +2700,16 @@ RLS **on** · rows ~ 1-99
 - `public.customer_notes` via `customer_notes_org_id_fkey`
 - `public.customers` via `customers_org_id_fkey`
 - `public.holidays` via `holidays_org_id_fkey`
+- `public.inventory_categories` via `inventory_categories_organization_id_fkey`
+- `public.inventory_products` via `inventory_products_organization_id_fkey`
+- `public.inventory_purchase_orders` via `inventory_purchase_orders_organization_id_fkey`
+- `public.inventory_service_recipes` via `inventory_service_recipes_organization_id_fkey`
+- `public.inventory_settings` via `inventory_settings_organization_id_fkey`
+- `public.inventory_stock` via `inventory_stock_organization_id_fkey`
+- `public.inventory_stock_batches` via `inventory_stock_batches_organization_id_fkey`
+- `public.inventory_stock_movements` via `inventory_stock_movements_organization_id_fkey`
+- `public.inventory_suppliers` via `inventory_suppliers_organization_id_fkey`
+- `public.inventory_transfers` via `inventory_transfers_organization_id_fkey`
 - `public.invoice_edit_requests` via `invoice_edit_requests_org_id_fkey`
 - `public.invoices` via `invoices_org_id_fkey`
 - `public.leave_requests` via `leave_requests_org_id_fkey`
@@ -2697,6 +3104,11 @@ RLS **on** · rows ~ unknown
 - `public.branch_status_audit` via `branch_status_audit_changed_by_fkey`
 - `public.customer_notes` via `customer_notes_created_by_user_id_fkey`
 - `public.holidays` via `holidays_created_by_fkey`
+- `public.inventory_purchase_orders` via `inventory_purchase_orders_created_by_fkey`
+- `public.inventory_stock_movements` via `inventory_stock_movements_performed_by_fkey`
+- `public.inventory_transfers` via `inventory_transfers_dispatched_by_fkey`
+- `public.inventory_transfers` via `inventory_transfers_received_by_fkey`
+- `public.inventory_transfers` via `inventory_transfers_requested_by_fkey`
 - `public.invoice_edit_requests` via `invoice_edit_requests_requested_by_fkey`
 - `public.invoice_edit_requests` via `invoice_edit_requests_reviewed_by_fkey`
 - `public.invoice_line_items` via `invoice_line_items_staff_user_id_fkey`

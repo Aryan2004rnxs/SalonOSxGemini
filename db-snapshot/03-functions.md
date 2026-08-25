@@ -3,7 +3,7 @@
      Generation time and git SHA live in manifest.json, kept out of this file so
      the diff shows schema changes only. -->
 
-# Functions — 167 hand-written
+# Functions — 172 hand-written
 
 Extension-owned functions are excluded; see `00-INDEX.md` for their counts.
 Bodies are in `03b-function-bodies.sql` — grep that file rather than trusting
@@ -24,6 +24,7 @@ must authorize its own callers.
 | `ai.resolve_offer_token(p_token text)` | `TABLE(customer_id uuid, campaign_offer_id uuid, offer_title text, display_name text, expires_at timestamp with time zone, already_opened boolean)` | plpgsql | VOLATILE | **yes** | pinned | 1 | `offer_tokens`, `proposal_plays`, `proposal_targets` |
 | `ai.state_code(p_state text)` | `text` | plpgsql | IMMUTABLE | no | pinned | 0 |  |
 | `ai.touch_salon_rulebook()` | `trigger` | plpgsql | VOLATILE | no | pinned | 1 |  |
+| `public.adjust_inventory_stock(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text)` | `TABLE(out_stock_id uuid, out_new_quantity numeric, out_movement_id uuid)` | plpgsql | VOLATILE | **yes** | pinned | 3 | `app_notifications`, `inventory_products`, `inventory_stock`, `inventory_stock_movements`, `memberships` |
 | `public.appointment_occupies_slot(p_status appointment_status)` | `boolean` | sql | IMMUTABLE | no | — | 3 |  |
 | `public.appointment_urgency_now(p_status appointment_status, p_date date, p_start_time time without time zone, p_timezone text, p_grace_minutes integer)` | `text` | plpgsql | STABLE | no | pinned | 1 |  |
 | `public.appointment_urgency_rank(p_urgency text)` | `integer` | sql | IMMUTABLE | no | — | 1 |  |
@@ -63,13 +64,14 @@ must authorize its own callers.
 | `public.current_branch_id()` | `uuid` | sql | STABLE | no | — | 24 |  |
 | `public.current_customer_scope()` | `customer_scope` | sql | STABLE | **yes** | pinned | 3 | `memberships` |
 | `public.current_finance_scope()` | `finance_scope` | sql | STABLE | **yes** | pinned | 2 | `memberships` |
-| `public.current_org_id()` | `uuid` | sql | STABLE | no | — | 78 |  |
+| `public.current_org_id()` | `uuid` | sql | STABLE | no | — | 95 |  |
 | `public.current_plan_code()` | `plan_code` | sql | STABLE | **yes** | pinned | 10 | `branches` |
 | `public.current_role_name()` | `text` | sql | STABLE | no | — | 60 |  |
-| `public.current_seat_role()` | `user_role` | sql | STABLE | **yes** | pinned | 7 | `memberships` |
+| `public.current_seat_role()` | `user_role` | sql | STABLE | **yes** | pinned | 13 | `memberships` |
 | `public.customer_cancel_booking(p_token text, p_reason text)` | `TABLE(out_success boolean, out_error_code text, out_error_message text)` | plpgsql | VOLATILE | **yes** | pinned | 1 | `appointments`, `booking_manage_tokens`, `branch_booking_settings`, `salon_profiles` |
 | `public.customer_reschedule_booking(p_token text, p_date date, p_start_time time without time zone)` | `TABLE(out_success boolean, out_error_code text, out_error_message text, out_end_time time without time zone)` | plpgsql | VOLATILE | **yes** | pinned | 1 | `app_notifications`, `appointments`, `booking_manage_tokens`, `branch_booking_settings`, `memberships`, `salon_profiles` |
 | `public.decrement_message_wallet(p_branch_id uuid, p_count integer)` | `boolean` | plpgsql | VOLATILE | **yes** | pinned | 1 | `branches` |
+| `public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)` | `void` | plpgsql | VOLATILE | **yes** | pinned | 0 | `catalog_items`, `inventory_products`, `inventory_service_recipes`, `inventory_settings`, `invoice_line_items`, `invoices` |
 | `public.desk_discount_cap_percent()` | `numeric` | sql | IMMUTABLE | no | pinned | 2 |  |
 | `public.desk_history_horizon()` | `timestamp with time zone` | sql | STABLE | **yes** | pinned | 9 |  |
 | `public.enforce_appointment_status_transition()` | `trigger` | plpgsql | VOLATILE | no | pinned | 1 |  |
@@ -112,7 +114,7 @@ must authorize its own callers.
 | `public.guard_branch_plan_code()` | `trigger` | plpgsql | VOLATILE | **yes** | pinned | 1 |  |
 | `public.handle_new_branch_whatsapp_setup()` | `trigger` | plpgsql | VOLATILE | **yes** | **UNPINNED** | 1 | `admin_whatsapp_permissions`, `branch_whatsapp_settings` |
 | `public.is_branch_closed_on(p_branch_id uuid, p_date date)` | `boolean` | sql | STABLE | no | — | 6 | `branch_closures` |
-| `public.is_current_org_owner()` | `boolean` | sql | STABLE | **yes** | pinned | 11 | `memberships` |
+| `public.is_current_org_owner()` | `boolean` | sql | STABLE | **yes** | pinned | 17 | `memberships` |
 | `public.is_generic_branch_label(p_name text)` | `boolean` | sql | IMMUTABLE | no | — | 4 |  |
 | `public.is_google_data_stale(p_branch_id uuid)` | `boolean` | sql | STABLE | no | — | 0 | `salon_profiles` |
 | `public.is_valid_salary_rules(p_rules jsonb)` | `boolean` | sql | IMMUTABLE | no | — | 1 |  |
@@ -145,6 +147,7 @@ must authorize its own callers.
 | `public.resolve_overdue_alert_on_outcome()` | `trigger` | plpgsql | VOLATILE | **yes** | pinned | 1 | `app_notifications` |
 | `public.resolve_receipt_token(p_token text)` | `TABLE(invoice_id uuid, public_token text, slug text, salon_name text, where_label text, contact_phone text, google_maps_url text, customer_name text, status invoice_status, subtotal_amount numeric, discount_amount numeric, tax_amount numeric, total_amount numeric, created_at timestamp with time zone, line_items jsonb, payments jsonb, offer_title text)` | plpgsql | STABLE | **yes** | pinned | 1 | `branches`, `campaign_offers`, `customers`, `invoice_line_items`, `invoice_payments`, `invoices` |
 | `public.resolve_salon_settings(p_branch_id uuid)` | `salon_settings` | sql | STABLE | no | pinned | 5 | `branches`, `salon_settings` |
+| `public.reverse_inventory_deduction(p_invoice_id uuid)` | `void` | plpgsql | VOLATILE | **yes** | pinned | 1 | `inventory_stock_movements` |
 | `public.rls_auto_enable()` | `event_trigger` | plpgsql | VOLATILE | **yes** | pinned | 0 |  |
 | `public.role_performs_services(p_role user_role)` | `boolean` | sql | IMMUTABLE | no | pinned | 2 |  |
 | `public.salary_rule_is_locked(p_rule_id uuid)` | `boolean` | plpgsql | STABLE | **yes** | pinned | 1 | `staff_salary_rules` |
@@ -162,6 +165,7 @@ must authorize its own callers.
 | `public.split_by_calendar_month(p_from date, p_to date)` | `TABLE(piece_from date, piece_to date, month_days integer)` | sql | IMMUTABLE | no | pinned | 2 |  |
 | `public.staff_booking_horizon_days()` | `integer` | sql | IMMUTABLE | no | — | 5 |  |
 | `public.stamp_appointment_status_actor()` | `trigger` | plpgsql | VOLATILE | no | pinned | 1 |  |
+| `public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text)` | `TABLE(out_variance numeric, out_new_quantity numeric)` | plpgsql | VOLATILE | **yes** | pinned | 0 | `inventory_stock` |
 | `public.switch_org_context(target_org_id uuid)` | `uuid` | plpgsql | VOLATILE | **yes** | pinned | 1 | `branches`, `memberships`, `staff_branch_assignments` |
 | `public.sync_user_to_public()` | `trigger` | plpgsql | VOLATILE | **yes** | pinned | 0 | `users` |
 | `public.tg_payroll_no_overlap()` | `trigger` | plpgsql | VOLATILE | no | pinned | 0 | `payroll_runs` |
@@ -177,6 +181,7 @@ must authorize its own callers.
 | `public.unaccent_safe(input text)` | `text` | plpgsql | IMMUTABLE | no | — | 1 |  |
 | `public.update_salary_rule(p_rule_id uuid, p_rules jsonb, p_effective_from date, p_effective_to date, p_pay_cycle_type text, p_pay_cycle_days integer, p_note text)` | `void` | plpgsql | VOLATILE | **yes** | pinned | 1 | `branches`, `staff_salary_rules` |
 | `public.upsert_walkin_customer(p_phone text, p_name text, p_gender text, p_birth_day smallint, p_birth_month smallint, p_birth_year smallint, p_tags text[], p_recall_date date, p_clear_recall boolean, p_stamp_visit boolean)` | `TABLE(out_customer_id uuid, out_is_new boolean)` | plpgsql | VOLATILE | **yes** | pinned | 2 | `customers`, `salon_profiles` |
+| `public.validate_inventory_recipe_uom()` | `trigger` | plpgsql | VOLATILE | no | — | 1 | `inventory_products` |
 | `public.validate_salon_timezone()` | `trigger` | plpgsql | VOLATILE | no | — | 1 |  |
 | `public.verify_and_accept_invite(p_invite_code text)` | `jsonb` | plpgsql | VOLATILE | **yes** | pinned | 2 | `memberships`, `pending_staff_invites`, `staff_branch_assignments` |
 

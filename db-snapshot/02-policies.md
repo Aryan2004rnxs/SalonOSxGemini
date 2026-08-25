@@ -1351,6 +1351,179 @@ USING
 (auth.role() = 'authenticated'::text)
 ```
 
+## `public.inventory_categories` — 2 policies
+
+### inventory_owner_manager_write_categories
+
+`ALL` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+((organization_id = current_org_id()) AND (is_current_org_owner() OR (current_seat_role() = 'MANAGER'::user_role)))
+```
+
+### inventory_tenant_read_categories
+
+`SELECT` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+(organization_id = current_org_id())
+```
+
+## `public.inventory_products` — 2 policies
+
+### inventory_owner_manager_write_products
+
+`ALL` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+((organization_id = current_org_id()) AND (is_current_org_owner() OR (current_seat_role() = 'MANAGER'::user_role)))
+```
+
+### inventory_tenant_read_products
+
+`SELECT` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+(organization_id = current_org_id())
+```
+
+## `public.inventory_purchase_orders` — 2 policies
+
+### inventory_owner_manager_write_pos
+
+`ALL` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+((organization_id = current_org_id()) AND (is_current_org_owner() OR (current_seat_role() = 'MANAGER'::user_role)))
+```
+
+### inventory_tenant_read_pos
+
+`SELECT` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+(organization_id = current_org_id())
+```
+
+## `public.inventory_service_recipes` — 2 policies
+
+### inventory_owner_manager_write_recipes
+
+`ALL` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+((organization_id = current_org_id()) AND (is_current_org_owner() OR (current_seat_role() = 'MANAGER'::user_role)))
+```
+
+### inventory_tenant_read_recipes
+
+`SELECT` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+(organization_id = current_org_id())
+```
+
+## `public.inventory_settings` — 2 policies
+
+### inventory_owner_manager_write_settings
+
+`ALL` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+((organization_id = current_org_id()) AND (is_current_org_owner() OR (current_seat_role() = 'MANAGER'::user_role)))
+```
+
+### inventory_tenant_read_settings
+
+`SELECT` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+(organization_id = current_org_id())
+```
+
+## `public.inventory_stock` — 1 policies
+
+### inventory_tenant_read_stock
+
+`SELECT` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+(organization_id = current_org_id())
+```
+
+## `public.inventory_stock_batches` — 1 policies
+
+### inventory_tenant_read_batches
+
+`SELECT` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+(organization_id = current_org_id())
+```
+
+## `public.inventory_stock_movements` — 2 policies
+
+### inventory_movement_staff_insert
+
+`INSERT` · **PERMISSIVE** · roles: `public`
+
+WITH CHECK
+```sql
+((organization_id = current_org_id()) AND ((performed_by IS NULL) OR (performed_by = auth.uid())))
+```
+
+### inventory_tenant_read_movements
+
+`SELECT` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+(organization_id = current_org_id())
+```
+
+## `public.inventory_suppliers` — 2 policies
+
+### inventory_owner_manager_write_suppliers
+
+`ALL` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+((organization_id = current_org_id()) AND (is_current_org_owner() OR (current_seat_role() = 'MANAGER'::user_role)))
+```
+
+### inventory_tenant_read_suppliers
+
+`SELECT` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+(organization_id = current_org_id())
+```
+
+## `public.inventory_transfers` — 1 policies
+
+### inventory_tenant_read_transfers
+
+`SELECT` · **PERMISSIVE** · roles: `public`
+
+USING
+```sql
+(organization_id = current_org_id())
+```
+
 ## `public.invoice_edit_requests` — 3 policies
 
 ### Anyone can create edit requests

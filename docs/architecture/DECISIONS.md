@@ -1047,6 +1047,261 @@ one: a harness that reports a synthetic pass as a real one, and a session that t
 
 ---
 
+### D-058 — Phase 0 returned `REVISE`: `regular_due` ships as B2, and the pipeline is not promoted
+**2026-08-25** · ACTIVE · Owner doc: [opportunities/05-regular-due](opportunities/05-regular-due.md) · Supersedes the R1 instruction in [IMPLEMENTATION_PLAN §8](IMPLEMENTATION_PLAN.md)
+
+**Decision.** `scripts/offer_lab/out/phase0_verdict.md` (seed 42, 42-dataset synthetic matrix)
+recommends **REVISE**. Acting on it:
+
+- **R1 is cancelled.** `scripts/offer_lab/pipeline.py` is **not** promoted into
+  `app/opportunities/finders/regular_due/`. The verdict's own recommendation (c) says so.
+- **R1′ ships B2** — `days_since > 1.3 × the customer's own median gap` — plus three gates whose
+  absence the verdict measured: `INTERVAL_TOO_UNCERTAIN` (dispersion), `NO_NATURAL_CADENCE`
+  (acyclic clientele), and **no platform-level prior borrowing at all**.
+- **R5 (hysteresis) is cancelled.** It was conditional on stability < 0.30, and there is no case
+  for complexity in the ranking path of a one-liner.
+- **R3 survives unchanged and becomes the justification for the whole track.**
+
+**Why, in the numbers.** B3 — the twelve-layer L0–L5 pipeline — cleared the pass bar in **0 of 6
+archetypes**. Precision moved *backwards* in four of them (WOMENS_PREMIUM −9.4pp, BIMODAL_MIXED
+−8.4pp). Cross-archetype prior contamination measured a **−19.7% gap bias and a 6.0× selected
+ratio**, classified `UNSAFE_AT_CURRENT_SCALE`. `regularity_index` adaptivity ran **backwards**:
+UNISEX_CHAOTIC selected 26 against BARBER_TIGHT's 17 at equal population, when the requirement is
+fewer. SEASONAL_BRIDAL selected 21 at V5 instead of abstaining.
+
+**Why ship B2 rather than nothing.** The verdict is explicit that the substrate — contact ledger,
+lifecycle, holdback, attribution — is the durable value regardless of this result, and B2 is the
+thing the pipeline failed to beat. Shipping the loser of a bake-off it lost 0/6 would be building
+the complexity and inheriting none of the benefit.
+
+**Why B2 still needs the three gates.** B2 alone reproduces two of the four failures: it has no
+dispersion test, so a chaotic clientele gets over-selected, and no cadence test, so a bridal
+salon gets a gap model that does not apply to it. The gates are the part of the pipeline that was
+*measured to be missing*, as distinct from the part that was measured not to help.
+
+**Why no platform borrowing at all, rather than a smaller weight.** Contamination is not a
+tuning problem at this scale. A cold-started `WOMENS_PREMIUM` primed from `BARBER_TIGHT` mis-set
+its clock by 19.7% and selected six times as many people as the control. With ten branches on the
+platform there is no segment large enough to borrow from safely, so the honest setting is off.
+Revisit per `salon_type` when there are materially more salons.
+
+**R3 is now the point.** `ai.ranking_features` must be populated from run one even though the
+model shipping is a one-liner, because **features cannot be reconstructed later as they were at
+send time.** A month not logged is a month of training data that does not exist. That log is the
+only route back to B3, which makes "build the table, not the model" the entire argument for
+shipping B2 rather than waiting.
+
+**What this does not change.** The four fact-triggered finders were never gated on Phase 0
+(D-038) and are untouched. The cold-start ladder and the read-only proof both passed cleanly,
+which is real evidence the mechanical safety rails work.
+
+---
+
+### D-059 — The engine's collaborators are injected through `Protocol` ports; stages are data
+**2026-08-25** · ACTIVE · Owner doc: [11 §1–§2](11-engine-runtime.md)
+
+**Decision.** `run(ctx, opts, deps)` takes an `EngineDeps` bundle of six narrow `Protocol` ports
+— `Repo, Llm, Meter, Clock, Progress, Events` — and constructs nothing itself. Four adapter sets
+satisfy them (live, service, fake, recording). The twelve stages become a module-level `PIPELINE`
+tuple of `Stage` records, and one driver owns timing, `ai.run_steps`, progress, and `NO_ACTION`
+short-circuiting.
+
+**Why import purity was not enough.** `test_architecture.py` asserted `app/opportunities/` imports
+no `fastapi` and no `google.adk`, and that test passes while the module still constructs a
+`DbGateway`, a model client and a `date.today()`. Which means:
+
+- **Path equivalence (I9) — the property the "library, not endpoint" design exists to
+  guarantee — was untestable.** With a `fake` LLM it is a two-line assertion.
+- Holdback determinism ("same `(customer_id, period_key)` → same assignment, forever") could not
+  be asserted at two different times, because the clock was hidden.
+- Metering had no seam, which is how the scheduled path ended up billing nothing (D-061).
+
+So the allowlist tightens from *"no `fastapi`"* to *"only `typing`, `dataclasses`, `decimal`,
+`datetime`, `enum`, `uuid`, `hashlib`, and its own package"*, and a second assertion bans
+constructing collaborators. **Import purity is necessary and nowhere near sufficient.**
+
+**Why `Protocol` and not a base class.** Structural typing means an adapter needs no import from
+the engine to satisfy a port, so the dependency arrow points only inward — I10 made mechanical
+rather than aspirational. Zero runtime cost, nothing to register, nothing to forget to wire.
+
+**Why stages as data.** Doc 08 §2 states four obligations that apply to all twelve stages
+("every stage writes an `ai.run_steps` row"; "a silent no-op is a bug"). As twelve sequential
+blocks that is twelve chances to forget one, and the stage that forgets its row is invisible
+**exactly when the funnel is being debugged, which is the only time anyone looks** — a missing
+row reads as "that stage dropped nobody".
+
+`Stage.reasons` declares every reason code a stage may terminate with, and the driver asserts
+membership. That turns three of doc 08 §13's properties into generated tests: reason codes must
+equal the doc 09 §6 enum in both directions, and every declared reason needs a fixture. Adding a
+gate without a fixture fails CI instead of shipping a gate nobody has watched fire.
+
+**Why the paid boundary is derived.** `LLM_STAGES` comes from `stage.kind == "llm"`, so the meter
+reservation brackets the expensive stages automatically. Hardcoding "reserve before S4" means
+inserting a stage silently moves the billing line.
+
+**The `recording` adapter is the one that pays for the design.** Capture each prompt's real
+exchange once under `dry_run`; every later test replays it at zero tokens and zero variance.
+Without it, testing S12's copy costs money per CI run, which in practice means it is not tested.
+
+---
+
+### D-060 — Authorization is a deny-by-default capability registry; the engine is OWNER-only
+**2026-08-25** · ACTIVE · Owner doc: [11 §3](11-engine-runtime.md#3-capabilities)
+
+**Decision.** Three concentric gates, not one:
+
+```
+Gate 1  SURFACE     may this identity use AI at all?      OWNER, MANAGER   (main.py:148, unchanged)
+Gate 2  CAPABILITY  may it use THIS capability?           app/authz/capabilities.py
+Gate 3  RLS         may it see these rows?                Postgres, always
+```
+
+`CAPABILITY_ROLES` is a table. `ASK_ANALYST` and `READ_CUSTOMERS` are `{OWNER, MANAGER}`.
+`RUN_OPPORTUNITIES`, `VIEW_PROPOSAL`, `APPROVE_PROPOSAL`, `DISPATCH_CAMPAIGN` and
+`EDIT_RULEBOOK` are `{OWNER}`. `require()` raises on an unregistered capability.
+
+**Why a MANAGER may chat but not run the engine.** The copilot answers questions. The engine
+**spends the salon's message wallet and sends to its customers** — an irreversible, outward-facing
+action against the salon's own brand. That is an owner's decision, and it is the same line the
+database already draws: `ai.approve_and_promote` and `ai.record_decision` both raise
+`insufficient_privilege` unless `current_role_name() = 'OWNER'`, and all 19 `ai` tables are
+OWNER-read. The registry does not invent a policy; it makes three existing agreements one
+declaration.
+
+**Why a registry rather than `if role != "OWNER"` per handler.** Doc 08 §9 specified it as prose,
+which means it is re-implemented at each of the four places the engine is reachable, and the
+fourth is where it gets forgotten. As a table, the control becomes a test:
+
+```python
+for cap in {RUN_OPPORTUNITIES, APPROVE_PROPOSAL, DISPATCH_CAMPAIGN, EDIT_RULEBOOK}:
+    assert CAPABILITY_ROLES[cap] == frozenset({"OWNER"})
+```
+
+A reviewer catches a scattered check once. That test catches it forever.
+
+**Why positive enumeration is non-negotiable.**
+`041_role_enumeration_hardening.sql` exists because two functions decided authorization with
+`IF v_role IN ('MANAGER','STAFF','APPRENTICE') THEN <check> END IF` — which reads as a security
+control and **executes** as "if one of these three, check; otherwise don't". Adding
+`RECEPTIONIST` to `public.user_role` therefore turned `ALTER TYPE ... ADD VALUE` into a privilege
+escalation inside the function that exists to *be* the branch authorization boundary. `role not
+in allowed` inherits that lesson at zero cost: RECEPTIONIST is denied today, and a sixth role is
+denied the day it is added, with no code change and no migration.
+
+**Why an unregistered capability raises.** A new `Capability` member with no role set fails
+closed *and* fails a test — the two failure modes a security default should have.
+
+**Why the refusal must be `NOT_PERMITTED` and not an empty result** (D-048). A MANAGER who asks
+for offers and gets an empty list cannot distinguish "not your call" from "you have no customers
+worth contacting" or from a broken engine. Silence is the worst available answer.
+
+**The route guard is courtesy, not control.** `/ai/offers` gets an OWNER guard so a MANAGER does
+not see a nav item that 403s — but the API refuses independently, because a hidden route is not
+access control.
+
+---
+
+### D-061 — The engine gets its own meter: reserve-then-commit, on a ceiling separate from chat
+**2026-08-25** · ACTIVE · Owner doc: [11 §4](11-engine-runtime.md#4-metering)
+
+**Decision.** A `Meter` port with two adapters — `UserMeter` (interactive, the owner's chat
+quota) and `ServiceMeter` (scheduled, an org-level engine budget, `user_id NULL`). The engine
+**reserves** an estimated unit count immediately before the first `kind == "llm"` stage and
+**commits** actuals after the last, refunding on failure. Refusal ends the run
+`NO_ACTION / BUDGET_EXHAUSTED`. This needs a new migration, `ai_13`.
+
+**Why not reuse `public.claim_ai_usage`.** Three blockers, each read off the snapshot rather than
+assumed:
+
+| Blocker | Evidence |
+|---|---|
+| It derives user and org **from the session** | `03-functions.md:224`. The scheduled path has no user by design — tenant comes from server-side enumeration, never request input (I4) |
+| `release_ai_usage` is limited to "the calling user, the current org, a matching kind, and **the last 10 minutes**" | `03-functions.md:328`. An engine run can exceed 10 minutes, so a refund fails silently |
+| `public.ai_usage_ledger` has RLS enabled and **no policy** | `11-security.md`. Correct and fail-closed — and it means the engine cannot INSERT directly |
+
+**Why reserve-then-commit rather than claim-then-hope.** **Most runs correctly do nothing.** A
+branch at `maturity_stage = 0`, inside `COOLDOWN_ACTIVE`, or at `OCCUPANCY_HIGH` ends at S0
+having spent nothing. Charging a quota unit for that teaches the owner the feature is expensive
+noise, and it destroys the one question the usage ledger exists to answer — *which salons are
+unprofitable?* Deriving the bracket from `Stage.kind` (D-059) means the driver enforces this
+rather than a stage remembering to.
+
+**Why separate ceilings.** One pool means a weekly scan can eat the chat allowance — and chat is
+the thing the owner notices and pays for. A scan that quietly consumes Monday's assistant is a
+support ticket that never mentions the scan.
+
+**The meter is a backstop, not the control.** Engine spend is already bounded structurally: S1–S3
+narrow to ~30 candidates before anything expensive runs, which is ~4 batches of 8 plus one copy
+pass. That architecture is what makes the engine affordable, and the same constraint is what
+makes a 90-second interactive turn possible at all. The meter catches the case where a bug makes
+that false — a finder returning 4,000 candidates. Which is why refusal is **hard** and terminal:
+a partial send is the one outcome an owner cannot reason about.
+
+**`prompt_version` is a recorded column, not a comment.** With it, a copy regression bisects to a
+prompt change. Without it, the question "did last Tuesday's edit change the copy?" is
+unanswerable after the fact.
+
+---
+
+### D-062 — `db-snapshot/` outranks every document, including this one, about schema state
+**2026-08-25** · ACTIVE · Owner doc: [`db-snapshot/AI_PROTOCOL.md`](../../db-snapshot/AI_PROTOCOL.md)
+
+**Decision.** Before any claim about the database, and before writing any migration, run
+`python scripts/snapshot_db.py --check`. Quote `01-tables.md`, `02-policies.md` or
+`03b-function-bodies.sql`, then reason about the quote. The 60+ files under
+`salon-erp-base/docs/migrations/` are **history, not state**. Every migration commits together
+with its snapshot diff, and that diff is the proof of what changed.
+
+**Why this needed recording.** `AI_PROTOCOL.md` and the snapshot tooling landed 2026-08-22,
+*after* all eleven architecture documents were written, so none of them referenced it and
+`EXECUTION_GUIDE`'s session prompts said only "verify against the live database" — a weaker
+instruction that a session satisfies by running one query.
+
+**What one `--check` found on 2026-08-25**, none of it visible in any document:
+
+- The committed snapshot said 74 tables and 869 columns. Live had **85 and 992**.
+- An entire **inventory module** — 11 tables, 5 functions, 1 trigger — exists in production with
+  **no migration file for any of it**. The drift verdict counts did not move, which is how you
+  know: no tracked file claims those objects.
+- `public.adjust_inventory_stock` is `SECURITY DEFINER` with `EXECUTE` granted to **`anon` and
+  `PUBLIC`**, and its self-labelled "Security Check" verifies only that the product exists — no
+  membership check, and no check that the caller-supplied `p_branch_id` belongs to the product's
+  `organization_id`.
+
+**Why the third item is the engine's problem.** `inventory_products.cost_price` is the best COGS
+source in the schema, and the margin floor is the engine's hardest veto (D-054). **A veto
+computed from anon-writable data is not a veto.**
+
+**The general rule.** A plan document describes what someone intended. The snapshot describes
+what is true. When they disagree the snapshot wins, and the plan is the thing that gets edited.
+
+---
+
+### D-063 — A zero cost price is MISSING, never a 100% margin
+**2026-08-25** · ACTIVE · Owner doc: [08 §7](08-opportunity-finder.md#7-s5--take-step)
+
+**Decision.** COGS of zero is treated as absent: set `used_assumed_cogs = TRUE`, use the
+platform assumption, and surface the warning on the proposal screen. Zero is never taken at face
+value in the margin formula.
+
+**Why.** There are now two COGS sources and they fail differently.
+`catalog_items.cost_price numeric(10,2)` is **nullable** — absence is honest and the existing
+`used_assumed_cogs` path handles it. The inventory module's
+`inventory_products.cost_price numeric(12,2)` is **`NOT NULL DEFAULT 0`** — so an unfilled cost
+arrives as a *number*, and `(price − discount − 0) / (price − discount)` computes a **100%
+margin**, which clears every floor.
+
+**That is the worst possible failure of the most important veto**: it does not error, it does not
+warn, and it does not merely admit a marginal discount — it admits *every* discount, on exactly
+the products nobody has finished setting up. A veto that silently becomes a no-op is worse than
+no veto, because the proposal screen will report that the margin floor was checked.
+
+**Which source is authoritative is an open owner decision** (`EXECUTION_GUIDE` §6 item 6), and
+S12 must stop and ask. This decision governs only the treatment of zero, which is settled
+regardless of the answer.
+
+---
+
 ## Reversal index
 
 The entries most likely to be re-litigated, and the one-line reason not to:
@@ -1077,3 +1332,18 @@ The entries most likely to be re-litigated, and the one-line reason not to:
 | D-057 | assigning the card renderers to S8 | they are A6, already owned by S6; two sessions editing `MessageRenderer.tsx` in parallel |
 | D-057 | waiting for a production dump before Phase 0 | 23 customers / 6 weeks is ~20× short of the bar; there is nothing to sanitise |
 | D-057 | reporting a synthetic calibration result as a pass | recovering your own generator's parameters proves nothing about real customers |
+| D-058 | promoting `offer_lab/pipeline.py` into `finders/regular_due/` | it cleared the bake-off bar in **0 of 6** archetypes and moved precision backwards in four; "a move, not a rewrite" is the wrong instruction for the loser of its own validation |
+| D-058 | platform-level prior borrowing at current scale | measured −19.7% gap bias and a 6.0× selected ratio; with ten branches there is no segment large enough to borrow from safely |
+| D-058 | hysteresis (R5) | conditional on stability < 0.30, and there is no case for complexity in the ranking path of a one-liner |
+| D-059 | "no `fastapi`" as the purity test | it passes while the engine constructs a gateway, a model client and a clock — so path equivalence (I9) and holdback determinism stay unassertable |
+| D-059 | twelve inline stage blocks in `run()` | twelve chances to forget the `run_steps` row, and the stage that forgets it is invisible in exactly the funnel being debugged |
+| D-059 | hardcoding "reserve before S4" | inserting a stage then silently moves the billing boundary; derive it from `stage.kind` |
+| D-060 | `if role != "OWNER"` per handler | four reachable entry points means four implementations, and the fourth is where it gets forgotten |
+| D-060 | `role not in DENIED` | this is the 041 bug class: adding an enum value became a privilege escalation in the branch authorization boundary itself |
+| D-060 | giving MANAGER any money-facing capability | the engine spends the message wallet and reaches the salon's customers; the database already draws the line at OWNER |
+| D-060 | an empty result as the refusal | indistinguishable from "no customers worth contacting" and from a broken engine (D-048) |
+| D-061 | `claim_ai_usage` for the scheduled path | it derives identity from the session, the engine has no user by design, and `release_ai_usage` expires after 10 minutes |
+| D-061 | one quota pool for chat and the engine | a weekly scan eats the allowance for the thing the owner actually notices |
+| D-061 | claim-then-hope metering | most runs correctly do nothing; billing them teaches the owner the feature is expensive noise |
+| D-062 | reasoning about schema from a migration file or from memory | one `--check` found 11 undocumented tables, 123 columns and an anon-executable cross-tenant write that no document mentioned |
+| D-063 | treating `cost_price = 0` as a real cost | it computes a 100% margin, so the hardest veto silently admits *every* discount on exactly the products nobody finished setting up |

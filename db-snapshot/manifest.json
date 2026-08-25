@@ -1,37 +1,37 @@
 {
   "counts": {
-    "columns": 869,
+    "columns": 992,
     "enums": 30,
     "functions_extension": 223,
-    "functions_own": 167,
-    "policies": 171,
-    "tables": 74,
-    "triggers": 38,
+    "functions_own": 172,
+    "policies": 188,
+    "tables": 85,
+    "triggers": 39,
     "views": 3
   },
   "database": "postgres",
   "files": {
-    "00-INDEX.md": "c00747df482d0184c04350022e3659f2d63ef74e5d06b696ff6e3b795638a792",
-    "01-tables.md": "cc13b8f12148373e42bb7ce013ef35f5ec9aa7e4b1e6e7171d8ef9dd99f74fea",
-    "02-policies.md": "d1c9effe462a42b9d9ab62dfbfbd70d9a081576c5df795ddb0b8a383110632c2",
-    "03-functions.md": "ee07eaca4f7ac71c1b09fa535d28dbd9e1f076b2a83382e68816f1c321328685",
-    "03b-function-bodies.sql": "65a1787a204134ca0db758bdbe700a80547995c53c27f645daa656d98ba9c060",
-    "04-triggers.md": "3eeca9a67cfbbfec628eea09c5a4042ff3c6471cf47908a647013ff3f95e84b0",
+    "00-INDEX.md": "07b67f571f414ef8b29a23238404909f41e3553f0f700c4ecae000c308b07222",
+    "01-tables.md": "b6b7a2076b9e8839b39a13ce2c5d337cd741173b659f3a093aec692f9897b809",
+    "02-policies.md": "3edf6a1d4bbd0a21ce654c33c7729d0fa6c29f87610eb9376556975cf9d9e1c6",
+    "03-functions.md": "adda1dd14ee1389678ebefa68aeecdaac19781c815b70b17974fa22997ae2708",
+    "03b-function-bodies.sql": "a81180debc2cccab13f7744c372fd92839705e0fcac3be8cb131bfc468e1e83f",
+    "04-triggers.md": "021430510d08ad3ff349ccc42c5be53439a172a140cbd33d18beb7e7f55bba76",
     "05-types.md": "99b73f70cc6f251aa82711cdb3150d4a3857e2ac7a4073e24b79bf84b2a3822b",
-    "06-grants.md": "981ea68d5cd02efc80237246fc3235090dca38549764a66d1ad2eccd90d0b241",
-    "07-role-matrix.md": "d43923e076c84295606ce6640902538b3695042cd46f9a5043d233f9f093c58c",
-    "08-impact.md": "4efb99a7146a016baa1a15e3b9719087ee9bd074e8ee31388d075035a7207c61",
-    "09-drift.md": "b0fd16812b1f2834d54c4b3b645f1b7001369212eb180691aa2c33a40fef3310",
-    "10-reuse.md": "8d3ce2adee3dec8573d28b1a45944a9c8377f1957bff34b4788051f81837e065",
-    "11-security.md": "3ef48c7ddfcc40d32c7cc0d1b4f71e34fafff80c03c67940eb6eeb820949faa9"
+    "06-grants.md": "bc2b6186bdd28b4e1e525b1ca80e4267f6c390c2198fdfd5acf54f40063b09ad",
+    "07-role-matrix.md": "fe810833eda133294b7893935380186209f19210770559c24c094fdd045c4758",
+    "08-impact.md": "bb0d5fc51fe4a21488b43731233dd8cb5a0d09ec451057f022d0174aec2f7036",
+    "09-drift.md": "a8f007d06e89197e0245bac5dbb48dea26b211ed9941718be4dcf75c02fbb33b",
+    "10-reuse.md": "7614af51fb1c374415cc0d1f83b26d3025820d035fff322620ee41a445c6fdaa",
+    "11-security.md": "ff007005298a955085db95ee0f8333606552cb5d96ca67ab2bffed35e9c17f97"
   },
-  "generated_at": "2026-08-22T11:08:45+00:00",
+  "generated_at": "2026-08-25T06:10:18+00:00",
   "generator": "scripts/snapshot_db.py",
-  "git_sha": "616957bd76ce9bb8bfa9cddafbd3ade626d11322",
+  "git_sha": "d8dede1e0092dc7a6ca9dd4c1df204dda88d37af",
   "owned_schemas": [
     "public",
     "ai"
   ],
   "postgres_version": "PostgreSQL 17.6",
-  "snapshot_json_sha256": "afb80b03b39a0e484313594d48e8677c122f95c6bbf3424a6c41a98bdc91d366"
+  "snapshot_json_sha256": "9cf6abcd26c883e30be1ba7fbbfe8b023aa496d4a31d3a08d1a77df16af4a64e"
 }

@@ -70,6 +70,7 @@ runtime cannot be seen by a static scan. Treat as a review list.
 | `public.cleanup_expired_otps()` | `integer` | no |
 | `public.create_new_salon(salon_name text, branch_name text)` | `void` | yes |
 | `public.create_new_salon(salon_name text, branch_name text, p_salon_type salon_type)` | `void` | yes |
+| `public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)` | `void` | yes |
 | `public.expire_stale_google_data()` | `integer` | no |
 | `public.generate_unique_slug(base_text text, exclude_org_id uuid, exclude_branch_id uuid)` | `text` | no |
 | `public.is_google_data_stale(p_branch_id uuid)` | `boolean` | no |
@@ -77,6 +78,7 @@ runtime cannot be seen by a static scan. Treat as a review list.
 | `public.payroll_conflicts_for_rule(p_user_id uuid, p_effective_from date)` | `TABLE(run_id uuid, period_from date, period_to date, status text, net_amount numeric)` | no |
 | `public.regenerate_branch_slug(p_branch_id uuid, p_force boolean)` | `text` | yes |
 | `public.rls_auto_enable()` | `event_trigger` | yes |
+| `public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text)` | `TABLE(out_variance numeric, out_new_quantity numeric)` | yes |
 | `public.sync_user_to_public()` | `trigger` | yes |
 | `public.tg_payroll_no_overlap()` | `trigger` | no |
 | `public.tg_salary_rules_no_overlap()` | `trigger` | no |

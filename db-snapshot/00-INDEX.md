@@ -16,11 +16,11 @@ history: they record what was *attempted*, not what is *there*. See
 |---|---:|
 | Database | `postgres` |
 | Postgres | PostgreSQL 17.6 |
-| Tables | 74 |
-| RLS policies | 171 |
-| **Functions, hand-written** | **167** |
+| Tables | 85 |
+| RLS policies | 188 |
+| **Functions, hand-written** | **172** |
 | Functions, extension-owned | 223 |
-| Triggers | 38 |
+| Triggers | 39 |
 | Views | 3 |
 | Enum types | 30 |
 

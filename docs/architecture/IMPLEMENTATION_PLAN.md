@@ -204,9 +204,14 @@ there too. `_seed_identity` as a `before_agent_callback` is the only valid seedi
 | **F7** | Split `main.py` → `api/routes_*.py`, `deps.py` (`require_owner`, `request_id`) | [10 §7](10-file-layout.md#7-migration-path-from-the-current-layout) | Mechanical. Assert existing endpoints unchanged |
 | **F8** | `POST /api/ai/chat/stream` + `api/sse.py`; frontend consumes it | [09 §4](09-data-contracts.md#4-sse-frames) | `progress` emitted by the working layer, never the model |
 | **F9** | Structured logging: the eight events, incl. `route_decision` and `validation_reject` | [04](04-failure-and-observability.md) | Ship before the engine — you cannot debug a funnel you don't log |
+| **F10** | `app/authz/capabilities.py` — the `Capability` enum, `CAPABILITY_ROLES`, `require()` | [11 §3](11-engine-runtime.md#3-capabilities) | **Added 2026-08-25 (D-060).** The engine is OWNER-only; the copilot stays OWNER + MANAGER. **Positive enumeration** — read `041_role_enumeration_hardening.sql` first. Do not touch `main.py`'s `_AI_ALLOWED_ROLES`; that is the separate surface gate. The test asserting MANAGER holds no money-facing capability *is* the control |
+| **F11** | `app/meter/` — the `Meter` port, `UserMeter`, `ServiceMeter`; needs migration **`ai_13`** | [11 §4](11-engine-runtime.md#4-metering) | **Added 2026-08-25 (D-061).** `public.claim_ai_usage` cannot serve the scheduled path: it derives identity from the session, `release_ai_usage` expires after 10 minutes, and `ai_usage_ledger` has RLS with no policy. Reserve-then-commit, separate ceiling from chat |
 
 **F1's dependency on G1+G2 is cleared** (both PASS — see §2). **F3 depends on nothing** and
 is the cheapest real win in the plan (restores the prompt-cache discount immediately).
+
+**F1–F3 and F9 are done** (2026-08-08). **F10 belongs with S5** — E17's OWNER gate calls it.
+**F11 belongs with S12** — nothing bills until the first LLM pass exists.
 
 Carry into F1, both measured rather than assumed:
 - Claims **must** nest `org_id` / `branch_id` / `role` under `app_metadata` (G1).
@@ -338,6 +343,7 @@ S10 is unblocked and generated.
 
 | ID | Task | Doc |
 |---|---|---|
+| **E0** | `opportunities/runtime/{ports,stages,deps}.py` — the six `Protocol` ports, the four adapter sets, the stage driver. **Before E1** | [11 §1–§2](11-engine-runtime.md) |
 | **E1** | `opportunities/{engine,registry,context}.py` — `run()` skeleton, `RunOptions`, `ProposalDraft`, `dry_run` | [08 §1](08-opportunity-finder.md#1-standalone-by-construction) |
 | **E2** | `preflight.py` — S0, every gate with its reason code | [08 §3](08-opportunity-finder.md#3-s0--preflight-gates) |
 | **E3** | `finders/birthday.py` | [01-birthday](opportunities/01-birthday.md) |
@@ -398,6 +404,29 @@ Owned entirely by
 Tasks **P0–P14** with STOP GATEs at P1, P6, P7, P8, P13, P14. Do not restate them here — one
 owner per topic.
 
+### Outcome · **REVISE** · reported 2026-08-25
+
+**P0–P8 are built** (`scripts/offer_lab/`); **P9–P14 are not**, which that directory's own README
+states. The verdict is committed at `scripts/offer_lab/out/phase0_verdict.md` — note the
+filename, which is *not* the `out/verdict.md` the earlier execution guide told S14 to require.
+
+| Test | Result |
+|---|---|
+| P7 cold-start ladder | ✅ passes cleanly — the mechanical safety rails work |
+| P1 read-only / sanitisation proof | ✅ passes (moot: no real data) |
+| **P6 bake-off** | 🔴 **0/6 archetypes cleared.** B3 does not beat B2 |
+| **P8 contamination** | 🔴 `UNSAFE_AT_CURRENT_SCALE` — −19.7% gap bias, 6.0× selected ratio |
+| `regularity_index` adaptivity | 🔴 backwards (26 vs 17 at equal population) |
+| SEASONAL_BRIDAL abstention | 🔴 selects 21 at V5 instead of abstaining |
+
+**Consequence:** track R is replanned — see [§8](#8-track-r--regular-due--replanned-2026-08-25-gate-returned-revise)
+and **D-058**. P9–P14 are **not scheduled**, because the verdict they would refine has already
+recommended shipping B2; re-open them when R6′'s re-test gate opens.
+
+**Gap-bias calibration and donation rate remain NOT MEASURABLE** — synthetic only, and recovering
+your own generator's parameters is circular. B2 requires no such calibration, which is a further
+argument for it.
+
 Two things this plan adds:
 
 1. **P runs in parallel with F, S, E, and A.** It writes no migration, touches no production
@@ -445,18 +474,52 @@ unlocks Stage 1.
 
 ---
 
-## 8. Track R — Regular due (gated on P)
+## 8. Track R — Regular due · **REPLANNED 2026-08-25, gate returned `REVISE`**
+
+**Phase 0 has reported, and it did not say `PASS`.** `scripts/offer_lab/out/phase0_verdict.md`
+recommends **REVISE**: the full L0–L5 pipeline cleared the bake-off bar in **0 of 6 archetypes**,
+and the verdict's own recommendation (c) is *"do not promote `pipeline.py` into
+`app/opportunities/finders/regular_due/` (track R1)"*. See **D-058**.
 
 | ID | Task | Doc |
 |---|---|---|
-| **R1** | Promote `scripts/offer_lab/pipeline.py` → `finders/regular_due/{shrinkage,uplift,incrementality,ranker}.py`. **A move, not a rewrite** | [05-regular-due §10](opportunities/05-regular-due.md#10-relationship-to-phase-0) |
+| ~~**R1**~~ | ~~Promote `pipeline.py` → `{shrinkage,uplift,incrementality,ranker}.py`~~ | ❌ **CANCELLED.** Do not promote. "A move, not a rewrite" is the wrong instruction for the loser of its own validation |
+| **R1′** | `finders/regular_due/` implementing **B2** — `days_since > 1.3 × the customer's own median gap` — plus the three gates below | [05-regular-due §10](opportunities/05-regular-due.md#10-relationship-to-phase-0) |
 | **R2** | `finders/regular_due/__init__.py` — the Finder implementation + registration | [05-regular-due §2](opportunities/05-regular-due.md) |
 | **R3** | `ai.ranking_features` population — **features cannot be reconstructed later** | [05-regular-due §4](opportunities/05-regular-due.md) |
-| **R4** | The archetype fixtures → `tests/fixtures/archetypes/`; the V0–V2 refusal assertions become permanent regression tests | [05-regular-due §9](opportunities/05-regular-due.md) |
-| **R5** | Hysteresis — **only if** Phase 0 stability < 0.30 | [05-regular-due §6](opportunities/05-regular-due.md) |
+| **R4** | The archetype fixtures → `tests/fixtures/archetypes/`; the V0–V2 refusal assertions become permanent regression tests, **extended with the two new abstention cases** | [05-regular-due §9](opportunities/05-regular-due.md) |
+| ~~**R5**~~ | ~~Hysteresis if stability < 0.30~~ | ❌ **CANCELLED.** No case for complexity in the ranking path of a one-liner |
+| **R6′** | Write the **re-test gate** into `05-regular-due.md §10`: the thresholds at which B3 is attempted again | [05-regular-due §10](opportunities/05-regular-due.md#10-relationship-to-phase-0) |
 
-R5 is conditional on purpose. Adding hysteresis without evidence is complexity in the ranking
-path with nothing to point at.
+### R1′ — the three gates, and why B2 alone is not enough
+
+B2 is the baseline the twelve-layer pipeline failed to beat. But B2 by itself reproduces two of
+the four measured failures, so it ships with the gates Phase 0 identified as **missing** (as
+distinct from the machinery it identified as *not helping*):
+
+| Gate | Reason code | The measurement that demands it |
+|---|---|---|
+| Dispersion suppression | `INTERVAL_TOO_UNCERTAIN` | `regularity_index` adaptivity ran **backwards** — UNISEX_CHAOTIC selected 26 against BARBER_TIGHT's 17 at equal population, when the requirement is *fewer*. The index is computed for reporting only today (D-011); this gate is what makes it load-bearing |
+| Acyclic-clientele abstention | `NO_NATURAL_CADENCE` | SEASONAL_BRIDAL selected **21** at V5 instead of abstaining. A gap model applied to clientele with no cadence at all is confident nonsense |
+| **No platform prior borrowing, at all** | `INSUFFICIENT_OWN_HISTORY` | Cross-archetype contamination measured **−19.7% gap bias** and a **6.0× selected ratio** — `UNSAFE_AT_CURRENT_SCALE`. The customer's own history only; refuse below a minimum gap count |
+
+### R3 is now the justification for the whole track
+
+`ai.ranking_features` must be populated from the first run even though the model shipping is a
+one-liner, because **features cannot be reconstructed later as they were at send time.** A month
+not logged is a month of training data that does not exist, and that log is the only route back
+to B3. "Build the table, not the model" was always the instruction; it is now the entire argument
+for shipping B2 rather than waiting.
+
+### Why this is a schedule win
+
+S14 was the plan's hardest session — `xhigh`, gated on an unvalidated statistical model. It
+becomes a ~200-line finder like the other four, ships in the same wave as dispatch instead of
+blocking it, and its owner-facing claim shrinks to something checkable: *"Priya usually comes
+every 4 weeks and it's been 6."* True, and not a prediction.
+
+**The four fact-triggered finders were never gated on Phase 0** (D-038) and are untouched by any
+of this.
 
 ---
 
@@ -576,6 +639,12 @@ per cadence class (L3) and the ≥30-observation support floor (L2) — neither 
 `gap_days` in a floor before the ratio test, and treats a single sub-floor gap as `NO_HISTORY`
 rather than as a cadence. **Do not enable `pg_cron` before this lands** — the nightly job would
 rewrite these rows wrong every night instead of once.
+
+> **SCHEDULED 2026-08-25 as wave W0.4** ([EXECUTION_GUIDE §3](EXECUTION_GUIDE.md#3-wave-w0--the-four-blockers)).
+> It is now **blocking**, not merely known: S5's E5 filters on `ai.customer_lifecycle` and S10's
+> E8 gates on it, so 14% wrong rows become mis-targeted messages. Verified 2026-08-25 that
+> nothing schedules the recompute — no `cron.` call appears in any tracked function body — so the
+> bad rows were written once rather than nightly. That is the only reason this is still cheap.
 
 Blocking, in order:
 

@@ -15,6 +15,11 @@ runtime is invisible to it.
 
 ## Functions
 
+### `adjust_inventory_stock`
+
+- **called by functions:** `deduct_inventory_on_invoice_completion`, `reverse_inventory_deduction`, `submit_cycle_count`
+- **tables touched:** `app_notifications`, `inventory_products`, `inventory_stock`, `inventory_stock_movements`, `memberships`
+
 ### `appointment_occupies_slot`
 
 - **called by functions:** `customer_reschedule_booking`, `get_branch_availability`, `reschedule_appointment`
@@ -239,7 +244,7 @@ runtime is invisible to it.
 ### `current_org_id`
 
 - **called by functions:** `approve_and_promote`, `branch_day_start`, `can_write_invoice_children`, `claim_ai_usage`, `claim_due_reminders`, `compute_payroll`, `compute_payroll_core`, `create_payroll_draft`, `create_proposal`, `create_salary_rule`, `create_walkin_bill`, `current_customer_scope`, `current_finance_scope`, `current_seat_role`, `finalise_payroll_run`, `get_desk_drawer_summary`, `get_my_bill_feed`, `get_rebook_ai_context`, `get_recall_context`, `get_staff_earnings`, `get_walkin_customer_detail`, `get_walkin_customer_retention`, `is_current_org_owner`, `log_contact`, `mark_payroll_paid`, `payroll_coverage`, `record_decision`, `release_ai_usage`, `require_branch_role`, `salary_rule_is_locked`, `search_salon_customers`, `set_membership_access`, `set_payroll_adjustments`, `update_salary_rule`, `upsert_walkin_customer`
-- **used by policies:** `ai.branch_ai_state :: branch_ai_state_owner_read`, `ai.branch_festival_importance :: branch_festival_importance_owner_read`, `ai.contact_ledger :: contact_ledger_owner_read`, `ai.customer_features :: customer_features_owner_read`, `ai.customer_lifecycle :: customer_lifecycle_owner_read`, `ai.festival_decisions :: festival_decisions_owner_read`, `ai.item_attributes :: item_attributes_owner_read`, `ai.offer_tokens :: offer_tokens_owner_read`, `ai.outcome_ledger :: outcome_ledger_owner_read`, `ai.proposal_plays :: proposal_plays_owner_read`, `ai.proposal_targets :: proposal_targets_owner_read`, `ai.proposals :: proposals_owner_read`, `ai.ranking_features :: ranking_features_owner_read`, `ai.run_steps :: run_steps_owner_read`, `ai.runs :: runs_owner_read`, `ai.salon_briefing :: salon_briefing_owner_read`, `ai.salon_capabilities :: salon_capabilities_owner_read`, `ai.salon_rulebook :: salon_rulebook_owner_read`, `ai.service_cadence :: service_cadence_owner_read`, `public.attendance :: Attendance_Delete`, `public.attendance :: Attendance_Select`, `public.attendance :: Attendance_Update`, `public.attendance :: Attendance_Write`, `public.catalog_items :: Org members read the price list`, `public.catalog_items :: Owner adds catalog items`, `public.catalog_items :: Owner edits catalog items`, `public.customers :: Desk_Reads_Customers_When_Granted`, `public.memberships :: Desk_Reads_Branch_Roster`, `public.payroll_runs :: Payroll_Delete`, `public.payroll_runs :: Payroll_Insert`, `public.payroll_runs :: Payroll_Select`, `public.payroll_runs :: Payroll_Update`, `public.salon_settings :: Salon_Settings_Insert`, `public.salon_settings :: Salon_Settings_Select`, `public.salon_settings :: Salon_Settings_Update`, `public.staff_salary_rules :: Salary_Rules_Delete`, `public.staff_salary_rules :: Salary_Rules_Insert`, `public.staff_salary_rules :: Salary_Rules_Select`, `public.staff_salary_rules :: Salary_Rules_Update`
+- **used by policies:** `ai.branch_ai_state :: branch_ai_state_owner_read`, `ai.branch_festival_importance :: branch_festival_importance_owner_read`, `ai.contact_ledger :: contact_ledger_owner_read`, `ai.customer_features :: customer_features_owner_read`, `ai.customer_lifecycle :: customer_lifecycle_owner_read`, `ai.festival_decisions :: festival_decisions_owner_read`, `ai.item_attributes :: item_attributes_owner_read`, `ai.offer_tokens :: offer_tokens_owner_read`, `ai.outcome_ledger :: outcome_ledger_owner_read`, `ai.proposal_plays :: proposal_plays_owner_read`, `ai.proposal_targets :: proposal_targets_owner_read`, `ai.proposals :: proposals_owner_read`, `ai.ranking_features :: ranking_features_owner_read`, `ai.run_steps :: run_steps_owner_read`, `ai.runs :: runs_owner_read`, `ai.salon_briefing :: salon_briefing_owner_read`, `ai.salon_capabilities :: salon_capabilities_owner_read`, `ai.salon_rulebook :: salon_rulebook_owner_read`, `ai.service_cadence :: service_cadence_owner_read`, `public.attendance :: Attendance_Delete`, `public.attendance :: Attendance_Select`, `public.attendance :: Attendance_Update`, `public.attendance :: Attendance_Write`, `public.catalog_items :: Org members read the price list`, `public.catalog_items :: Owner adds catalog items`, `public.catalog_items :: Owner edits catalog items`, `public.customers :: Desk_Reads_Customers_When_Granted`, `public.inventory_categories :: inventory_owner_manager_write_categories`, `public.inventory_categories :: inventory_tenant_read_categories`, `public.inventory_products :: inventory_owner_manager_write_products`, `public.inventory_products :: inventory_tenant_read_products`, `public.inventory_purchase_orders :: inventory_owner_manager_write_pos`, `public.inventory_purchase_orders :: inventory_tenant_read_pos`, `public.inventory_service_recipes :: inventory_owner_manager_write_recipes`, `public.inventory_service_recipes :: inventory_tenant_read_recipes`, `public.inventory_settings :: inventory_owner_manager_write_settings`, `public.inventory_settings :: inventory_tenant_read_settings`, `public.inventory_stock :: inventory_tenant_read_stock`, `public.inventory_stock_batches :: inventory_tenant_read_batches`, `public.inventory_stock_movements :: inventory_movement_staff_insert`, `public.inventory_stock_movements :: inventory_tenant_read_movements`, `public.inventory_suppliers :: inventory_owner_manager_write_suppliers`, `public.inventory_suppliers :: inventory_tenant_read_suppliers`, `public.inventory_transfers :: inventory_tenant_read_transfers`, `public.memberships :: Desk_Reads_Branch_Roster`, `public.payroll_runs :: Payroll_Delete`, `public.payroll_runs :: Payroll_Insert`, `public.payroll_runs :: Payroll_Select`, `public.payroll_runs :: Payroll_Update`, `public.salon_settings :: Salon_Settings_Insert`, `public.salon_settings :: Salon_Settings_Select`, `public.salon_settings :: Salon_Settings_Update`, `public.staff_salary_rules :: Salary_Rules_Delete`, `public.staff_salary_rules :: Salary_Rules_Insert`, `public.staff_salary_rules :: Salary_Rules_Select`, `public.staff_salary_rules :: Salary_Rules_Update`
 - **app source:** `gemini-orchestrator/_probe_s4d.py`, `gemini-orchestrator/tests/spikes/g1_g2_claims_injection.py`, `scripts/probe_payroll_prereqs.py`, `scripts/snapshot_db.py`
 
 ### `current_plan_code`
@@ -259,7 +264,7 @@ runtime is invisible to it.
 
 - **calls:** `current_org_id`
 - **called by functions:** `current_customer_scope`, `current_finance_scope`, `desk_history_horizon`, `enforce_desk_discount_cap`, `enforce_desk_line_discount_cap`, `may_reach_customer_records`
-- **used by policies:** `public.memberships :: Desk_Reads_Branch_Roster`
+- **used by policies:** `public.inventory_categories :: inventory_owner_manager_write_categories`, `public.inventory_products :: inventory_owner_manager_write_products`, `public.inventory_purchase_orders :: inventory_owner_manager_write_pos`, `public.inventory_service_recipes :: inventory_owner_manager_write_recipes`, `public.inventory_settings :: inventory_owner_manager_write_settings`, `public.inventory_suppliers :: inventory_owner_manager_write_suppliers`, `public.memberships :: Desk_Reads_Branch_Roster`
 - **tables touched:** `memberships`
 
 ### `customer_cancel_booking`
@@ -277,6 +282,11 @@ runtime is invisible to it.
 
 - **tables touched:** `branches`
 - **app source:** `services/whatsapp-bridge/services/dbService.js`
+
+### `deduct_inventory_on_invoice_completion`
+
+- **calls:** `adjust_inventory_stock`, `reverse_inventory_deduction`
+- **tables touched:** `catalog_items`, `inventory_products`, `inventory_service_recipes`, `inventory_settings`, `invoice_line_items`, `invoices`
 
 ### `desk_discount_cap_percent`
 
@@ -513,7 +523,7 @@ runtime is invisible to it.
 
 - **calls:** `current_org_id`
 - **called by functions:** `create_salary_rule`, `generate_desk_invite`, `set_membership_access`, `update_salary_rule`
-- **used by policies:** `public.catalog_items :: Owner adds catalog items`, `public.catalog_items :: Owner edits catalog items`, `public.staff_salary_rules :: Salary_Rules_Delete`, `public.staff_salary_rules :: Salary_Rules_Insert`, `public.staff_salary_rules :: Salary_Rules_Select`, `public.staff_salary_rules :: Salary_Rules_Update`
+- **used by policies:** `public.catalog_items :: Owner adds catalog items`, `public.catalog_items :: Owner edits catalog items`, `public.inventory_categories :: inventory_owner_manager_write_categories`, `public.inventory_products :: inventory_owner_manager_write_products`, `public.inventory_purchase_orders :: inventory_owner_manager_write_pos`, `public.inventory_service_recipes :: inventory_owner_manager_write_recipes`, `public.inventory_settings :: inventory_owner_manager_write_settings`, `public.inventory_suppliers :: inventory_owner_manager_write_suppliers`, `public.staff_salary_rules :: Salary_Rules_Delete`, `public.staff_salary_rules :: Salary_Rules_Insert`, `public.staff_salary_rules :: Salary_Rules_Select`, `public.staff_salary_rules :: Salary_Rules_Update`
 - **tables touched:** `memberships`
 - **app source:** `scripts/snapshot_db.py`
 
@@ -713,6 +723,12 @@ runtime is invisible to it.
 - **tables touched:** `branches`, `salon_settings`
 - **app source:** `scripts/probe_payroll_prereqs.py`
 
+### `reverse_inventory_deduction`
+
+- **calls:** `adjust_inventory_stock`
+- **called by functions:** `deduct_inventory_on_invoice_completion`
+- **tables touched:** `inventory_stock_movements`
+
 ### `role_performs_services`
 
 - **called by functions:** `create_walkin_bill`, `payroll_coverage`
@@ -799,6 +815,11 @@ runtime is invisible to it.
 
 - **used by triggers:** `public.appointments :: trg_stamp_appointment_status_actor`
 
+### `submit_cycle_count`
+
+- **calls:** `adjust_inventory_stock`
+- **tables touched:** `inventory_stock`
+
 ### `switch_org_context`
 
 - **calls:** `set_user_context`
@@ -874,6 +895,11 @@ runtime is invisible to it.
 - **tables touched:** `customers`, `salon_profiles`
 - **app source:** `salon-erp-base/src/services/customerService.ts`, `scripts/verify_migrations.mjs`
 
+### `validate_inventory_recipe_uom`
+
+- **used by triggers:** `public.inventory_service_recipes :: trigger_validate_inventory_recipe_uom`
+- **tables touched:** `inventory_products`
+
 ### `validate_salon_timezone`
 
 - **used by triggers:** `public.salon_profiles :: trg_validate_salon_timezone`
@@ -925,7 +951,7 @@ runtime is invisible to it.
 ### `app_notifications`
 
 - **policies:** `Users can view their notifications`, `Users can update their notifications`
-- **functions touching:** `customer_reschedule_booking`, `notify_new_appointment`, `resolve_overdue_alert_on_outcome`, `trigger_invoice_edit_notifications`
+- **functions touching:** `adjust_inventory_stock`, `customer_reschedule_booking`, `notify_new_appointment`, `resolve_overdue_alert_on_outcome`, `trigger_invoice_edit_notifications`
 - **FKs out:** `public.branches`, `public.organizations`, `public.users`
 - **app source:** `salon-erp-base/src/components/NotificationCentre.tsx`, `salon-erp-base/src/pages/Dashboard.tsx`, `salon-erp-base/src/services/invoiceEditService.ts`
 
@@ -1050,7 +1076,7 @@ runtime is invisible to it.
 - **triggers:** `guard_plan_code`, `on_branch_created_whatsapp_setup`, `trg_auto_assign_branch_slug`, `trg_auto_create_booking_settings`, `trg_auto_create_salon_profile`, `trg_auto_seed_operating_hours`, `trg_enforce_slug_namespace_branch`, `trg_reresolve_slugs_on_second_branch`
 - **functions touching:** `auto_assign_branch_slug`, `compute_daily_attendance_status`, `compute_payroll_core`, `create_booking`, `create_new_salon`, `create_new_salon_v2`, `create_salary_rule`, `current_plan_code`, `decrement_message_wallet`, `enforce_slug_namespace`, `generate_desk_invite`, `generate_unique_slug`, `get_customer_bookings`, `get_public_offers`, `get_public_salon_by_slug`, `get_public_services`, `offer_is_eligible_for`, `org_timezone`, `payroll_branch_for`, `recompute_customer_lifecycle`, `refund_message_wallet`, `regenerate_branch_slug`, `require_branch_role`, `reresolve_slugs_on_second_branch`, `resolve_booking_manage_token`, `resolve_booking_preview_token`, `resolve_org_slugs`, `resolve_receipt_token`, `resolve_salon_settings`, `set_user_context`, `slug_is_available`, `switch_org_context`, `update_salary_rule`
 - **FKs out:** `public.organizations`
-- **referenced by:** `ai.branch_ai_state`, `ai.branch_festival_importance`, `ai.contact_ledger`, `ai.customer_features`, `ai.customer_features`, `ai.customer_lifecycle`, `ai.festival_decisions`, `ai.item_attributes`, `ai.outcome_ledger`, `ai.proposals`, `ai.ranking_features`, `ai.runs`, `ai.salon_briefing`, `ai.salon_capabilities`, `ai.salon_rulebook`, `public.active_campaigns`, `public.admin_whatsapp_permissions`, `public.ai_media`, `public.ai_usage_ledger`, `public.app_notifications`, `public.appointments`, `public.attendance`, `public.attendance_audit_log`, `public.attendance_logs`, `public.attendance_sessions`, `public.attendance_settings`, `public.booking_otp_verifications`, `public.booking_preview_tokens`, `public.branch_booking_settings`, `public.branch_closures`, `public.branch_hour_overrides`, `public.branch_operating_hours`, `public.branch_status_audit`, `public.branch_whatsapp_settings`, `public.campaign_delivery_logs`, `public.catalog_items`, `public.customer_notes`, `public.customers`, `public.holidays`, `public.invoice_edit_requests`, `public.invoices`, `public.leave_requests`, `public.payroll_runs`, `public.salon_profiles`, `public.salon_settings`, `public.staff_branch_assignments`, `public.staff_salary_rules`, `public.whatsapp_conversations`
+- **referenced by:** `ai.branch_ai_state`, `ai.branch_festival_importance`, `ai.contact_ledger`, `ai.customer_features`, `ai.customer_features`, `ai.customer_lifecycle`, `ai.festival_decisions`, `ai.item_attributes`, `ai.outcome_ledger`, `ai.proposals`, `ai.ranking_features`, `ai.runs`, `ai.salon_briefing`, `ai.salon_capabilities`, `ai.salon_rulebook`, `public.active_campaigns`, `public.admin_whatsapp_permissions`, `public.ai_media`, `public.ai_usage_ledger`, `public.app_notifications`, `public.appointments`, `public.attendance`, `public.attendance_audit_log`, `public.attendance_logs`, `public.attendance_sessions`, `public.attendance_settings`, `public.booking_otp_verifications`, `public.booking_preview_tokens`, `public.branch_booking_settings`, `public.branch_closures`, `public.branch_hour_overrides`, `public.branch_operating_hours`, `public.branch_status_audit`, `public.branch_whatsapp_settings`, `public.campaign_delivery_logs`, `public.catalog_items`, `public.customer_notes`, `public.customers`, `public.holidays`, `public.inventory_purchase_orders`, `public.inventory_settings`, `public.inventory_stock`, `public.inventory_stock_batches`, `public.inventory_stock_movements`, `public.inventory_transfers`, `public.inventory_transfers`, `public.invoice_edit_requests`, `public.invoices`, `public.leave_requests`, `public.payroll_runs`, `public.salon_profiles`, `public.salon_settings`, `public.staff_branch_assignments`, `public.staff_salary_rules`, `public.whatsapp_conversations`
 - **app source:** `booking-portal/src/components/BranchPicker.tsx`, `gemini-orchestrator/_probe_s4b.py`, `salon-erp-base/src/api/attendance.ts`, `salon-erp-base/src/contexts/AuthContext.tsx`, `salon-erp-base/src/pages/CustomersPage.tsx`, `salon-erp-base/src/pages/SettingsPage.tsx`, `salon-erp-base/src/pages/StaffPage.tsx`, `salon-erp-base/src/pages/public/BookingPortalRedirect.tsx`, `salon-erp-base/src/pages/pure-billing/WorkspaceSwitcher.tsx`, `salon-erp-base/src/pages/pure-billing/salary-rules/RuleContentEditor.tsx`, `salon-erp-base/src/pages/settings/BillingStyleScreen.tsx`, `salon-erp-base/src/pages/settings/BranchesScreen.tsx`, `salon-erp-base/src/services/bookingSetupService.ts`, `salon-erp-base/src/services/whatsappService.ts`, `scripts/check_slug_collisions.cjs`, `scripts/check_wallet.cjs`, `scripts/inspect_orgs2.cjs`, `scripts/inspect_trance_salon.cjs`, `scripts/seed_texture_salon.cjs`, `scripts/verify_texture.cjs`, `scripts/verify_texture2.cjs`, `services/whatsapp-bridge/services/dbService.js`
 
 ### `campaign_delivery_logs`
@@ -1070,9 +1096,9 @@ runtime is invisible to it.
 ### `catalog_items`
 
 - **policies:** `Owner adds catalog items`, `Org members read the price list`, `Owner edits catalog items`
-- **functions touching:** `check_in_appointment`, `create_new_salon_v2`, `get_public_services`, `get_rebook_ai_context`, `get_recall_context`, `reapportion_invoice`
+- **functions touching:** `check_in_appointment`, `create_new_salon_v2`, `deduct_inventory_on_invoice_completion`, `get_public_services`, `get_rebook_ai_context`, `get_recall_context`, `reapportion_invoice`
 - **FKs out:** `public.branches`, `public.organizations`
-- **referenced by:** `ai.customer_lifecycle`, `ai.item_attributes`, `ai.ranking_features`, `ai.service_cadence`, `public.invoice_line_items`, `public.offer_services`
+- **referenced by:** `ai.customer_lifecycle`, `ai.item_attributes`, `ai.ranking_features`, `ai.service_cadence`, `public.inventory_products`, `public.inventory_service_recipes`, `public.invoice_line_items`, `public.offer_services`
 - **app source:** `gemini-orchestrator/app/services/semantic/compiler.py`, `gemini-orchestrator/app/services/semantic/query_spec.py`, `gemini-orchestrator/app/tools/analyst_tool.py`, `gemini-orchestrator/app/tools/catalog.py`, `gemini-orchestrator/app/tools/imagegen.py`, `gemini-orchestrator/app/tools/services.py`, `gemini-orchestrator/tests/test_semantic.py`, `salon-erp-base/src/pages/CustomersPage.tsx`, `salon-erp-base/src/pages/NewWalkInPage.tsx`, `salon-erp-base/src/pages/pure-billing/PureBillPage.tsx`, `salon-erp-base/src/pages/pure-billing/salary-rules/RuleContentEditor.tsx`, `salon-erp-base/src/pages/settings/ServicesScreen.tsx`, `salon-erp-base/src/pages/settings/useSettingsSummary.ts`, `salon-erp-base/src/services/bookingService.ts`, `salon-erp-base/src/services/invoiceEditService.ts`, `scripts/check_rpc_and_cols.cjs`, `scripts/inspect_schema_extra.cjs`, `scripts/inspect_trance_salon.cjs`, `scripts/seed_texture_salon.cjs`, `scripts/validate_migration_032.py`, `scripts/verify_texture.cjs`
 
 ### `contact_ledger`
@@ -1135,6 +1161,71 @@ runtime is invisible to it.
 - **FKs out:** `public.branches`, `public.users`, `public.organizations`
 - **app source:** `salon-erp-base/src/api/attendance.ts`
 
+### `inventory_categories`
+
+- **policies:** `inventory_owner_manager_write_categories`, `inventory_tenant_read_categories`
+- **FKs out:** `public.organizations`
+- **referenced by:** `public.inventory_products`
+
+### `inventory_po_items`
+
+- **FKs out:** `public.inventory_purchase_orders`, `public.inventory_products`
+
+### `inventory_products`
+
+- **policies:** `inventory_owner_manager_write_products`, `inventory_tenant_read_products`
+- **functions touching:** `adjust_inventory_stock`, `deduct_inventory_on_invoice_completion`, `validate_inventory_recipe_uom`
+- **FKs out:** `public.catalog_items`, `public.inventory_categories`, `public.inventory_suppliers`, `public.organizations`
+- **referenced by:** `public.inventory_po_items`, `public.inventory_service_recipes`, `public.inventory_stock`, `public.inventory_stock_batches`, `public.inventory_stock_movements`, `public.inventory_transfers`
+
+### `inventory_purchase_orders`
+
+- **policies:** `inventory_owner_manager_write_pos`, `inventory_tenant_read_pos`
+- **FKs out:** `public.branches`, `public.users`, `public.organizations`, `public.inventory_suppliers`
+- **referenced by:** `public.inventory_po_items`
+
+### `inventory_service_recipes`
+
+- **policies:** `inventory_owner_manager_write_recipes`, `inventory_tenant_read_recipes`
+- **triggers:** `trigger_validate_inventory_recipe_uom`
+- **functions touching:** `deduct_inventory_on_invoice_completion`
+- **FKs out:** `public.organizations`, `public.inventory_products`, `public.catalog_items`
+
+### `inventory_settings`
+
+- **policies:** `inventory_owner_manager_write_settings`, `inventory_tenant_read_settings`
+- **functions touching:** `deduct_inventory_on_invoice_completion`
+- **FKs out:** `public.branches`, `public.organizations`
+
+### `inventory_stock`
+
+- **policies:** `inventory_tenant_read_stock`
+- **functions touching:** `adjust_inventory_stock`, `submit_cycle_count`
+- **FKs out:** `public.branches`, `public.organizations`, `public.inventory_products`
+
+### `inventory_stock_batches`
+
+- **policies:** `inventory_tenant_read_batches`
+- **FKs out:** `public.branches`, `public.organizations`, `public.inventory_products`
+- **referenced by:** `public.inventory_stock_movements`
+
+### `inventory_stock_movements`
+
+- **policies:** `inventory_movement_staff_insert`, `inventory_tenant_read_movements`
+- **functions touching:** `adjust_inventory_stock`, `reverse_inventory_deduction`
+- **FKs out:** `public.inventory_stock_batches`, `public.branches`, `public.organizations`, `public.users`, `public.inventory_products`
+
+### `inventory_suppliers`
+
+- **policies:** `inventory_owner_manager_write_suppliers`, `inventory_tenant_read_suppliers`
+- **FKs out:** `public.organizations`
+- **referenced by:** `public.inventory_products`, `public.inventory_purchase_orders`
+
+### `inventory_transfers`
+
+- **policies:** `inventory_tenant_read_transfers`
+- **FKs out:** `public.users`, `public.branches`, `public.organizations`, `public.inventory_products`, `public.users`, `public.users`, `public.branches`
+
 ### `invoice_edit_requests`
 
 - **policies:** `Anyone can create edit requests`, `Users can view relevant edit requests`, `Managers and Owners can resolve requests`
@@ -1146,7 +1237,7 @@ runtime is invisible to it.
 
 - **policies:** `Desk_Delete_Horizon_Lines`, `Line_Items_Delete`, `Line_Items_Insert`, `Desk_Read_Horizon_Lines`, `Line_Items_Select`, `Desk_Update_Horizon_Lines`, `Line_Items_Update`
 - **triggers:** `trg_desk_line_discount_cap`, `trg_reapportion_lines_del`, `trg_reapportion_lines_ins`, `trg_reapportion_lines_upd`
-- **functions touching:** `auto_apply_approved_invoice_edit`, `check_in_appointment`, `create_walkin_bill`, `get_my_bill_feed`, `get_rebook_ai_context`, `get_recall_context`, `get_staff_earnings`, `reapportion_invoice`, `recompute_customer_lifecycle`, `resolve_receipt_token`
+- **functions touching:** `auto_apply_approved_invoice_edit`, `check_in_appointment`, `create_walkin_bill`, `deduct_inventory_on_invoice_completion`, `get_my_bill_feed`, `get_rebook_ai_context`, `get_recall_context`, `get_staff_earnings`, `reapportion_invoice`, `recompute_customer_lifecycle`, `resolve_receipt_token`
 - **FKs out:** `public.catalog_items`, `public.invoices`, `public.users`
 - **app source:** `gemini-orchestrator/app/tools/commission.py`, `gemini-orchestrator/app/tools/services.py`, `gemini-orchestrator/app/tools/stylist.py`, `salon-erp-base/src/pages/NewWalkInPage.tsx`, `salon-erp-base/src/pages/StaffProfilePanel.tsx`, `salon-erp-base/src/pages/pure-billing/PureBillPage.tsx`, `scripts/probe_invoice_edit_path.py`, `scripts/validate_migration_032.py`, `scripts/verify_migrations.mjs`
 
@@ -1161,7 +1252,7 @@ runtime is invisible to it.
 
 - **policies:** `Invoices_Delete`, `Invoices_Insert`, `Desk_Read_Horizon`, `Invoices_Select`, `Desk_Write_Horizon`, `Invoices_Update`
 - **triggers:** `trg_apprentice_invoice_limit`, `trg_assign_receipt_token`, `trg_complete_appointment_on_invoice`, `trg_desk_discount_cap`, `trg_reapportion_header`
-- **functions touching:** `auto_apply_approved_invoice_edit`, `can_write_invoice_children`, `check_in_appointment`, `create_walkin_bill`, `enforce_apprentice_invoice_limit`, `generate_receipt_token`, `get_desk_drawer_summary`, `get_my_bill_feed`, `get_rebook_ai_context`, `get_recall_context`, `get_staff_earnings`, `payroll_coverage`, `reapportion_invoice`, `recompute_customer_lifecycle`, `resolve_receipt_token`, `salon_visit_days`
+- **functions touching:** `auto_apply_approved_invoice_edit`, `can_write_invoice_children`, `check_in_appointment`, `create_walkin_bill`, `deduct_inventory_on_invoice_completion`, `enforce_apprentice_invoice_limit`, `generate_receipt_token`, `get_desk_drawer_summary`, `get_my_bill_feed`, `get_rebook_ai_context`, `get_recall_context`, `get_staff_earnings`, `payroll_coverage`, `reapportion_invoice`, `recompute_customer_lifecycle`, `resolve_receipt_token`, `salon_visit_days`
 - **FKs out:** `public.campaign_offers`, `public.branches`, `public.users`, `public.customers`, `public.organizations`
 - **referenced by:** `public.appointments`, `public.invoice_edit_requests`, `public.invoice_line_items`, `public.invoice_payments`
 - **app source:** `gemini-orchestrator/app/services/semantic/compiler.py`, `gemini-orchestrator/app/services/semantic/query_spec.py`, `gemini-orchestrator/app/tools/analyst_tool.py`, `gemini-orchestrator/app/tools/financial.py`, `gemini-orchestrator/tests/test_analyst_agent.py`, `gemini-orchestrator/tests/test_semantic.py`, `salon-erp-base/src/pages/Dashboard.tsx`, `salon-erp-base/src/pages/FinancePage.tsx`, `salon-erp-base/src/pages/NewWalkInPage.tsx`, `salon-erp-base/src/pages/StaffProfilePanel.tsx`, `salon-erp-base/src/services/invoiceEditService.ts`, `salon-erp-base/src/services/whatsappService.ts`, `scripts/inspect_appointments.cjs`, `scripts/probe_invoice_edit_path.py`, `scripts/snapshot_db.py`, `scripts/validate_migration_032.py`, `scripts/verify_migrations.mjs`, `services/whatsapp-bridge/services/dbService.js`
@@ -1188,7 +1279,7 @@ runtime is invisible to it.
 ### `memberships`
 
 - **policies:** `Desk_Reads_Branch_Roster`, `Role Based Membership Viewing`
-- **functions touching:** `check_in_appointment`, `compute_payroll_core`, `create_new_salon`, `create_new_salon_v2`, `create_salary_rule`, `create_walkin_bill`, `current_customer_scope`, `current_finance_scope`, `current_seat_role`, `customer_reschedule_booking`, `get_staff_earnings`, `is_current_org_owner`, `notify_new_appointment`, `payroll_coverage`, `set_membership_access`, `set_user_context`, `switch_org_context`, `trigger_invoice_edit_notifications`, `verify_and_accept_invite`
+- **functions touching:** `adjust_inventory_stock`, `check_in_appointment`, `compute_payroll_core`, `create_new_salon`, `create_new_salon_v2`, `create_salary_rule`, `create_walkin_bill`, `current_customer_scope`, `current_finance_scope`, `current_seat_role`, `customer_reschedule_booking`, `get_staff_earnings`, `is_current_org_owner`, `notify_new_appointment`, `payroll_coverage`, `set_membership_access`, `set_user_context`, `switch_org_context`, `trigger_invoice_edit_notifications`, `verify_and_accept_invite`
 - **FKs out:** `public.organizations`, `public.users`
 - **app source:** `gemini-orchestrator/_probe_s4d.py`, `gemini-orchestrator/app/attendance_router.py`, `gemini-orchestrator/app/tools/team_salary.py`, `gemini-orchestrator/tests/test_team_salary.py`, `salon-erp-base/src/api/attendance.ts`, `salon-erp-base/src/contexts/AuthContext.tsx`, `salon-erp-base/src/pages/NewWalkInPage.tsx`, `salon-erp-base/src/pages/StaffAccessPage.tsx`, `salon-erp-base/src/pages/StaffPage.tsx`, `salon-erp-base/src/pages/pure-billing/PureBillPage.tsx`, `salon-erp-base/src/pages/pure-billing/SalaryRulesScreen.tsx`, `salon-erp-base/src/pages/pure-billing/WorkspaceSwitcher.tsx`, `salon-erp-base/src/pages/settings/BranchesScreen.tsx`, `salon-erp-base/src/pages/settings/useSettingsSummary.ts`, `salon-erp-base/src/services/invoiceEditService.ts`, `scripts/audit_billing_data.py`, `scripts/inspect_orgs2.cjs`, `scripts/inspect_owner.cjs`, `scripts/inspect_schema_extra.cjs`, `scripts/seed_texture_salon.cjs`
 
@@ -1215,7 +1306,7 @@ runtime is invisible to it.
 - **policies:** `Users can view their organizations`
 - **triggers:** `trg_auto_assign_org_slug`, `trg_enforce_slug_namespace_org`
 - **functions touching:** `auto_assign_branch_slug`, `claim_due_reminders`, `create_new_salon`, `create_new_salon_v2`, `enforce_slug_namespace`, `generate_unique_slug`, `get_customer_bookings`, `get_public_salon_by_slug`, `recompute_customer_lifecycle`, `resolve_booking_manage_token`, `resolve_booking_preview_token`, `resolve_org_slugs`, `resolve_receipt_token`, `set_user_context`, `slug_is_available`
-- **referenced by:** `ai.branch_ai_state`, `ai.branch_festival_importance`, `ai.contact_ledger`, `ai.customer_features`, `ai.customer_lifecycle`, `ai.festival_decisions`, `ai.item_attributes`, `ai.offer_tokens`, `ai.outcome_ledger`, `ai.proposal_plays`, `ai.proposal_targets`, `ai.proposals`, `ai.ranking_features`, `ai.run_steps`, `ai.runs`, `ai.salon_briefing`, `ai.salon_capabilities`, `ai.salon_rulebook`, `ai.service_cadence`, `public.active_campaigns`, `public.ai_media`, `public.ai_usage_ledger`, `public.ai_user_memory`, `public.app_notifications`, `public.appointments`, `public.attendance`, `public.attendance_audit_log`, `public.attendance_logs`, `public.attendance_sessions`, `public.attendance_settings`, `public.branch_booking_settings`, `public.branch_closures`, `public.branch_status_audit`, `public.branches`, `public.campaign_delivery_logs`, `public.catalog_items`, `public.customer_notes`, `public.customers`, `public.holidays`, `public.invoice_edit_requests`, `public.invoices`, `public.leave_requests`, `public.leave_types`, `public.memberships`, `public.payroll_runs`, `public.pending_staff_invites`, `public.salon_profiles`, `public.salon_settings`, `public.staff_salary_rules`, `public.whatsapp_conversations`
+- **referenced by:** `ai.branch_ai_state`, `ai.branch_festival_importance`, `ai.contact_ledger`, `ai.customer_features`, `ai.customer_lifecycle`, `ai.festival_decisions`, `ai.item_attributes`, `ai.offer_tokens`, `ai.outcome_ledger`, `ai.proposal_plays`, `ai.proposal_targets`, `ai.proposals`, `ai.ranking_features`, `ai.run_steps`, `ai.runs`, `ai.salon_briefing`, `ai.salon_capabilities`, `ai.salon_rulebook`, `ai.service_cadence`, `public.active_campaigns`, `public.ai_media`, `public.ai_usage_ledger`, `public.ai_user_memory`, `public.app_notifications`, `public.appointments`, `public.attendance`, `public.attendance_audit_log`, `public.attendance_logs`, `public.attendance_sessions`, `public.attendance_settings`, `public.branch_booking_settings`, `public.branch_closures`, `public.branch_status_audit`, `public.branches`, `public.campaign_delivery_logs`, `public.catalog_items`, `public.customer_notes`, `public.customers`, `public.holidays`, `public.inventory_categories`, `public.inventory_products`, `public.inventory_purchase_orders`, `public.inventory_service_recipes`, `public.inventory_settings`, `public.inventory_stock`, `public.inventory_stock_batches`, `public.inventory_stock_movements`, `public.inventory_suppliers`, `public.inventory_transfers`, `public.invoice_edit_requests`, `public.invoices`, `public.leave_requests`, `public.leave_types`, `public.memberships`, `public.payroll_runs`, `public.pending_staff_invites`, `public.salon_profiles`, `public.salon_settings`, `public.staff_salary_rules`, `public.whatsapp_conversations`
 - **app source:** `gemini-orchestrator/_probe_s4b.py`, `gemini-orchestrator/app/tools/imagegen.py`, `salon-erp-base/src/contexts/AuthContext.tsx`, `scripts/check_slug_collisions.cjs`, `scripts/inspect_orgs2.cjs`, `scripts/inspect_trance_salon.cjs`, `scripts/seed_texture_salon.cjs`, `scripts/verify_texture.cjs`, `scripts/verify_texture2.cjs`
 
 ### `outcome_ledger`
@@ -1344,7 +1435,7 @@ runtime is invisible to it.
 - **policies:** `Users can read own profile`, `Users can view org members profiles`, `Users can update own profile`
 - **functions touching:** `get_my_bill_feed`, `payroll_coverage`, `resolve_receipt_token`, `set_membership_access`, `sync_user_to_public`
 - **FKs out:** `auth.users`
-- **referenced by:** `ai.branch_festival_importance`, `ai.festival_decisions`, `ai.proposals`, `ai.runs`, `ai.salon_rulebook`, `ai.service_cadence`, `public.ai_media`, `public.ai_usage_ledger`, `public.ai_user_memory`, `public.app_notifications`, `public.appointments`, `public.appointments`, `public.appointments`, `public.attendance`, `public.attendance`, `public.attendance_audit_log`, `public.attendance_logs`, `public.attendance_sessions`, `public.attendance_sessions`, `public.attendance_sessions`, `public.attendance_settings`, `public.attendance_settings`, `public.booking_preview_tokens`, `public.branch_closures`, `public.branch_status_audit`, `public.customer_notes`, `public.holidays`, `public.invoice_edit_requests`, `public.invoice_edit_requests`, `public.invoice_line_items`, `public.invoices`, `public.leave_requests`, `public.leave_requests`, `public.memberships`, `public.payroll_runs`, `public.payroll_runs`, `public.payroll_runs`, `public.payroll_runs`, `public.pending_staff_invites`, `public.salon_settings`, `public.staff_branch_assignments`, `public.staff_salary_rules`, `public.staff_salary_rules`, `public.whatsapp_messages`
+- **referenced by:** `ai.branch_festival_importance`, `ai.festival_decisions`, `ai.proposals`, `ai.runs`, `ai.salon_rulebook`, `ai.service_cadence`, `public.ai_media`, `public.ai_usage_ledger`, `public.ai_user_memory`, `public.app_notifications`, `public.appointments`, `public.appointments`, `public.appointments`, `public.attendance`, `public.attendance`, `public.attendance_audit_log`, `public.attendance_logs`, `public.attendance_sessions`, `public.attendance_sessions`, `public.attendance_sessions`, `public.attendance_settings`, `public.attendance_settings`, `public.booking_preview_tokens`, `public.branch_closures`, `public.branch_status_audit`, `public.customer_notes`, `public.holidays`, `public.inventory_purchase_orders`, `public.inventory_stock_movements`, `public.inventory_transfers`, `public.inventory_transfers`, `public.inventory_transfers`, `public.invoice_edit_requests`, `public.invoice_edit_requests`, `public.invoice_line_items`, `public.invoices`, `public.leave_requests`, `public.leave_requests`, `public.memberships`, `public.payroll_runs`, `public.payroll_runs`, `public.payroll_runs`, `public.payroll_runs`, `public.pending_staff_invites`, `public.salon_settings`, `public.staff_branch_assignments`, `public.staff_salary_rules`, `public.staff_salary_rules`, `public.whatsapp_messages`
 - **app source:** `gemini-orchestrator/app/attendance_router.py`, `gemini-orchestrator/app/tools/attendance.py`, `gemini-orchestrator/app/tools/commission.py`, `gemini-orchestrator/app/tools/services.py`, `gemini-orchestrator/app/tools/stylist.py`, `gemini-orchestrator/app/tools/team_salary.py`, `gemini-orchestrator/tests/test_architecture.py`, `gemini-orchestrator/tests/test_team_salary.py`, `salon-erp-base/src/contexts/AuthContext.tsx`, `salon-erp-base/src/pages/Dashboard.tsx`, `salon-erp-base/src/pages/FinancePage.tsx`, `salon-erp-base/src/pages/settings/ProfileScreen.tsx`, `salon-erp-base/src/services/invoiceEditService.ts`, `scripts/inspect_owner.cjs`, `services/auth-bridge/index.js`
 
 ### `whatsapp_conversations`

@@ -23,6 +23,33 @@ so you never have to trust the label.**
 
 ## Functions
 
+### `public.adjust_inventory_stock` — `GUARD_POSITIVE` · SECDEF
+
+Names: `MANAGER`, `OWNER` · absent: `STAFF`, `APPRENTICE`, `RECEPTIONIST`
+
+**CHECK SKIPPED — a new role is not enumerated, so the guarded branch does not run. Verify by hand.**
+
+```sql
+IF v_new_qty <= v_threshold THEN
+        FOR v_owner_record IN
+            SELECT user_id FROM public.memberships
+             WHERE org_id = v_org_id AND is_active AND role IN ('OWNER', 'MANAGER')
+        LOOP
+            INSERT INTO public.app_notifications (
+                org_id, branch_id, user_id, category, title, message, type, metadata
+```
+
+```sql
+IF v_new_qty <= v_threshold THEN
+        FOR v_owner_record IN
+            SELECT user_id FROM public.memberships
+             WHERE org_id = v_org_id AND is_active AND role IN ('OWNER', 'MANAGER')
+        LOOP
+            INSERT INTO public.app_notifications (
+                org_id, branch_id, user_id, category, title, message, type, metadata
+            ) VALUES (
+```
+
 ### `ai.approve_and_promote` — `DENY_WHITELIST` · SECDEF
 
 Names: `OWNER` · absent: `MANAGER`, `STAFF`, `APPRENTICE`, `RECEPTIONIST`
@@ -1334,6 +1361,12 @@ $function$
 | `public.customers` | Only Owners can delete customers | DELETE | OWNER | MANAGER, STAFF, APPRENTICE, RECEPTIONIST | `GRANT_POSITIVE` |
 | `public.customers` | Owners and Managers can edit customers | UPDATE | MANAGER, OWNER | STAFF, APPRENTICE, RECEPTIONIST | `GRANT_POSITIVE` |
 | `public.customers` | Owners and Managers can view all customers | SELECT | MANAGER, OWNER | STAFF, APPRENTICE, RECEPTIONIST | `GRANT_POSITIVE` |
+| `public.inventory_categories` | inventory_owner_manager_write_categories | ALL | MANAGER | OWNER, STAFF, APPRENTICE, RECEPTIONIST | `GRANT_POSITIVE` |
+| `public.inventory_products` | inventory_owner_manager_write_products | ALL | MANAGER | OWNER, STAFF, APPRENTICE, RECEPTIONIST | `GRANT_POSITIVE` |
+| `public.inventory_purchase_orders` | inventory_owner_manager_write_pos | ALL | MANAGER | OWNER, STAFF, APPRENTICE, RECEPTIONIST | `GRANT_POSITIVE` |
+| `public.inventory_service_recipes` | inventory_owner_manager_write_recipes | ALL | MANAGER | OWNER, STAFF, APPRENTICE, RECEPTIONIST | `GRANT_POSITIVE` |
+| `public.inventory_settings` | inventory_owner_manager_write_settings | ALL | MANAGER | OWNER, STAFF, APPRENTICE, RECEPTIONIST | `GRANT_POSITIVE` |
+| `public.inventory_suppliers` | inventory_owner_manager_write_suppliers | ALL | MANAGER | OWNER, STAFF, APPRENTICE, RECEPTIONIST | `GRANT_POSITIVE` |
 | `public.invoice_edit_requests` | Anyone can create edit requests | INSERT | OWNER | MANAGER, STAFF, APPRENTICE, RECEPTIONIST | `GRANT_POSITIVE` |
 | `public.invoice_edit_requests` | Managers and Owners can resolve requests | UPDATE | MANAGER, OWNER | STAFF, APPRENTICE, RECEPTIONIST | `GRANT_POSITIVE` |
 | `public.invoice_edit_requests` | Users can view relevant edit requests | SELECT | OWNER | MANAGER, STAFF, APPRENTICE, RECEPTIONIST | `GRANT_POSITIVE` |

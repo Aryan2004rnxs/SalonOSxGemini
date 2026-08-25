@@ -33,6 +33,7 @@ here was created after that sweep.
 - `public.current_plan_code()` — The current session's branch entitlement, read from branches.plan_code — NOT from the JWT claim, because access tokens live 48h and a stale 
 - `public.customer_reschedule_booking(p_token text, p_date date, p_start_time time without time zone)` — Customer-initiated reschedule via manage token. Enforces the branch's cutoff, notice and permission flags, under the same advisory lock as c
 - `public.decrement_message_wallet(p_branch_id uuid, p_count integer)` — Atomically debit a branch message wallet. FALSE means nothing was deducted (insufficient balance or unknown branch).
+- `public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)`
 - `public.desk_history_horizon()` — The earliest bill the current session may read: start of today for a DRAWER/NONE receptionist, NULL (no limit) for everyone else including t
 - `public.get_branch_availability(p_branch_id uuid, p_date date, p_duration_minutes integer, p_ignore_horizon boolean)` — Bookable slots for a branch on a date. p_ignore_horizon skips ONLY the max_advance_days window (for staff-created bookings); past dates, clo
 - `public.get_customer_bookings(p_phone text, p_limit integer)` — Every booking for a phone number, for the OTP-gated history page. Service role only; the portal must require a FRESH verification, never the
@@ -52,7 +53,9 @@ here was created after that sweep.
 - `public.resolve_booking_preview_token(p_token text)`
 - `public.resolve_overdue_alert_on_outcome()` — Clears every recipient's "Booking needs an outcome" alert the instant a SCHEDULED booking is given a real outcome (arrived, no-show, cancell
 - `public.resolve_receipt_token(p_token text)` — The bill behind a public receipt token, itemised, for booking.hivance.app/r/{token}. DRAFT invoices are deliberately not resolvable. See mig
+- `public.reverse_inventory_deduction(p_invoice_id uuid)`
 - `public.salon_visit_days(p_customer_id uuid, p_org_id uuid, p_timezone text)` — Visit count = distinct days with a COMPLETED invoice, in the salon's timezone. Shared so search and get_recall_context() can never report di
+- `public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text)`
 - `public.sync_user_to_public()`
 - `public.tg_reapportion_invoice_header()` — Reapportions when the bill-level discount changes. Same identity-based re-entry guard as tg_reapportion_invoice_lines. Migrations 032, 035.
 - `public.tg_reapportion_invoice_lines()` — Reapportions the bill discount and tax after any line write. Re-entry is blocked by a transaction-local flag rather than pg_trigger_depth(),
@@ -71,6 +74,7 @@ _None — RLS is enabled on every table in the owned schemas._
 - `public.booking_otp_verifications`
 - `public.booking_preview_tokens`
 - `public.events`
+- `public.inventory_po_items`
 - `public.pending_staff_invites`
 - `public.reserved_slugs`
 - `public.sessions`
@@ -83,6 +87,8 @@ _None — anon holds no table privileges._
 ## anon / PUBLIC function EXECUTE
 
 - `ai.resolve_offer_token(p_token text)` → `anon`
+- `public.adjust_inventory_stock(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text)` → `anon`
+- `public.adjust_inventory_stock(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_qty_change numeric, p_movement_type text, p_reference_id uuid, p_reference_type text, p_wastage_reason text, p_notes text)` → `PUBLIC`
 - `public.appointment_occupies_slot(p_status appointment_status)` → `anon`
 - `public.appointment_occupies_slot(p_status appointment_status)` → `PUBLIC`
 - `public.appointment_urgency_now(p_status appointment_status, p_date date, p_start_time time without time zone, p_timezone text, p_grace_minutes integer)` → `anon`
@@ -121,6 +127,8 @@ _None — anon holds no table privileges._
 - `public.create_new_salon_v2(p_salon_name text, p_branches jsonb)` → `anon`
 - `public.create_new_salon_v2(p_salon_name text, p_branches jsonb)` → `PUBLIC`
 - `public.decrement_message_wallet(p_branch_id uuid, p_count integer)` → `anon`
+- `public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)` → `anon`
+- `public.deduct_inventory_on_invoice_completion(p_invoice_id uuid)` → `PUBLIC`
 - `public.enforce_appointment_status_transition()` → `anon`
 - `public.enforce_appointment_status_transition()` → `PUBLIC`
 - `public.enforce_apprentice_invoice_limit()` → `anon`
@@ -163,6 +171,8 @@ _None — anon holds no table privileges._
 - `public.resolve_receipt_token(p_token text)` → `anon`
 - `public.resolve_salon_settings(p_branch_id uuid)` → `anon`
 - `public.resolve_salon_settings(p_branch_id uuid)` → `PUBLIC`
+- `public.reverse_inventory_deduction(p_invoice_id uuid)` → `anon`
+- `public.reverse_inventory_deduction(p_invoice_id uuid)` → `PUBLIC`
 - `public.rls_auto_enable()` → `anon`
 - `public.rls_auto_enable()` → `PUBLIC`
 - `public.search_walkin_customer(p_search_term text)` → `anon`
@@ -175,6 +185,8 @@ _None — anon holds no table privileges._
 - `public.slugify(input text)` → `PUBLIC`
 - `public.stamp_appointment_status_actor()` → `anon`
 - `public.stamp_appointment_status_actor()` → `PUBLIC`
+- `public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text)` → `anon`
+- `public.submit_cycle_count(p_branch_id uuid, p_product_id uuid, p_stock_type text, p_counted_qty numeric, p_notes text)` → `PUBLIC`
 - `public.sync_user_to_public()` → `anon`
 - `public.sync_user_to_public()` → `PUBLIC`
 - `public.tg_payroll_no_overlap()` → `anon`
@@ -199,6 +211,8 @@ _None — anon holds no table privileges._
 - `public.trigger_invoice_edit_notifications()` → `PUBLIC`
 - `public.unaccent_safe(input text)` → `anon`
 - `public.unaccent_safe(input text)` → `PUBLIC`
+- `public.validate_inventory_recipe_uom()` → `anon`
+- `public.validate_inventory_recipe_uom()` → `PUBLIC`
 - `public.validate_salon_timezone()` → `anon`
 - `public.validate_salon_timezone()` → `PUBLIC`
 - `public.verify_and_accept_invite(p_invite_code text)` → `anon`
@@ -206,7 +220,7 @@ _None — anon holds no table privileges._
 
 ## Claim-reading vs table-reading policies
 
-67 policies read `app_metadata` from the JWT; 48 read through a
+67 policies read `app_metadata` from the JWT; 65 read through a
 helper that queries a table.
 
 Access tokens are minted with a **48-hour** lifetime (`services/auth-bridge`).
